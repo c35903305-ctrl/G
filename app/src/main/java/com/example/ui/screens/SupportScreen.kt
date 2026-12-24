@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,14 +11,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
@@ -24,7 +29,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -32,12 +36,15 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,13 +55,17 @@ import com.example.core.AppConstants
 import com.example.core.LocalStrings
 import com.example.data.model.SupportTicket
 import com.example.data.model.TicketCategory
+import com.example.data.model.TicketMessage
 import com.example.data.model.TicketStatus
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.GlassCard
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.ShadowDropdownSelector
+import com.example.ui.components.SoftTextField
 import com.example.ui.components.TicketStatusBadge
+import com.example.ui.components.isAppDarkTheme
+import com.example.ui.theme.AmberGold
 import com.example.ui.theme.CyberCyan
-import com.example.ui.theme.ElectricEmerald
 import com.example.ui.viewmodel.MainUiState
 
 @Composable
@@ -67,7 +78,23 @@ fun SupportScreen(
 ) {
     val strings = LocalStrings.current
     var showCreateDialog by remember { mutableStateOf(false) }
-    var activeTicket by remember { mutableStateOf<SupportTicket?>(null) }
+    var activeTicketId by remember { mutableStateOf<String?>(null) }
+
+    val activeTicket = activeTicketId?.let { id -> state.tickets.firstOrNull { it.id == id } }
+
+    if (activeTicket != null) {
+        BackHandler { activeTicketId = null }
+        TicketChatboxScreen(
+            ticket = activeTicket,
+            messages = state.activeTicketMessages,
+            isLoading = state.isLoadingMessages,
+            isBusy = state.isBusy,
+            onBack = { activeTicketId = null },
+            onRefresh = { onOpenTicket(activeTicket.id) },
+            onSendReply = { body, onSent -> onReplyTicket(activeTicket, body, onSent) },
+        )
+        return
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -79,23 +106,52 @@ fun SupportScreen(
                 title = strings.supportTitle,
                 subtitle = strings.supportSubtitle,
                 trailing = {
-                    Row {
-                        IconButton(onClick = onRefreshTickets, modifier = Modifier.testTag("support_refresh_btn")) {
-                            Icon(Icons.Filled.Refresh, contentDescription = strings.refresh)
-                        }
+                    IconButton(onClick = onRefreshTickets, modifier = Modifier.testTag("support_refresh_btn")) {
+                        Icon(Icons.Filled.Refresh, contentDescription = strings.refresh)
                     }
                 },
             )
         }
 
         item {
-            Button(
-                onClick = { showCreateDialog = true },
-                modifier = Modifier.fillMaxWidth().height(50.dp).testTag("new_ticket_btn"),
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(strings.newTicket)
+            val openTicket = state.tickets.firstOrNull {
+                it.status == TicketStatus.OPEN.name || it.status == TicketStatus.REPLIED.name
+            }
+            if (openTicket != null) {
+                GlassCard(
+                    accentBorder = AmberGold,
+                    elevation = 7.dp,
+                    contentPadding = PaddingValues(14.dp),
+                ) {
+                    Text(
+                        text = strings.activeTicketExists,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = {
+                            activeTicketId = openTicket.id
+                            onOpenTicket(openTicket.id)
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("open_active_ticket_btn"),
+                    ) {
+                        Icon(Icons.Filled.SupportAgent, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(strings.openActiveTicket)
+                    }
+                }
+            } else {
+                Button(
+                    onClick = { showCreateDialog = true },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().height(50.dp).testTag("new_ticket_btn"),
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(strings.newTicket)
+                }
             }
         }
 
@@ -118,11 +174,14 @@ fun SupportScreen(
             }
         } else {
             items(state.tickets, key = { it.id }) { ticket ->
+                val catObj = TicketCategory.entries.firstOrNull { it.name == ticket.category }
+                val catLabel = catObj?.let { if (strings.isBengali) it.labelBn else it.labelEn } ?: ticket.category
                 GlassCard(
                     cornerRadius = 18.dp,
+                    elevation = 6.dp,
                     contentPadding = PaddingValues(14.dp),
                     onClick = {
-                        activeTicket = ticket
+                        activeTicketId = ticket.id
                         onOpenTicket(ticket.id)
                     },
                 ) {
@@ -135,6 +194,7 @@ fun SupportScreen(
                             text = ticket.subject,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -156,9 +216,10 @@ fun SupportScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = ticket.category,
+                            text = catLabel,
                             style = MaterialTheme.typography.labelSmall,
                             color = CyberCyan,
+                            fontWeight = FontWeight.SemiBold,
                         )
                         Text(
                             text = AppConstants.formatDateTime(ticket.updatedAt?.toDate() ?: ticket.createdAt?.toDate()),
@@ -181,17 +242,214 @@ fun SupportScreen(
             },
         )
     }
+}
 
-    activeTicket?.let { ticket ->
-        TicketThreadDialog(
-            ticket = state.tickets.firstOrNull { it.id == ticket.id } ?: ticket,
-            messages = state.activeTicketMessages,
-            isLoading = state.isLoadingMessages,
-            isBusy = state.isBusy,
-            onRefresh = { onOpenTicket(ticket.id) },
-            onSendReply = { body, onSent -> onReplyTicket(ticket, body, onSent) },
-            onDismiss = { activeTicket = null },
-        )
+@Composable
+private fun TicketChatboxScreen(
+    ticket: SupportTicket,
+    messages: List<TicketMessage>,
+    isLoading: Boolean,
+    isBusy: Boolean,
+    onBack: () -> Unit,
+    onRefresh: () -> Unit,
+    onSendReply: (String, () -> Unit) -> Unit,
+) {
+    val strings = LocalStrings.current
+    val dark = isAppDarkTheme()
+    var replyText by remember { mutableStateOf("") }
+    val isClosed = ticket.status == TicketStatus.CLOSED.name
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) {
+            listState.animateScrollToItem(messages.lastIndex)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding(),
+    ) {
+        // Chatbox Top Bar
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shadowElevation = 6.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onBack, modifier = Modifier.testTag("chatbox_back_btn")) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.close)
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = ticket.subject,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    TicketStatusBadge(ticket.status)
+                }
+                IconButton(onClick = onRefresh, modifier = Modifier.testTag("chatbox_refresh_btn")) {
+                    Icon(Icons.Filled.Refresh, contentDescription = strings.refresh)
+                }
+            }
+        }
+
+        // Scrollable Message History
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+        ) {
+            if (isLoading) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(messages, key = { it.id }) { msg ->
+                        val isAdmin = msg.senderRole == "ADMIN"
+                        val bubbleColor = if (isAdmin) {
+                            MaterialTheme.colorScheme.surface
+                        } else {
+                            if (dark) Color(0xFF15382B) else Color(0xFF176B4D)
+                        }
+                        val textColor = if (isAdmin) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            Color.White
+                        }
+                        val metaColor = if (isAdmin) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            Color.White.copy(alpha = 0.78f)
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = if (isAdmin) Arrangement.Start else Arrangement.End,
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(
+                                    topStart = 18.dp,
+                                    topEnd = 18.dp,
+                                    bottomStart = if (isAdmin) 4.dp else 18.dp,
+                                    bottomEnd = if (isAdmin) 18.dp else 4.dp,
+                                ),
+                                color = bubbleColor,
+                                shadowElevation = 3.dp,
+                                modifier = Modifier.fillMaxWidth(0.8f),
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                    Text(
+                                        text = if (isAdmin) "Support Admin" else msg.senderName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isAdmin) MaterialTheme.colorScheme.primary else Color(0xFFF3D9A4),
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = msg.body,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = textColor,
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = AppConstants.formatDateTime(msg.createdAt?.toDate()),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = metaColor,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Pinned Bottom Composer
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shadowElevation = 8.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            if (isClosed) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = strings.ticketClosedNotice,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SoftTextField(
+                        value = replyText,
+                        onValueChange = { replyText = it.take(800) },
+                        placeholder = strings.replyPlaceholder,
+                        singleLine = false,
+                        maxLines = 4,
+                        testTag = "ticket_reply_input",
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Surface(
+                        shape = CircleShape,
+                        color = if (!isBusy && replyText.trim().isNotEmpty()) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                        shadowElevation = 4.dp,
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        IconButton(
+                            onClick = {
+                                if (replyText.trim().isNotEmpty()) {
+                                    onSendReply(replyText.trim()) { replyText = "" }
+                                }
+                            },
+                            enabled = !isBusy && replyText.trim().isNotEmpty(),
+                            modifier = Modifier.testTag("ticket_reply_send_btn"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = strings.sendReply,
+                                tint = if (!isBusy && replyText.trim().isNotEmpty()) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -209,6 +467,7 @@ private fun CreateTicketDialog(
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         GlassCard(
             cornerRadius = 24.dp,
+            elevation = 12.dp,
             modifier = Modifier.fillMaxWidth().padding(18.dp),
         ) {
             Row(
@@ -221,147 +480,45 @@ private fun CreateTicketDialog(
                     Icon(Icons.Filled.Close, contentDescription = strings.close)
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            Text(strings.ticketCategory, style = MaterialTheme.typography.labelLarge)
-            Spacer(Modifier.height(4.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(TicketCategory.entries) { cat ->
-                    FilterChip(
-                        selected = category == cat,
-                        onClick = { category = cat },
-                        label = { Text(if (strings.isBengali) cat.labelBn else cat.labelEn) },
-                    )
-                }
-            }
             Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
+            ShadowDropdownSelector(
+                label = strings.ticketCategory,
+                items = TicketCategory.entries,
+                selectedItem = category,
+                itemLabel = { cat -> if (strings.isBengali) cat.labelBn else cat.labelEn },
+                onSelect = { category = it },
+                testTag = "ticket_category_dropdown",
+            )
+            Spacer(Modifier.height(12.dp))
+            SoftTextField(
                 value = subject,
                 onValueChange = { subject = it.take(120) },
-                label = { Text(strings.ticketSubject) },
+                label = strings.ticketSubject,
+                placeholder = strings.ticketSubject,
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth().testTag("ticket_subject_input"),
+                testTag = "ticket_subject_input",
+                modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
+            SoftTextField(
                 value = message,
                 onValueChange = { message = it.take(800) },
-                label = { Text(strings.ticketMessage) },
+                label = strings.ticketMessage,
+                placeholder = strings.ticketMessage,
+                singleLine = false,
                 minLines = 3,
                 maxLines = 6,
-                modifier = Modifier.fillMaxWidth().testTag("ticket_message_input"),
+                testTag = "ticket_message_input",
+                modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(14.dp))
             Button(
                 onClick = { onSubmit(category, subject.trim(), message.trim()) },
                 enabled = !isBusy && subject.trim().length >= 2 && message.trim().isNotEmpty(),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth().height(48.dp).testTag("ticket_submit_btn"),
             ) {
                 Text(strings.createTicketBtn)
-            }
-        }
-    }
-}
-
-@Composable
-private fun TicketThreadDialog(
-    ticket: SupportTicket,
-    messages: List<com.example.data.model.TicketMessage>,
-    isLoading: Boolean,
-    isBusy: Boolean,
-    onRefresh: () -> Unit,
-    onSendReply: (String, () -> Unit) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val strings = LocalStrings.current
-    var replyText by remember { mutableStateOf("") }
-    val isClosed = ticket.status == TicketStatus.CLOSED.name
-
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        GlassCard(
-            cornerRadius = 24.dp,
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(ticket.subject, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    TicketStatusBadge(ticket.status)
-                }
-                Row {
-                    IconButton(onClick = onRefresh) {
-                        Icon(Icons.Filled.Refresh, contentDescription = strings.refresh)
-                    }
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Filled.Close, contentDescription = strings.close)
-                    }
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            if (isLoading) {
-                Box(modifier = Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth().height(260.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(messages, key = { it.id }) { msg ->
-                        val isAdmin = msg.senderRole == "ADMIN"
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = if (isAdmin) Arrangement.Start else Arrangement.End,
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (isAdmin) ElectricEmerald.copy(alpha = 0.18f) else CyberCyan.copy(alpha = 0.2f),
-                                modifier = Modifier.fillMaxWidth(0.85f),
-                            ) {
-                                Column(modifier = Modifier.padding(10.dp)) {
-                                    Text(
-                                        text = if (isAdmin) "Admin" else msg.senderName,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isAdmin) ElectricEmerald else CyberCyan,
-                                    )
-                                    Text(msg.body, style = MaterialTheme.typography.bodyMedium)
-                                    Text(
-                                        text = AppConstants.formatDateTime(msg.createdAt?.toDate()),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            if (!isClosed) {
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = replyText,
-                        onValueChange = { replyText = it.take(800) },
-                        placeholder = { Text(strings.replyPlaceholder) },
-                        modifier = Modifier.weight(1f).testTag("ticket_reply_input"),
-                        maxLines = 3,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    IconButton(
-                        onClick = {
-                            if (replyText.trim().isNotEmpty()) {
-                                onSendReply(replyText.trim()) { replyText = "" }
-                            }
-                        },
-                        enabled = !isBusy && replyText.trim().isNotEmpty(),
-                        modifier = Modifier.testTag("ticket_reply_send_btn"),
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = strings.sendReply, tint = MaterialTheme.colorScheme.primary)
-                    }
-                }
             }
         }
     }

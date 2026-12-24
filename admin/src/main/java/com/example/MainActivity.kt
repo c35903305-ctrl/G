@@ -58,6 +58,7 @@ import com.example.admin.AdminPanelScreen
 import com.example.admin.AdminViewModel
 import com.example.core.AppConstants
 import com.example.core.NotificationHelper
+import com.example.core.NotificationSyncWorker
 import com.example.core.ThemeMode
 import com.example.core.attemptAutoSignIn
 import com.example.core.onGoogleSignInClicked
@@ -104,6 +105,7 @@ private fun AdminRoot() {
         isOwner = vm.isAuthorizedOwner()
         if (isOwner) {
             vm.bindOwnerSession()
+            NotificationSyncWorker.schedule(context)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !NotificationHelper.hasPermission(context)) {
                 notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }

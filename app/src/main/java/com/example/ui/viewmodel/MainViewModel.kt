@@ -6,12 +6,14 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.AppLanguage
 import com.example.core.AppPreferences
+import com.example.core.NotificationSyncWorker
 import com.example.core.SecurityGuard
 import com.example.core.SecurityReport
 import com.example.core.ServerTimeProvider
 import com.example.core.ThemeMode
 import com.example.core.toUserFriendlyMessage
 import com.example.data.model.AppConfig
+import com.example.data.model.LeaderboardEntry
 import com.example.data.model.NotificationItem
 import com.example.data.model.SupportTicket
 import com.example.data.model.TaskLog
@@ -45,8 +47,11 @@ data class MainUiState(
     val pushEnabled: Boolean = true,
     val usdtToBdtRate: Double = 120.0,
     val rateSource: String = "Default",
-    val cooldownRemainingSec: Long = 0L,
+    val cooldownByGame: Map<TaskType, Long> = emptyMap(),
     val nextCheckInRemainingSec: Long = 0L,
+    val leaderboard: List<LeaderboardEntry> = emptyList(),
+    val currentMonthIso: String = ServerTimeProvider.currentMonthIso(),
+    val isLoadingLeaderboard: Boolean = false,
     val serverTimeSynced: Boolean = false,
     val clockTampered: Boolean = false,
     val securityReport: SecurityReport = SecurityReport(),
@@ -83,6 +88,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var withdrawJob: Job? = null
     private var globalNotifJob: Job? = null
     private var userNotifJob: Job? = null
+    private var leaderboardJob: Job? = null
+    private var referralRewardsJob: Job? = null
     private var ratePollJob: Job? = null
     private var tickerJob: Job? = null
 
@@ -191,6 +198,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
+        val monthIso = ServerTimeProvider.currentMonthIso()
+        _uiState.update { it.copy(currentMonthIso = monthIso, isLoadingLeaderboard = true) }
+        leaderboardJob?.cancel()
+        leaderboardJob = viewModelScope.launch {
+            repository.observeMonthlyLeaderboard(monthIso)
+                .catch { _uiState.update { it.copy(isLoadingLeaderboard = false) } }
+                .collect { entries ->
+                    _uiState.update { it.copy(leaderboard = entries, isLoadingLeaderboard = false) }
+                }
+        }
+
+        referralRewardsJob?.cancel()
+        referralRewardsJob = viewModelScope.launch {
+            repository.observeUnclaimedReferralRewards(uid)
+                .catch { }
+                .collect { count ->
+                    if (count > 0) {
+                        claimPendingReferralsNow()
+                    }
+                }
+        }
+
+        NotificationSyncWorker.schedule(getApplication())
         syncServerTimeAndSecurity()
         refreshTickets()
     }
@@ -203,6 +233,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         withdrawJob?.cancel()
         globalNotifJob?.cancel()
         userNotifJob?.cancel()
+        leaderboardJob?.cancel()
+        referralRewardsJob?.cancel()
         cachedGlobalNotifs = emptyList()
         cachedUserNotifs = emptyList()
         notifBaselineSeeded = false
@@ -323,6 +355,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             refreshSecurityCheck()
             updateCountdowns()
+            claimPendingReferralsNow()
+        }
+    }
+
+    fun claimPendingReferralsNow() {
+        val uid = currentUid ?: return
+        viewModelScope.launch {
+            repository.claimPendingReferralRewards(uid)
+                .onSuccess { credited ->
+                    if (credited > 0L) {
+                        _uiState.update { it.copy(bannerMessage = "+$credited Coins from referrals!") }
+                    }
+                }
         }
     }
 
@@ -353,9 +398,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Called immediately when ANY rewarded ad completes or closes — enforces cooldown reliably! */
-    fun markAdFinished() {
-        prefs.saveLastAdFinished(SystemClock.elapsedRealtime(), ServerTimeProvider.nowUtcMs())
+    /** Called immediately when a specific game's rewarded ad finishes — starts ONLY that game's cooldown! */
+    fun markAdFinished(taskType: TaskType) {
+        prefs.saveGameAdFinished(taskType.name, SystemClock.elapsedRealtime(), ServerTimeProvider.nowUtcMs())
         updateCountdowns()
     }
 
@@ -372,39 +417,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun updateCountdowns() {
         val state = _uiState.value
         val cdTotalMs = (state.config.cooldownSeconds.coerceAtLeast(0L)) * 1000L
-        var maxRemainingMs = 0L
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val serverNow = ServerTimeProvider.nowUtcMs()
 
-        if (cdTotalMs > 0L) {
-            // 1) Monotonic elapsedRealtime clock (immune to phone clock edits during runtime)
-            val lastElapsed = prefs.getLastAdElapsedMs()
-            if (lastElapsed > 0L) {
-                val nowElapsed = SystemClock.elapsedRealtime()
-                if (nowElapsed >= lastElapsed) {
-                    val elapsedDiff = nowElapsed - lastElapsed
-                    maxRemainingMs = maxOf(maxRemainingMs, cdTotalMs - elapsedDiff)
+        val perGame = mutableMapOf<TaskType, Long>()
+        val gameTypes = listOf(TaskType.CAPTCHA, TaskType.QUIZ, TaskType.SCRATCH)
+        gameTypes.forEach { game ->
+            var maxRemainingMs = 0L
+            if (cdTotalMs > 0L) {
+                // 1) Per-game monotonic elapsedRealtime clock (immune to phone clock edits)
+                val lastElapsed = prefs.getGameLastAdElapsedMs(game.name)
+                if (lastElapsed > 0L && nowElapsed >= lastElapsed) {
+                    maxRemainingMs = maxOf(maxRemainingMs, cdTotalMs - (nowElapsed - lastElapsed))
+                }
+                // 2) Per-game server-UTC persisted timestamp (survives process restart)
+                val lastUtc = prefs.getGameLastAdUtcMs(game.name)
+                if (lastUtc > 0L && serverNow >= lastUtc) {
+                    maxRemainingMs = maxOf(maxRemainingMs, cdTotalMs - (serverNow - lastUtc))
                 }
             }
-            // 2) Server-UTC persisted timestamp (survives process restart & clock edits)
-            val lastUtc = prefs.getLastAdUtcMs()
-            val serverNow = ServerTimeProvider.nowUtcMs()
-            if (lastUtc > 0L && serverNow >= lastUtc) {
-                maxRemainingMs = maxOf(maxRemainingMs, cdTotalMs - (serverNow - lastUtc))
-            }
-            // 3) Firestore server timestamp from lastTaskAt (survives app reinstall / cache clear)
-            val lastTaskMs = state.user?.lastTaskAt?.toDate()?.time ?: 0L
-            if (lastTaskMs > 0L && serverNow >= lastTaskMs) {
-                maxRemainingMs = maxOf(maxRemainingMs, cdTotalMs - (serverNow - lastTaskMs))
+            val sec = ((maxRemainingMs + 999L) / 1000L).coerceAtLeast(0L)
+            if (sec > 0L) {
+                perGame[game] = sec
             }
         }
 
         val lastCheckInMs = state.user?.lastCheckInAt?.toDate()?.time
-        val checkedInToday = lastCheckInMs != null && ServerTimeProvider.sameUtcDay(lastCheckInMs, ServerTimeProvider.nowUtcMs())
+        val checkedInToday = lastCheckInMs != null && ServerTimeProvider.sameUtcDay(lastCheckInMs, serverNow)
         val nextCheckInSec = if (checkedInToday) ServerTimeProvider.msUntilNextUtcDay() / 1000L else 0L
 
-        val cdSec = ((maxRemainingMs + 999L) / 1000L).coerceAtLeast(0L)
-        if (cdSec != state.cooldownRemainingSec || nextCheckInSec != state.nextCheckInRemainingSec) {
+        if (perGame != state.cooldownByGame || nextCheckInSec != state.nextCheckInRemainingSec) {
             _uiState.update {
-                it.copy(cooldownRemainingSec = cdSec, nextCheckInRemainingSec = nextCheckInSec)
+                it.copy(cooldownByGame = perGame, nextCheckInRemainingSec = nextCheckInSec)
             }
         }
     }
@@ -484,9 +528,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun applyReferralCode(code: String) {
         val uid = currentUid ?: return
+        val ownCode = _uiState.value.user?.referralCode.orEmpty().trim().uppercase()
+        if (ownCode.isNotEmpty() && code.trim().uppercase() == ownCode) {
+            _uiState.update { it.copy(errorMessage = "You cannot use your own referral code") }
+            return
+        }
+        val cfg = _uiState.value.config
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
-            repository.applyReferralCode(uid, code)
+            repository.applyReferralCode(uid, code, cfg)
                 .onSuccess { _uiState.update { it.copy(isBusy = false, bannerMessage = "Referral code applied!") } }
                 .onFailure { err -> _uiState.update { it.copy(isBusy = false, errorMessage = err.toUserFriendlyMessage()) } }
         }

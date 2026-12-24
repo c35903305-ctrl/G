@@ -6,23 +6,33 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountBalanceWallet
-import androidx.compose.material.icons.filled.Games
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.SupportAgent
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -31,6 +41,7 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,11 +55,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -57,11 +73,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.core.LocalStrings
 import com.example.core.NotificationHelper
+import com.example.core.NotificationSyncWorker
 import com.example.core.ThemeMode
 import com.example.core.attemptAutoSignIn
 import com.example.core.onGoogleSignInClicked
 import com.example.core.resolveStrings
 import com.example.core.signOutUser
+import com.example.data.model.NotificationCategory
 import com.example.ui.components.AmbientGlassBackground
 import com.example.ui.components.BannedOverlay
 import com.example.ui.components.ForceUpdateOverlay
@@ -71,6 +89,8 @@ import com.example.ui.components.SecurityBlockOverlay
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.GamesScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.LeaderboardScreen
+import com.example.ui.screens.MenuScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.SupportScreen
 import com.example.ui.screens.WalletScreen
@@ -98,7 +118,7 @@ private fun CoinMintRoot() {
     val vm: MainViewModel = viewModel()
     val state by vm.uiState.collectAsStateWithLifecycle()
 
-    val strings = remember(state.language) { resolveStrings(state.language) }
+    val strings = remember(state.language, context) { resolveStrings(state.language, context) }
 
     var activeUid by remember { mutableStateOf(Firebase.auth.currentUser?.uid) }
     var authLoading by remember { mutableStateOf(false) }
@@ -121,6 +141,7 @@ private fun CoinMintRoot() {
         activeUid = current?.uid
         activeUid?.let {
             vm.bindUserSession(it)
+            NotificationSyncWorker.schedule(context)
             requestNotifPermissionIfNeeded()
         }
     }
@@ -232,6 +253,8 @@ private fun CoinMintRoot() {
     }
 }
 
+private enum class MenuSubScreen { NONE, PROFILE, SUPPORT }
+
 @Composable
 private fun UserAppShell(
     state: com.example.ui.viewmodel.MainUiState,
@@ -241,18 +264,20 @@ private fun UserAppShell(
     onSignOut: () -> Unit,
 ) {
     val strings = LocalStrings.current
+    // Tab order: 0 = Home, 1 = Leaderboard, 2 = Earn (CENTER), 3 = Wallet, 4 = Menu
     var currentTab by remember { mutableIntStateOf(0) }
-    var gamesInitialTab by remember { mutableIntStateOf(0) }
+    var menuSubScreen by remember { mutableStateOf(MenuSubScreen.NONE) }
+    var gamesInitialGame by remember { mutableStateOf<Int?>(null) }
     var showNotifs by remember { mutableStateOf(false) }
     val snackbarHost = remember { SnackbarHostState() }
     val isExpanded = LocalConfiguration.current.screenWidthDp >= 700
 
     val navItems = listOf(
         Triple(strings.navHome, Icons.Filled.Home, "nav_home"),
-        Triple(strings.navGames, Icons.Filled.Games, "nav_games"),
+        Triple(strings.navLeaderboard, Icons.Filled.EmojiEvents, "nav_leaderboard"),
+        Triple(strings.navEarn, Icons.Filled.MonetizationOn, "nav_earn"),
         Triple(strings.navWallet, Icons.Filled.AccountBalanceWallet, "nav_wallet"),
-        Triple(strings.navSupport, Icons.Filled.SupportAgent, "nav_support"),
-        Triple(strings.navProfile, Icons.Filled.Person, "nav_profile"),
+        Triple(strings.navMenu, Icons.Filled.Menu, "nav_menu"),
     )
 
     LaunchedEffect(state.bannerMessage, state.errorMessage) {
@@ -268,11 +293,55 @@ private fun UserAppShell(
                 if (!isExpanded) {
                     NavigationBar(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)) {
                         navItems.forEachIndexed { idx, (label, icon, tag) ->
+                            val isCenterEarn = idx == 2
+                            val isSelected = currentTab == idx
                             NavigationBarItem(
-                                selected = currentTab == idx,
-                                onClick = { currentTab = idx },
-                                icon = { Icon(icon, contentDescription = label) },
-                                label = { Text(label, maxLines = 1) },
+                                selected = isSelected,
+                                onClick = {
+                                    if (idx != 4) menuSubScreen = MenuSubScreen.NONE
+                                    currentTab = idx
+                                },
+                                icon = {
+                                    if (isCenterEarn) {
+                                        Box(
+                                            modifier = Modifier
+                                                .offset(y = (-2).dp)
+                                                .size(44.dp)
+                                                .shadow(
+                                                    elevation = if (isSelected) 10.dp else 6.dp,
+                                                    shape = CircleShape,
+                                                    spotColor = Color(0xFF176B4D),
+                                                )
+                                                .background(
+                                                    brush = Brush.linearGradient(
+                                                        colors = if (isSelected) {
+                                                            listOf(Color(0xFF176B4D), Color(0xFF42C48F))
+                                                        } else {
+                                                            listOf(Color(0xFF10543C), Color(0xFF176B4D))
+                                                        }
+                                                    ),
+                                                    shape = CircleShape,
+                                                ),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = icon,
+                                                contentDescription = label,
+                                                tint = Color(0xFFF3D9A4),
+                                                modifier = Modifier.size(24.dp),
+                                            )
+                                        }
+                                    } else {
+                                        Icon(icon, contentDescription = label)
+                                    }
+                                },
+                                label = {
+                                    Text(
+                                        text = label,
+                                        maxLines = 1,
+                                        fontWeight = if (isCenterEarn || isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    )
+                                },
                                 modifier = Modifier.testTag(tag),
                             )
                         }
@@ -286,7 +355,10 @@ private fun UserAppShell(
                         navItems.forEachIndexed { idx, (label, icon, tag) ->
                             NavigationRailItem(
                                 selected = currentTab == idx,
-                                onClick = { currentTab = idx },
+                                onClick = {
+                                    if (idx != 4) menuSubScreen = MenuSubScreen.NONE
+                                    currentTab = idx
+                                },
                                 icon = { Icon(icon, contentDescription = label) },
                                 label = { Text(label) },
                                 modifier = Modifier.testTag(tag),
@@ -303,44 +375,88 @@ private fun UserAppShell(
                                 vm.setThemeMode(next)
                             },
                             onOpenNotifications = { showNotifs = true },
+                            onOpenLeaderboard = { currentTab = 1 },
                             onClaimCheckIn = vm::claimDailyCheckIn,
-                            onNavigateToGames = { gameTab ->
-                                gamesInitialTab = gameTab
-                                currentTab = 1
+                            onNavigateToGames = { gameIdx ->
+                                gamesInitialGame = if (gameIdx >= 0) gameIdx else null
+                                currentTab = 2
                             },
                         )
-                        1 -> GamesScreen(
+                        1 -> LeaderboardScreen(
                             state = state,
-                            initialTab = gamesInitialTab,
+                            onBack = { currentTab = 0 },
+                            showBackButton = false,
+                        )
+                        2 -> GamesScreen(
+                            state = state,
+                            initialGameIndex = gamesInitialGame,
+                            onClearInitialGame = { gamesInitialGame = null },
                             onAdFinished = vm::markAdFinished,
                             onClaimReward = vm::claimGameReward,
                         )
-                        2 -> WalletScreen(
+                        3 -> WalletScreen(
                             state = state,
                             getSavedAccount = vm::getSavedAccount,
                             onRefreshRate = vm::refreshRateNow,
                             onSubmitWithdraw = vm::submitWithdraw,
                         )
-                        3 -> SupportScreen(
-                            state = state,
-                            onRefreshTickets = vm::refreshTickets,
-                            onCreateTicket = vm::createTicket,
-                            onOpenTicket = vm::loadTicketMessages,
-                            onReplyTicket = vm::replyTicket,
-                        )
-                        else -> ProfileScreen(
-                            state = state,
-                            onSetTheme = vm::setThemeMode,
-                            onSetLanguage = vm::setLanguage,
-                            onTogglePush = { enabled ->
-                                if (enabled) onRequestNotifPermission()
-                                vm.setPushEnabled(enabled)
-                            },
-                            onRecheckSecurity = vm::refreshSecurityCheck,
-                            onUpdateName = vm::updateDisplayName,
-                            onApplyReferral = vm::applyReferralCode,
-                            onSignOut = onSignOut,
-                        )
+                        else -> when (menuSubScreen) {
+                            MenuSubScreen.PROFILE -> {
+                                BackHandler { menuSubScreen = MenuSubScreen.NONE }
+                                androidx.compose.foundation.layout.Column(modifier = Modifier.fillMaxSize()) {
+                                    SubScreenTopBar(
+                                        title = strings.profileTitle,
+                                        onBack = { menuSubScreen = MenuSubScreen.NONE },
+                                        backTag = "profile_back_to_menu",
+                                    )
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        ProfileScreen(
+                                            state = state,
+                                            onSetTheme = vm::setThemeMode,
+                                            onSetLanguage = vm::setLanguage,
+                                            onTogglePush = { enabled ->
+                                                if (enabled) onRequestNotifPermission()
+                                                vm.setPushEnabled(enabled)
+                                            },
+                                            onRecheckSecurity = vm::refreshSecurityCheck,
+                                            onUpdateName = vm::updateDisplayName,
+                                            onApplyReferral = vm::applyReferralCode,
+                                            onSignOut = onSignOut,
+                                        )
+                                    }
+                                }
+                            }
+                            MenuSubScreen.SUPPORT -> {
+                                BackHandler { menuSubScreen = MenuSubScreen.NONE }
+                                androidx.compose.foundation.layout.Column(modifier = Modifier.fillMaxSize()) {
+                                    SubScreenTopBar(
+                                        title = strings.supportTitle,
+                                        onBack = { menuSubScreen = MenuSubScreen.NONE },
+                                        backTag = "support_back_to_menu",
+                                    )
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        SupportScreen(
+                                            state = state,
+                                            onRefreshTickets = vm::refreshTickets,
+                                            onCreateTicket = vm::createTicket,
+                                            onOpenTicket = vm::loadTicketMessages,
+                                            onReplyTicket = vm::replyTicket,
+                                        )
+                                    }
+                                }
+                            }
+                            MenuSubScreen.NONE -> MenuScreen(
+                                state = state,
+                                onOpenProfile = { menuSubScreen = MenuSubScreen.PROFILE },
+                                onOpenSupport = { menuSubScreen = MenuSubScreen.SUPPORT },
+                                onOpenLeaderboard = { currentTab = 1 },
+                                onOpenWallet = { currentTab = 3 },
+                                onOpenNotifications = { showNotifs = true },
+                                onSetTheme = vm::setThemeMode,
+                                onSetLanguage = vm::setLanguage,
+                                onSignOut = onSignOut,
+                            )
+                        }
                     }
                 }
             }
@@ -350,7 +466,32 @@ private fun UserAppShell(
     if (showNotifs) {
         NotificationsSheet(
             notifications = state.notifications,
-            onMarkRead = vm::markNotificationRead,
+            onNotificationClick = { item ->
+                vm.markNotificationRead(item)
+                showNotifs = false
+                when (item.category) {
+                    NotificationCategory.WITHDRAW.name -> {
+                        menuSubScreen = MenuSubScreen.NONE
+                        currentTab = 3
+                    }
+                    NotificationCategory.SUPPORT.name -> {
+                        currentTab = 4
+                        menuSubScreen = MenuSubScreen.SUPPORT
+                    }
+                    NotificationCategory.UPDATE.name -> onOpenUpdateUrl()
+                    else -> {
+                        if (item.title.contains("referral", ignoreCase = true) ||
+                            item.title.contains("রেফার", ignoreCase = true)
+                        ) {
+                            currentTab = 4
+                            menuSubScreen = MenuSubScreen.PROFILE
+                        } else {
+                            menuSubScreen = MenuSubScreen.NONE
+                            currentTab = 2
+                        }
+                    }
+                }
+            },
             onMarkAllRead = vm::markAllNotificationsRead,
             onDismiss = { showNotifs = false },
         )
@@ -369,5 +510,42 @@ private fun UserAppShell(
                 TextButton(onClick = vm::dismissOptionalUpdate) { Text(strings.laterBtn) }
             },
         )
+    }
+}
+
+@Composable
+private fun SubScreenTopBar(
+    title: String,
+    onBack: () -> Unit,
+    backTag: String,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        shadowElevation = 4.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .padding(horizontal = 6.dp, vertical = 6.dp)
+                .fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.testTag(backTag),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = title,
+                    tint = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
     }
 }

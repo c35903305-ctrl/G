@@ -67,8 +67,14 @@ fun Throwable.toUserFriendlyMessage(fallback: String = "একটি সমস�
         .filterIsInstance<FirebaseFirestoreException>()
         .firstOrNull()
     return when (firestoreErr?.code) {
-        FirebaseFirestoreException.Code.PERMISSION_DENIED ->
-            "অনুমতি নেই (Permission denied)। অনুগ্রহ করে পুনরায় সাইন-ইন করুন।"
+        FirebaseFirestoreException.Code.PERMISSION_DENIED -> {
+            val detail = firestoreErr.message?.takeIf { it.isNotBlank() }?.take(100)
+            if (detail != null) {
+                "অনুমতি নেই (Permission denied: $detail)। অনুগ্রহ করে পুনরায় সাইন-ইন করুন।"
+            } else {
+                "অনুমতি নেই (Permission denied)। অনুগ্রহ করে পুনরায় সাইন-ইন করুন।"
+            }
+        }
         FirebaseFirestoreException.Code.UNAVAILABLE ->
             "ইন্টারনেট বা সার্ভার সাময়িকভাবে বন্ধ আছে।"
         FirebaseFirestoreException.Code.ALREADY_EXISTS ->

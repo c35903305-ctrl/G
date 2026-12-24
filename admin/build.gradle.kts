@@ -75,5 +75,6 @@ dependencies {
   implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
   implementation(libs.retrofit)
+  implementation(libs.androidx.work.runtime.ktx)
   "ksp"(libs.moshi.kotlin.codegen)
 }

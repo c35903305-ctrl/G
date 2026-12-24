@@ -8,7 +8,6 @@ import com.example.core.ProfitCalculator
 import com.example.core.ServerTimeProvider
 import com.example.core.handleFirestoreError
 import com.example.data.model.AppConfig
-import com.example.data.model.AuditLog
 import com.example.data.model.NotificationCategory
 import com.example.data.model.NotificationItem
 import com.example.data.model.SupportTicket
@@ -70,7 +69,6 @@ class FirestoreRepository(context: Context) {
 
     suspend fun saveAppConfig(config: AppConfig): Result<Unit> = runCatchingFirestore {
         configRef().set(config.toMap()).await()
-        writeAuditLog("CONFIG_UPDATE", AppConstants.CONFIG_DOC_ID, "Margin=${config.ownerMarginPercent}%, Maint=${config.maintenance}, MinV=${config.minRequiredVersionCode}, Options=${config.withdrawOptions.size}")
     }
 
     suspend fun ensureUserProfile(): Result<UserProfile> = runCatchingFirestore {
@@ -79,6 +77,14 @@ class FirestoreRepository(context: Context) {
         val ref = userRef(uid)
         val snap = ref.get().await()
         if (snap.exists()) {
+            val raw = snap.data.orEmpty()
+            val migrate = buildLegacyUserMigrationFields(raw)
+            if (migrate.isNotEmpty()) {
+                migrate["updatedAt"] = FieldValue.serverTimestamp()
+                ref.update(migrate).await()
+                val refreshed = ref.get().await()
+                return@runCatchingFirestore refreshed.toObject(UserProfile::class.java) ?: error("Profile parse failed")
+            }
             val existing = snap.toObject(UserProfile::class.java) ?: error("Profile parse failed")
             return@runCatchingFirestore existing
         }
@@ -245,7 +251,6 @@ class FirestoreRepository(context: Context) {
             "createdAt" to FieldValue.serverTimestamp(),
         )
         db.collection(AppConstants.GLOBAL_NOTIF_COLLECTION).document(id).set(payload).await()
-        writeAuditLog("GLOBAL_NOTIF", id, title.trim().take(100))
     }
 
     suspend fun sendUserNotification(targetUid: String, title: String, body: String, category: NotificationCategory): Result<Unit> = runCatchingFirestore {
@@ -258,7 +263,6 @@ class FirestoreRepository(context: Context) {
             "createdAt" to FieldValue.serverTimestamp(),
         )
         userRef(targetUid).collection(AppConstants.NOTIFICATIONS_SUBCOLLECTION).document(id).set(payload).await()
-        writeAuditLog("USER_NOTIF", targetUid, title.trim().take(100))
     }
 
     private suspend fun createOwnerAlert(title: String, body: String, category: NotificationCategory) {
@@ -304,11 +308,7 @@ class FirestoreRepository(context: Context) {
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
         ).await()
-        createOwnerAlert(
-            title = "Security Flag: ${uid.take(6)}",
-            body = issuesSummary.take(400),
-            category = NotificationCategory.SECURITY,
-        )
+        // Never send SECURITY/risk push notifications to Admin
     }
 
     /**
@@ -680,7 +680,6 @@ class FirestoreRepository(context: Context) {
             body = clean.take(240),
             category = NotificationCategory.SUPPORT,
         )
-        writeAuditLog("TICKET_REPLY", ticket.id, "Status=$nextStatus")
     }
 
     suspend fun closeTicketAsAdmin(ticket: SupportTicket): Result<Unit> = runCatchingFirestore {
@@ -732,22 +731,6 @@ class FirestoreRepository(context: Context) {
         awaitClose { reg.remove() }
     }
 
-    fun observeAuditLogs(): Flow<List<AuditLog>> = callbackFlow {
-        val reg = db.collection(AppConstants.AUDIT_COLLECTION)
-            .orderBy("createdAt", Query.Direction.DESCENDING)
-            .limit(40)
-            .addSnapshotListener { snap, error ->
-                if (error != null) {
-                    handleFirestoreError(error, OperationType.LIST, AppConstants.AUDIT_COLLECTION)
-                    trySend(emptyList())
-                    return@addSnapshotListener
-                }
-                val list = snap?.documents?.mapNotNull { it.toObject(AuditLog::class.java) }.orEmpty()
-                trySend(list)
-            }
-        awaitClose { reg.remove() }
-    }
-
     suspend fun fetchUserTaskLogsOnce(uid: String): Result<List<TaskLog>> = runCatchingFirestore {
         val snap = userRef(uid).collection(AppConstants.TASK_LOGS_SUBCOLLECTION)
             .orderBy("createdAt", Query.Direction.DESCENDING)
@@ -785,13 +768,10 @@ class FirestoreRepository(context: Context) {
                 val uSnap = tx.get(uRef)
                 val user = uSnap.toObject(UserProfile::class.java)
                 if (user != null) {
-                    tx.update(
-                        uRef,
-                        mapOf(
-                            "coins" to (user.coins + current.coins),
-                            "updatedAt" to FieldValue.serverTimestamp(),
-                        ),
-                    )
+                    val refundUpdates = buildLegacyUserMigrationFields(uSnap.data.orEmpty())
+                    refundUpdates["coins"] = user.coins + current.coins
+                    refundUpdates["updatedAt"] = FieldValue.serverTimestamp()
+                    tx.update(uRef, refundUpdates)
                 }
             }
         }.await()
@@ -807,48 +787,39 @@ class FirestoreRepository(context: Context) {
             body = msg.trim(),
             category = NotificationCategory.WITHDRAW,
         )
-        writeAuditLog(
-            action = if (approve) "WITHDRAW_APPROVE" else "WITHDRAW_REJECT",
-            targetId = request.id,
-            details = "${request.userEmail} | ${request.coins} coins | ${request.method}/${request.network}",
-        )
     }
 
     suspend fun toggleUserBan(user: UserProfile, ban: Boolean): Result<Unit> = runCatchingFirestore {
-        userRef(user.id).update(
-            mapOf(
-                "banned" to ban,
-                "updatedAt" to FieldValue.serverTimestamp(),
-            )
-        ).await()
-        writeAuditLog(if (ban) "USER_BAN" else "USER_UNBAN", user.id, user.email)
+        val ref = userRef(user.id)
+        val snap = ref.get().await()
+        val updates = buildLegacyUserMigrationFields(snap.data.orEmpty())
+        updates["banned"] = ban
+        updates["updatedAt"] = FieldValue.serverTimestamp()
+        ref.update(updates).await()
     }
 
     suspend fun setUserRiskFlag(user: UserProfile, flagged: Boolean): Result<Unit> = runCatchingFirestore {
-        userRef(user.id).update(
-            mapOf(
-                "riskFlag" to flagged,
-                "updatedAt" to FieldValue.serverTimestamp(),
-            )
-        ).await()
-        writeAuditLog("USER_RISK", user.id, "riskFlag=$flagged")
+        val ref = userRef(user.id)
+        val snap = ref.get().await()
+        val updates = buildLegacyUserMigrationFields(snap.data.orEmpty())
+        updates["riskFlag"] = flagged
+        updates["updatedAt"] = FieldValue.serverTimestamp()
+        ref.update(updates).await()
     }
 
-    private suspend fun writeAuditLog(action: String, targetId: String, details: String) {
-        try {
-            val email = currentEmail() ?: return
-            val id = "ev_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}"
-            db.collection(AppConstants.AUDIT_COLLECTION).document(id).set(
-                hashMapOf<String, Any>(
-                    "actorEmail" to email,
-                    "action" to action.take(60),
-                    "targetId" to targetId.take(128),
-                    "details" to details.take(500),
-                    "createdAt" to FieldValue.serverTimestamp(),
-                )
-            ).await()
-        } catch (_: Exception) {
+    private fun buildLegacyUserMigrationFields(raw: Map<String, Any?>): HashMap<String, Any> {
+        val legacyKeys = listOf("socialUsername", "todayTasks", "lastCheckInDate")
+        val migrate = hashMapOf<String, Any>()
+        if (raw["captchaToday"] == null) migrate["captchaToday"] = 0L
+        if (raw["quizToday"] == null) migrate["quizToday"] = 0L
+        if (raw["scratchToday"] == null) migrate["scratchToday"] = 0L
+        if (raw["spinToday"] == null) migrate["spinToday"] = 0L
+        if (raw["savedAccounts"] == null) migrate["savedAccounts"] = emptyMap<String, String>()
+        if (raw["todayDate"] == null) migrate["todayDate"] = ServerTimeProvider.todayUtcIso()
+        legacyKeys.forEach { key ->
+            if (raw.containsKey(key)) migrate[key] = FieldValue.delete()
         }
+        return migrate
     }
 
     private suspend fun <T> runCatchingFirestore(block: suspend () -> T): Result<T> {
@@ -857,6 +828,7 @@ class FirestoreRepository(context: Context) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "admin_repository")
             Result.failure(e)
         }
     }

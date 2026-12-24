@@ -39,26 +39,36 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -67,6 +77,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -141,7 +152,7 @@ fun AmbientGlassBackground(
 }
 
 /**
- * Translucent glossy glass container with top sheen highlight and glowing hairline border.
+ * Elevated soft-shadow card (no harsh borders) with crisp Light/Dark surface contrast.
  */
 @Composable
 fun GlassCard(
@@ -149,29 +160,198 @@ fun GlassCard(
     cornerRadius: Dp = 22.dp,
     contentPadding: PaddingValues = PaddingValues(16.dp),
     accentBorder: Color? = null,
+    elevation: Dp = 8.dp,
+    containerColor: Color? = null,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val dark = isAppDarkTheme()
-    val fill = if (dark) GlassDarkFill else GlassLightFill
-    val sheen = if (dark) GlassDarkHighlight else GlassLightHighlight
-    val borderColor = accentBorder ?: if (dark) GlassDarkBorder else GlassLightBorder
+    val baseFill = containerColor ?: MaterialTheme.colorScheme.surface
+    val sheen = if (dark) Color.White.copy(alpha = 0.04f) else Color.White.copy(alpha = 0.7f)
+    val shadowTint = if (accentBorder != null) {
+        accentBorder.copy(alpha = if (dark) 0.35f else 0.22f)
+    } else if (dark) {
+        Color.Black.copy(alpha = 0.55f)
+    } else {
+        Color(0xFF18211B).copy(alpha = 0.14f)
+    }
     val shape = RoundedCornerShape(cornerRadius)
-
     val clickMod = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
+
     Box(
         modifier = modifier
-            .clip(shape)
-            .background(fill)
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(sheen, Color.Transparent),
-                )
+            .shadow(
+                elevation = if (dark) (elevation * 1.15f) else elevation,
+                shape = shape,
+                ambientColor = shadowTint,
+                spotColor = shadowTint,
             )
-            .border(BorderStroke(1.dp, borderColor), shape)
+            .clip(shape)
+            .background(baseFill)
+            .background(Brush.verticalGradient(colors = listOf(sheen, Color.Transparent)))
             .then(clickMod),
     ) {
-        Column(modifier = Modifier.padding(contentPadding), content = content)
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+            Column(modifier = Modifier.padding(contentPadding), content = content)
+        }
+    }
+}
+
+/**
+ * Clean soft-surface input field with label ABOVE the box (eliminates floating placeholder background notches).
+ */
+@Composable
+fun SoftTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    label: String? = null,
+    placeholder: String = "",
+    singleLine: Boolean = true,
+    minLines: Int = 1,
+    maxLines: Int = if (singleLine) 1 else 6,
+    isError: Boolean = false,
+    enabled: Boolean = true,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    leadingIcon: (@Composable () -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null,
+    testTag: String? = null,
+) {
+    val dark = isAppDarkTheme()
+    val shape = RoundedCornerShape(15.dp)
+    val bgColor = if (dark) Color(0xFF232E28) else Color(0xFFF1F4EE)
+    val focusBorder = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+    val idleBorder = if (isError) MaterialTheme.colorScheme.error.copy(alpha = 0.7f) else Color.Transparent
+
+    Column(modifier = modifier) {
+        if (!label.isNullOrBlank()) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 4.dp, bottom = 6.dp),
+            )
+        }
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            placeholder = if (placeholder.isNotBlank()) {
+                {
+                    Text(
+                        text = placeholder,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                    )
+                }
+            } else null,
+            singleLine = singleLine,
+            minLines = minLines,
+            maxLines = maxLines,
+            isError = isError,
+            enabled = enabled,
+            keyboardOptions = keyboardOptions,
+            leadingIcon = leadingIcon,
+            trailingIcon = trailingIcon,
+            shape = shape,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = bgColor,
+                unfocusedContainerColor = bgColor,
+                disabledContainerColor = bgColor.copy(alpha = 0.55f),
+                errorContainerColor = bgColor,
+                focusedBorderColor = focusBorder,
+                unfocusedBorderColor = idleBorder,
+                disabledBorderColor = Color.Transparent,
+                errorBorderColor = MaterialTheme.colorScheme.error,
+                focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                cursorColor = MaterialTheme.colorScheme.primary,
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun <T> ShadowDropdownSelector(
+    label: String,
+    items: List<T>,
+    selectedItem: T,
+    itemLabel: (T) -> String,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    testTag: String = "dropdown_selector",
+    enabled: Boolean = true,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val dark = isAppDarkTheme()
+    val shape = RoundedCornerShape(16.dp)
+    val shadowTint = if (dark) Color.Black.copy(alpha = 0.45f) else Color(0xFF18211B).copy(alpha = 0.12f)
+    val bgColor = if (dark) Color(0xFF232E28) else Color(0xFFF1F4EE)
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        if (label.isNotBlank()) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 4.dp, bottom = 6.dp),
+            )
+        }
+        ExposedDropdownMenuBox(
+            expanded = expanded && enabled,
+            onExpandedChange = { if (enabled) expanded = !expanded },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            OutlinedTextField(
+                value = itemLabel(selectedItem),
+                onValueChange = {},
+                readOnly = true,
+                enabled = enabled,
+                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded && enabled) },
+                shape = shape,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = bgColor,
+                    unfocusedContainerColor = bgColor,
+                    disabledContainerColor = bgColor.copy(alpha = 0.6f),
+                    focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
+                    unfocusedBorderColor = Color.Transparent,
+                    disabledBorderColor = Color.Transparent,
+                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                ),
+                modifier = Modifier
+                    .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                    .fillMaxWidth()
+                    .shadow(4.dp, shape, ambientColor = shadowTint, spotColor = shadowTint)
+                    .testTag(testTag),
+            )
+            ExposedDropdownMenu(
+                expanded = expanded && enabled,
+                onDismissRequest = { expanded = false },
+                containerColor = MaterialTheme.colorScheme.surface,
+            ) {
+                items.forEach { item ->
+                    val isSelected = item == selectedItem
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = itemLabel(item),
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            )
+                        },
+                        onClick = {
+                            expanded = false
+                            onSelect(item)
+                        },
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -207,11 +387,12 @@ fun SectionHeader(
 
 @Composable
 fun CoinPill(amount: String, modifier: Modifier = Modifier) {
+    val dark = isAppDarkTheme()
     Surface(
         modifier = modifier,
         shape = CircleShape,
-        color = AmberGold.copy(alpha = 0.16f),
-        border = BorderStroke(1.dp, AmberGold.copy(alpha = 0.45f)),
+        shadowElevation = 2.dp,
+        color = if (dark) Color(0xFF332A19) else Color(0xFFF6EFE1),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -228,7 +409,7 @@ fun CoinPill(amount: String, modifier: Modifier = Modifier) {
                 text = amount,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
-                color = if (isAppDarkTheme()) AmberGold else Color(0xFF92400E),
+                color = if (dark) Color(0xFFF3D9A4) else Color(0xFF6B4E1E),
             )
         }
     }
@@ -236,30 +417,31 @@ fun CoinPill(amount: String, modifier: Modifier = Modifier) {
 
 @Composable
 fun StatusChip(text: String, color: Color, modifier: Modifier = Modifier) {
+    val dark = isAppDarkTheme()
     Surface(
         modifier = modifier,
         shape = CircleShape,
-        color = color.copy(alpha = 0.16f),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.45f)),
+        color = color.copy(alpha = if (dark) 0.22f else 0.14f),
     ) {
         Text(
             text = text,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
-            color = color,
+            color = if (dark) color.copy(alpha = 0.95f) else color,
         )
     }
 }
 
 @Composable
 fun WithdrawStatusBadge(status: String) {
-    val color = when (status) {
-        WithdrawStatus.APPROVED.name -> ElectricEmerald
-        WithdrawStatus.REJECTED.name -> RoseError
-        else -> AmberGold
+    val strings = LocalStrings.current
+    val (label, color) = when (status) {
+        WithdrawStatus.APPROVED.name -> (if (strings.isBengali) "অনুমোদিত" else "Approved") to ElectricEmerald
+        WithdrawStatus.REJECTED.name -> (if (strings.isBengali) "প্রত্যাখ্যাত" else "Rejected") to RoseError
+        else -> (if (strings.isBengali) "অপেক্ষমান" else "Pending") to AmberGold
     }
-    StatusChip(text = status, color = color)
+    StatusChip(text = label, color = color)
 }
 
 @Composable
@@ -567,7 +749,7 @@ fun BannedOverlay(onSignOut: () -> Unit) {
 @Composable
 fun NotificationsSheet(
     notifications: List<NotificationItem>,
-    onMarkRead: (NotificationItem) -> Unit,
+    onNotificationClick: (NotificationItem) -> Unit,
     onMarkAllRead: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -575,6 +757,7 @@ fun NotificationsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Column(
             modifier = Modifier
@@ -590,7 +773,12 @@ fun NotificationsSheet(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Notifications, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.width(8.dp))
-                    Text(strings.notificationsTitle, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = strings.notificationsTitle,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
                 }
                 if (notifications.any { !it.read }) {
                     TextButton(onClick = onMarkAllRead, modifier = Modifier.height(48.dp).testTag("notif_mark_all_btn")) {
@@ -605,7 +793,7 @@ fun NotificationsSheet(
                 EmptyStateCard(Icons.Filled.Notifications, strings.noNotifications)
             } else {
                 LazyColumn(
-                    modifier = Modifier.fillMaxWidth().height(360.dp),
+                    modifier = Modifier.fillMaxWidth().height(380.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     items(notifications, key = { (if (it.globalSource) "g_" else "u_") + it.id }) { item ->
@@ -621,10 +809,15 @@ fun NotificationsSheet(
                             cornerRadius = 16.dp,
                             contentPadding = PaddingValues(14.dp),
                             accentBorder = accent.copy(alpha = if (!item.read) 0.7f else 0.35f),
-                            onClick = { onMarkRead(item) },
+                            onClick = { onNotificationClick(item) },
                         ) {
                             Row(verticalAlignment = Alignment.Top) {
-                                Icon(catIcon, contentDescription = null, tint = if (!item.read) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+                                Icon(
+                                    catIcon,
+                                    contentDescription = null,
+                                    tint = if (!item.read) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(22.dp),
+                                )
                                 Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Row(
@@ -636,6 +829,7 @@ fun NotificationsSheet(
                                             text = item.title,
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = if (!item.read) FontWeight.Bold else FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface,
                                             modifier = Modifier.weight(1f),
                                         )
                                         if (item.globalSource) {
@@ -649,12 +843,24 @@ fun NotificationsSheet(
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = AppConstants.formatDateTime(item.createdAt?.toDate()),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = AppConstants.formatDateTime(item.createdAt?.toDate()),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Text(
+                                            text = strings.tapToOpen,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
                                 }
                             }
                         }

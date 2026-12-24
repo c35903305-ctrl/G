@@ -83,6 +83,8 @@ object ServerTimeProvider {
 
     fun todayUtcIso(): String = AppConstants.formatUtcIso(nowUtcMs())
 
+    fun currentMonthIso(): String = AppConstants.formatUtcMonthIso(nowUtcMs())
+
     fun msUntilNextUtcDay(): Long {
         val now = nowUtcMs()
         val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {

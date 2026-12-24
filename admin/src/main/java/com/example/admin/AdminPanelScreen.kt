@@ -1,5 +1,6 @@
 package com.example.admin
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,16 +11,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AccountBalanceWallet
@@ -32,11 +35,11 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -65,11 +68,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.example.core.AppConstants
 import com.example.core.ThemeMode
+import com.example.data.model.AdNetworkType
 import com.example.data.model.NotificationCategory
 import com.example.data.model.SupportTicket
+import com.example.data.model.TaskType
+import com.example.data.model.TicketCategory
+import com.example.data.model.TicketMessage
 import com.example.data.model.TicketStatus
 import com.example.data.model.UserProfile
 import com.example.data.model.WithdrawRequest
@@ -80,14 +86,40 @@ import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.GlassCard
 import com.example.ui.components.NotificationsSheet
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.ShadowDropdownSelector
 import com.example.ui.components.StatusChip
 import com.example.ui.components.TicketStatusBadge
 import com.example.ui.components.WithdrawStatusBadge
+import com.example.ui.components.isAppDarkTheme
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.ElectricEmerald
 import com.example.ui.theme.RoseError
 import java.util.Locale
+
+private val adminSendableCategories = listOf(
+    NotificationCategory.UPDATE,
+    NotificationCategory.GENERAL,
+    NotificationCategory.WITHDRAW,
+    NotificationCategory.SUPPORT,
+)
+
+private fun friendlyTaskName(raw: String): String = when (raw) {
+    TaskType.CAPTCHA.name -> "Captcha Challenge"
+    TaskType.QUIZ.name -> "Math Quiz"
+    TaskType.SCRATCH.name -> "Scratch Card"
+    TaskType.CHECK_IN.name -> "Daily Check-In"
+    TaskType.SPIN.name -> "Spin Bonus"
+    else -> raw.replace("_", " ").lowercase(Locale.US).replaceFirstChar { it.uppercase() }
+}
+
+private fun friendlyWithdrawAmount(wd: WithdrawRequest): String {
+    return if (wd.currency.equals("BDT", ignoreCase = true)) {
+        "৳${String.format(Locale.US, "%,.2f", wd.fiatAmount)}"
+    } else {
+        "${String.format(Locale.US, "%.4f", wd.fiatAmount)} ${wd.currency}"
+    }
+}
 
 @Composable
 fun AdminPanelScreen(
@@ -98,14 +130,43 @@ fun AdminPanelScreen(
     val tabs = listOf("Overview", "Withdraws", "Users", "Tickets", "Notify", "Settings")
     var selectedTab by remember { mutableIntStateOf(0) }
     var showAlertsSheet by remember { mutableStateOf(false) }
-    var auditTargetUid by remember { mutableStateOf<String?>(null) }
+    var inspectTargetUser by remember { mutableStateOf<Pair<String, String>?>(null) }
     var directNotifyUser by remember { mutableStateOf<UserProfile?>(null) }
-    var activeTicket by remember { mutableStateOf<SupportTicket?>(null) }
+    var activeTicketId by remember { mutableStateOf<String?>(null) }
     val snackbarHost = remember { SnackbarHostState() }
+
+    val activeTicket = activeTicketId?.let { id -> state.tickets.firstOrNull { it.id == id } }
 
     LaunchedEffect(state.bannerMessage, state.errorMessage) {
         state.bannerMessage?.let { snackbarHost.showSnackbar(it); vm.clearMessages() }
         state.errorMessage?.let { snackbarHost.showSnackbar(it); vm.clearMessages() }
+    }
+
+    if (activeTicket != null) {
+        BackHandler { activeTicketId = null }
+        AmbientGlassBackground {
+            Scaffold(
+                containerColor = Color.Transparent,
+                snackbarHost = { SnackbarHost(snackbarHost) },
+            ) { innerPadding ->
+                Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                    AdminTicketChatboxScreen(
+                        ticket = activeTicket,
+                        messages = state.activeTicketMessages,
+                        isLoading = state.isLoadingMessages,
+                        isBusy = state.isBusy,
+                        onBack = { activeTicketId = null },
+                        onRefresh = { vm.loadTicketMessages(activeTicket.id) },
+                        onReply = { body, close ->
+                            vm.replyTicket(activeTicket, body, close) {
+                                if (close) activeTicketId = null
+                            }
+                        },
+                    )
+                }
+            }
+        }
+        return
     }
 
     AmbientGlassBackground {
@@ -123,7 +184,7 @@ fun AdminPanelScreen(
                         Icon(Icons.Filled.AdminPanelSettings, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
                         Spacer(Modifier.width(8.dp))
                         Column {
-                            Text("CoinMint Admin", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            Text("CoinMint Admin", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
                             Text(state.ownerEmail, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
@@ -171,8 +232,8 @@ fun AdminPanelScreen(
                     1 -> AdminWithdrawsTab(
                         withdraws = state.withdraws,
                         isBusy = state.isBusy,
-                        onAuditUser = { uid ->
-                            auditTargetUid = uid
+                        onInspectUser = { uid, name ->
+                            inspectTargetUser = uid to name
                             vm.inspectUserLogs(uid)
                         },
                         onProcess = vm::processWithdraw,
@@ -188,7 +249,7 @@ fun AdminPanelScreen(
                         state = state,
                         onRefresh = vm::refreshTickets,
                         onOpenTicket = { t ->
-                            activeTicket = t
+                            activeTicketId = t.id
                             vm.loadTicketMessages(t.id)
                         },
                     )
@@ -224,49 +285,56 @@ fun AdminPanelScreen(
         )
     }
 
-    auditTargetUid?.let { uid ->
-        Dialog(onDismissRequest = { auditTargetUid = null }) {
-            GlassCard {
-                Text("User Task Audit (${uid.take(8)})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+    inspectTargetUser?.let { (_, userName) ->
+        Dialog(onDismissRequest = { inspectTargetUser = null }) {
+            GlassCard(elevation = 12.dp) {
+                Text("Recent Activity • $userName", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(10.dp))
                 if (state.inspectedUserLogs.isEmpty()) {
-                    Text("No logs found.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("No recent task activity found.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
-                    LazyColumn(modifier = Modifier.height(260.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LazyColumn(modifier = Modifier.height(280.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(state.inspectedUserLogs, key = { it.id }) { log ->
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("${log.taskType} (Margin ${log.ownerProfitCoins})", style = MaterialTheme.typography.bodyMedium)
-                                CoinPill("+${log.userCoins}")
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(friendlyTaskName(log.taskType), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                                        Text(
+                                            text = "${AppConstants.formatDateTime(log.createdAt?.toDate())} • Profit: +${log.ownerProfitCoins}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    CoinPill("+${AppConstants.formatCoins(log.userCoins)}")
+                                }
                             }
                         }
                     }
                 }
-                Spacer(Modifier.height(10.dp))
-                OutlinedButton(onClick = { auditTargetUid = null }, modifier = Modifier.fillMaxWidth().height(48.dp)) {
+                Spacer(Modifier.height(12.dp))
+                OutlinedButton(onClick = { inspectTargetUser = null }, modifier = Modifier.fillMaxWidth().height(48.dp)) {
                     Text("Close")
                 }
             }
         }
-    }
-
-    activeTicket?.let { t ->
-        AdminTicketReplyDialog(
-            ticket = state.tickets.firstOrNull { it.id == t.id } ?: t,
-            messages = state.activeTicketMessages,
-            isLoading = state.isLoadingMessages,
-            isBusy = state.isBusy,
-            onRefresh = { vm.loadTicketMessages(t.id) },
-            onReply = { body, close -> vm.replyTicket(t, body, close) { if (close) activeTicket = null } },
-            onDismiss = { activeTicket = null },
-        )
     }
 }
 
 @Composable
 private fun AdminOverviewTab(state: AdminUiState) {
     val pendingWd = state.withdraws.count { it.status == WithdrawStatus.PENDING.name }
+    val pendingCoins = state.withdraws.filter { it.status == WithdrawStatus.PENDING.name }.sumOf { it.coins }
     val openTk = state.tickets.count { it.status == TicketStatus.OPEN.name }
-    val riskUsers = state.users.count { it.riskFlag }
+    val totalUserCoins = state.users.sumOf { it.coins }
+    val adNetworkLabel = AdNetworkType.entries.firstOrNull { it.name == state.config.adNetwork }?.label ?: state.config.adNetwork
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -275,42 +343,57 @@ private fun AdminOverviewTab(state: AdminUiState) {
     ) {
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                KpiCard("Users", "${state.users.size}", MaterialTheme.colorScheme.primary, Modifier.weight(1f))
-                KpiCard("Pending WD", "$pendingWd", AmberGold, Modifier.weight(1f))
+                KpiCard("Total Users", AppConstants.formatCoins(state.users.size.toLong()), MaterialTheme.colorScheme.primary, Modifier.weight(1f))
+                KpiCard("Pending Payouts", "$pendingWd", AmberGold, Modifier.weight(1f))
             }
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 KpiCard("Open Tickets", "$openTk", CyberCyan, Modifier.weight(1f))
-                KpiCard("Risk Flags", "$riskUsers", RoseError, Modifier.weight(1f))
+                KpiCard("User Balances", AppConstants.formatCoins(totalUserCoins), ElectricEmerald, Modifier.weight(1f))
             }
         }
         item {
-            GlassCard(accentBorder = AmberGold.copy(alpha = 0.45f)) {
-                Text("Live Exchange & Margin", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(6.dp))
-                Text("1 USDT = ৳${String.format(Locale.US, "%.2f", state.usdtToBdtRate)} (${state.rateSource})", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
-                Text("Owner Margin: ${state.config.ownerMarginPercent}%  •  Ad Network: ${state.config.adNetwork}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("Maintenance: ${if (state.config.maintenance) "ON" else "OFF"}  •  Min Ver: ${state.config.minRequiredVersionCode}", style = MaterialTheme.typography.bodyMedium, color = if (state.config.maintenance) RoseError else MaterialTheme.colorScheme.primary)
-            }
-        }
-        item { SectionHeader(title = "Recent Audit Logs") }
-        items(state.auditLogs, key = { it.id }) { ev ->
-            GlassCard(cornerRadius = 14.dp, contentPadding = PaddingValues(12.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(ev.action, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                    Text(AppConstants.formatDateTime(ev.createdAt?.toDate()), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            GlassCard(accentBorder = AmberGold, elevation = 8.dp) {
+                Text("Live System Summary", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                Spacer(Modifier.height(10.dp))
+                SummaryRow("USDT → BDT Rate", "৳${String.format(Locale.US, "%.2f", state.usdtToBdtRate)} (${state.rateSource})")
+                SummaryRow("Owner Margin", "${state.config.ownerMarginPercent}%")
+                SummaryRow("Ad Network", adNetworkLabel)
+                SummaryRow("Pending Coin Total", "${AppConstants.formatCoins(pendingCoins)} coins")
+                SummaryRow("App Version Gate", "Min v${state.config.minRequiredVersionCode} • Latest v${state.config.latestVersionName}")
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatusChip(
+                        text = if (state.config.maintenance) "Maintenance: ON" else "App Status: Live",
+                        color = if (state.config.maintenance) RoseError else ElectricEmerald,
+                    )
+                    StatusChip(
+                        text = "Cooldown: ${state.config.cooldownSeconds}s",
+                        color = CyberCyan,
+                    )
                 }
-                Text(ev.details, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
 }
 
 @Composable
+private fun SummaryRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+    }
+}
+
+@Composable
 private fun KpiCard(label: String, value: String, accent: Color, modifier: Modifier = Modifier) {
-    GlassCard(modifier = modifier, accentBorder = accent.copy(alpha = 0.45f)) {
-        Text(value, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold, color = accent)
+    GlassCard(modifier = modifier, accentBorder = accent, elevation = 7.dp) {
+        Text(value, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold, color = accent, maxLines = 1)
         Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
@@ -319,11 +402,19 @@ private fun KpiCard(label: String, value: String, accent: Color, modifier: Modif
 private fun AdminWithdrawsTab(
     withdraws: List<WithdrawRequest>,
     isBusy: Boolean,
-    onAuditUser: (String) -> Unit,
+    onInspectUser: (String, String) -> Unit,
     onProcess: (WithdrawRequest, Boolean, String) -> Unit,
 ) {
-    var filterPending by remember { mutableStateOf(true) }
-    val filtered = if (filterPending) withdraws.filter { it.status == WithdrawStatus.PENDING.name } else withdraws
+    val filterOptions = listOf("Pending", "Approved", "Rejected", "All")
+    var selectedFilter by remember { mutableStateOf("Pending") }
+    val filtered = remember(withdraws, selectedFilter) {
+        when (selectedFilter) {
+            "Pending" -> withdraws.filter { it.status == WithdrawStatus.PENDING.name }
+            "Approved" -> withdraws.filter { it.status == WithdrawStatus.APPROVED.name }
+            "Rejected" -> withdraws.filter { it.status == WithdrawStatus.REJECTED.name }
+            else -> withdraws
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -331,36 +422,55 @@ private fun AdminWithdrawsTab(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = filterPending, onClick = { filterPending = true }, label = { Text("Pending") })
-                FilterChip(selected = !filterPending, onClick = { filterPending = false }, label = { Text("All (${withdraws.size})") })
-            }
+            ShadowDropdownSelector(
+                label = "Filter Requests",
+                items = filterOptions,
+                selectedItem = selectedFilter,
+                itemLabel = { opt ->
+                    val count = when (opt) {
+                        "Pending" -> withdraws.count { it.status == WithdrawStatus.PENDING.name }
+                        "Approved" -> withdraws.count { it.status == WithdrawStatus.APPROVED.name }
+                        "Rejected" -> withdraws.count { it.status == WithdrawStatus.REJECTED.name }
+                        else -> withdraws.size
+                    }
+                    "$opt ($count)"
+                },
+                onSelect = { selectedFilter = it },
+                testTag = "admin_withdraw_filter_dropdown",
+            )
         }
         if (filtered.isEmpty()) {
             item { EmptyStateCard(Icons.Filled.AccountBalanceWallet, "No withdrawal requests here.") }
         } else {
             items(filtered, key = { it.id }) { wd ->
                 var note by remember(wd.id) { mutableStateOf("") }
-                GlassCard(accentBorder = if (wd.riskFlag) RoseError.copy(alpha = 0.6f) else null) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                GlassCard(elevation = 7.dp, accentBorder = if (wd.status == WithdrawStatus.PENDING.name) AmberGold else null) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("${wd.userName} • ${wd.method} (${wd.network})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Text(wd.accountDetails, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
-                            Text("${wd.fiatAmount} ${wd.currency} (${wd.coins} coins)", style = MaterialTheme.typography.bodyMedium)
+                            Text(wd.userName.ifBlank { "Player" }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                            Text("${wd.method} • ${wd.network}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                         }
                         WithdrawStatusBadge(wd.status)
                     }
-                    if (wd.riskFlag) {
-                        Spacer(Modifier.height(4.dp))
-                        StatusChip(text = "RISK FLAG", color = RoseError)
-                    }
                     Spacer(Modifier.height(8.dp))
-                    OutlinedButton(onClick = { onAuditUser(wd.userId) }, modifier = Modifier.height(48.dp)) {
-                        Text("Inspect Task Logs")
+                    SummaryRow("Account / Wallet", wd.accountDetails)
+                    SummaryRow("Payout Amount", friendlyWithdrawAmount(wd))
+                    SummaryRow("Coins", AppConstants.formatCoins(wd.coins))
+                    SummaryRow("Requested", AppConstants.formatDateFull(wd.createdAt?.toDate()))
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(onClick = { onInspectUser(wd.userId, wd.userName.ifBlank { "User" }) }, modifier = Modifier.fillMaxWidth().height(48.dp)) {
+                        Text("View User Activity")
                     }
                     if (wd.status == WithdrawStatus.PENDING.name) {
                         Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(value = note, onValueChange = { note = it.take(200) }, label = { Text("Owner Note (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(
+                            value = note,
+                            onValueChange = { note = it.take(200) },
+                            label = { Text("Note for user (optional)") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                         Spacer(Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
@@ -383,6 +493,9 @@ private fun AdminWithdrawsTab(
                                 Text("Reject")
                             }
                         }
+                    } else if (wd.ownerNote.isNotBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text("Note: ${wd.ownerNote}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -398,44 +511,92 @@ private fun AdminUsersTab(
     onClearRisk: (UserProfile) -> Unit,
     onNotifyUser: (UserProfile) -> Unit,
 ) {
+    var searchQuery by remember { mutableStateOf("") }
+    val filteredUsers = remember(users, searchQuery) {
+        val q = searchQuery.trim().lowercase(Locale.US)
+        if (q.isEmpty()) users else users.filter { u ->
+            u.displayName.lowercase(Locale.US).contains(q) ||
+                u.email.lowercase(Locale.US).contains(q) ||
+                u.referralCode.lowercase(Locale.US).contains(q) ||
+                u.id.lowercase(Locale.US).contains(q)
+        }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        items(users, key = { it.id }) { u ->
-            GlassCard(accentBorder = if (u.banned || u.riskFlag) RoseError.copy(alpha = 0.55f) else null) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(u.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text(u.email, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        item {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it.take(80) },
+                placeholder = { Text("Search by name, email, or referral code") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Search users") },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                        }
                     }
-                    CoinPill("${u.coins}")
-                }
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (u.banned) StatusChip("BANNED", RoseError)
-                    if (u.riskFlag) StatusChip("RISK", AmberGold)
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { onNotifyUser(u) }, modifier = Modifier.weight(1f).height(48.dp)) {
-                        Icon(Icons.Filled.Notifications, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Notify")
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth().testTag("admin_user_search_input"),
+            )
+        }
+        item {
+            Text(
+                text = "Showing ${filteredUsers.size} of ${users.size} users",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (filteredUsers.isEmpty()) {
+            item { EmptyStateCard(Icons.Filled.Search, "No users match your search.") }
+        } else {
+            items(filteredUsers, key = { it.id }) { u ->
+                GlassCard(elevation = 7.dp, accentBorder = if (u.banned) RoseError else null) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(u.displayName.ifBlank { "Player" }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                            Text(u.email, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        CoinPill(AppConstants.formatCoins(u.coins))
                     }
-                    if (u.riskFlag) {
-                        OutlinedButton(onClick = { onClearRisk(u) }, modifier = Modifier.height(48.dp)) { Text("Clear Risk") }
+                    Spacer(Modifier.height(8.dp))
+                    SummaryRow("Total Earned", "${AppConstants.formatCoins(u.totalEarned)} coins")
+                    SummaryRow("Monthly Earned", "${AppConstants.formatCoins(u.monthlyEarned)} coins")
+                    SummaryRow("Referrals", "${u.referralCount} (${AppConstants.formatCoins(u.referralIncome)} coins)")
+                    SummaryRow("Referral Code", u.referralCode.ifBlank { "—" })
+                    SummaryRow("Joined", AppConstants.formatDateFull(u.createdAt?.toDate()))
+                    if (u.banned || u.riskFlag) {
+                        Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (u.banned) StatusChip("Suspended", RoseError)
+                            if (u.riskFlag) StatusChip("Flagged", AmberGold)
+                        }
                     }
-                    Button(
-                        onClick = { onBanToggle(u, !u.banned) },
-                        enabled = !isBusy,
-                        colors = ButtonDefaults.buttonColors(containerColor = if (u.banned) ElectricEmerald else RoseError),
-                        modifier = Modifier.height(48.dp),
-                    ) {
-                        Icon(Icons.Filled.Block, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (u.banned) "Unban" else "Ban")
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { onNotifyUser(u) }, modifier = Modifier.weight(1f).height(48.dp)) {
+                            Icon(Icons.Filled.Notifications, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Notify")
+                        }
+                        if (u.riskFlag) {
+                            OutlinedButton(onClick = { onClearRisk(u) }, modifier = Modifier.height(48.dp)) { Text("Clear Flag") }
+                        }
+                        Button(
+                            onClick = { onBanToggle(u, !u.banned) },
+                            enabled = !isBusy,
+                            colors = ButtonDefaults.buttonColors(containerColor = if (u.banned) ElectricEmerald else RoseError),
+                            modifier = Modifier.height(48.dp),
+                        ) {
+                            Icon(Icons.Filled.Block, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (u.banned) "Restore" else "Suspend")
+                        }
                     }
                 }
             }
@@ -457,7 +618,7 @@ private fun AdminTicketsTab(
         item {
             SectionHeader(
                 title = "Support Tickets",
-                subtitle = "Non-live refreshable inbox",
+                subtitle = "Tap any ticket to open chatbox",
                 trailing = { IconButton(onClick = onRefresh) { Icon(Icons.Filled.Refresh, contentDescription = "Refresh tickets") } },
             )
         }
@@ -467,13 +628,186 @@ private fun AdminTicketsTab(
             item { EmptyStateCard(Icons.Filled.SupportAgent, "No tickets submitted yet.") }
         } else {
             items(state.tickets, key = { it.id }) { t ->
-                GlassCard(onClick = { onOpenTicket(t) }) {
+                val catLabel = TicketCategory.entries.firstOrNull { it.name == t.category }?.labelEn ?: t.category
+                GlassCard(elevation = 6.dp, onClick = { onOpenTicket(t) }) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text(t.subject, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1)
+                        Text(t.subject, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.width(8.dp))
                         TicketStatusBadge(t.status)
                     }
-                    Text("${t.userName} (${t.category})", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                    Text(t.lastMessage, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+                    Spacer(Modifier.height(4.dp))
+                    Text("${t.userName.ifBlank { "Player" }} • $catLabel", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.height(2.dp))
+                    Text(t.lastMessage, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(4.dp))
+                    Text(AppConstants.formatDateTime(t.updatedAt?.toDate() ?: t.createdAt?.toDate()), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminTicketChatboxScreen(
+    ticket: SupportTicket,
+    messages: List<TicketMessage>,
+    isLoading: Boolean,
+    isBusy: Boolean,
+    onBack: () -> Unit,
+    onRefresh: () -> Unit,
+    onReply: (String, Boolean) -> Unit,
+) {
+    val dark = isAppDarkTheme()
+    var reply by remember { mutableStateOf("") }
+    val listState = rememberLazyListState()
+    val catLabel = TicketCategory.entries.firstOrNull { it.name == ticket.category }?.labelEn ?: ticket.category
+
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) {
+            listState.animateScrollToItem(messages.lastIndex)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding(),
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shadowElevation = 6.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onBack, modifier = Modifier.testTag("admin_chatbox_back_btn")) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(ticket.subject, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${ticket.userName.ifBlank { "Player" }} • $catLabel", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                }
+                TicketStatusBadge(ticket.status)
+                IconButton(onClick = onRefresh) {
+                    Icon(Icons.Filled.Refresh, contentDescription = "Refresh")
+                }
+            }
+        }
+
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            if (isLoading) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(messages, key = { it.id }) { m ->
+                        val isAdmin = m.senderRole == "ADMIN"
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = if (isAdmin) Arrangement.End else Arrangement.Start,
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(
+                                    topStart = 18.dp,
+                                    topEnd = 18.dp,
+                                    bottomStart = if (isAdmin) 18.dp else 4.dp,
+                                    bottomEnd = if (isAdmin) 4.dp else 18.dp,
+                                ),
+                                color = if (isAdmin) {
+                                    if (dark) Color(0xFF15382B) else Color(0xFF176B4D)
+                                } else {
+                                    MaterialTheme.colorScheme.surface
+                                },
+                                shadowElevation = 3.dp,
+                                modifier = Modifier.fillMaxWidth(0.8f),
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                    Text(
+                                        text = if (isAdmin) "You (Admin)" else m.senderName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isAdmin) Color(0xFFF3D9A4) else MaterialTheme.colorScheme.primary,
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = m.body,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = if (isAdmin) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = AppConstants.formatDateTime(m.createdAt?.toDate()),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isAdmin) Color.White.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shadowElevation = 8.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = reply,
+                        onValueChange = { reply = it.take(800) },
+                        placeholder = { Text("Write reply to user...") },
+                        shape = RoundedCornerShape(22.dp),
+                        maxLines = 4,
+                        modifier = Modifier.weight(1f).testTag("admin_chatbox_input"),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Surface(
+                        shape = CircleShape,
+                        color = if (!isBusy && reply.trim().isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                        shadowElevation = 4.dp,
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        IconButton(
+                            onClick = {
+                                if (reply.trim().isNotEmpty()) {
+                                    onReply(reply.trim(), false)
+                                    reply = ""
+                                }
+                            },
+                            enabled = !isBusy && reply.trim().isNotEmpty(),
+                            modifier = Modifier.testTag("admin_chatbox_send_btn"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = "Send Reply",
+                                tint = if (!isBusy && reply.trim().isNotEmpty()) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = {
+                        if (reply.trim().isNotEmpty()) {
+                            onReply(reply.trim(), true)
+                            reply = ""
+                        }
+                    },
+                    enabled = !isBusy && reply.trim().isNotEmpty(),
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                ) {
+                    Text("Send Reply & Close Ticket")
                 }
             }
         }
@@ -490,26 +824,30 @@ private fun AdminBroadcastTab(
     var category by remember { mutableStateOf(NotificationCategory.UPDATE) }
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        GlassCard(accentBorder = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)) {
+        GlassCard(accentBorder = MaterialTheme.colorScheme.primary, elevation = 8.dp) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Campaign, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.width(8.dp))
                 Text("Global Push Broadcast", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             }
+            Spacer(Modifier.height(12.dp))
+            ShadowDropdownSelector(
+                label = "Category",
+                items = adminSendableCategories,
+                selectedItem = category,
+                itemLabel = { it.labelEn },
+                onSelect = { category = it },
+                testTag = "admin_broadcast_category_dropdown",
+            )
             Spacer(Modifier.height(10.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(NotificationCategory.entries) { c ->
-                    FilterChip(selected = category == c, onClick = { category = c }, label = { Text(c.labelEn) })
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            OutlinedTextField(value = title, onValueChange = { title = it.take(100) }, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = title, onValueChange = { title = it.take(100) }, label = { Text("Title") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(8.dp))
-            OutlinedTextField(value = body, onValueChange = { body = it.take(600) }, label = { Text("Message Body") }, minLines = 3, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = body, onValueChange = { body = it.take(600) }, label = { Text("Message Body") }, minLines = 3, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(12.dp))
             Button(
                 onClick = { onSendGlobal(title, body, category); title = ""; body = "" },
                 enabled = !isBusy && title.isNotBlank() && body.isNotBlank(),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth().height(50.dp).testTag("admin_send_global_btn"),
             ) {
                 Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -532,86 +870,28 @@ private fun DirectNotifyDialog(
     var category by remember { mutableStateOf(NotificationCategory.GENERAL) }
 
     Dialog(onDismissRequest = onDismiss) {
-        GlassCard {
-            Text("Notify ${user.displayName}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        GlassCard(elevation = 12.dp) {
+            Text("Notify ${user.displayName.ifBlank { "User" }}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(10.dp))
+            ShadowDropdownSelector(
+                label = "Category",
+                items = adminSendableCategories,
+                selectedItem = category,
+                itemLabel = { it.labelEn },
+                onSelect = { category = it },
+                testTag = "admin_direct_category_dropdown",
+            )
             Spacer(Modifier.height(8.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(NotificationCategory.entries) { c ->
-                    FilterChip(selected = category == c, onClick = { category = c }, label = { Text(c.labelEn) })
-                }
-            }
+            OutlinedTextField(value = title, onValueChange = { title = it.take(100) }, label = { Text("Title") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(8.dp))
-            OutlinedTextField(value = title, onValueChange = { title = it.take(100) }, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(value = body, onValueChange = { body = it.take(600) }, label = { Text("Message") }, minLines = 3, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = body, onValueChange = { body = it.take(600) }, label = { Text("Message") }, minLines = 3, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(10.dp))
             Button(
                 onClick = { onSend(title, body, category) },
                 enabled = !isBusy && title.isNotBlank() && body.isNotBlank(),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth().height(48.dp),
             ) { Text("Send Notification") }
-        }
-    }
-}
-
-@Composable
-private fun AdminTicketReplyDialog(
-    ticket: SupportTicket,
-    messages: List<com.example.data.model.TicketMessage>,
-    isLoading: Boolean,
-    isBusy: Boolean,
-    onRefresh: () -> Unit,
-    onReply: (String, Boolean) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var reply by remember { mutableStateOf("") }
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        GlassCard(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(ticket.subject, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1)
-                    Text(ticket.userEmail, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Row {
-                    IconButton(onClick = onRefresh) { Icon(Icons.Filled.Refresh, contentDescription = "Refresh") }
-                    IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, contentDescription = "Close") }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            if (isLoading) {
-                Box(modifier = Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            } else {
-                LazyColumn(modifier = Modifier.fillMaxWidth().height(240.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(messages, key = { it.id }) { m ->
-                        val isAdmin = m.senderRole == "ADMIN"
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (isAdmin) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
-                                Text(if (isAdmin) "Admin" else m.senderName, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                                Text(m.body, style = MaterialTheme.typography.bodyMedium)
-                            }
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(value = reply, onValueChange = { reply = it.take(800) }, label = { Text("Admin Reply") }, minLines = 2, modifier = Modifier.fillMaxWidth())
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = { onReply(reply.trim(), false); reply = "" },
-                    enabled = !isBusy && reply.trim().isNotEmpty(),
-                    modifier = Modifier.weight(1f).height(48.dp),
-                ) { Text("Reply") }
-                OutlinedButton(
-                    onClick = { onReply(reply.trim(), true); reply = "" },
-                    enabled = !isBusy && reply.trim().isNotEmpty(),
-                    modifier = Modifier.weight(1f).height(48.dp),
-                ) { Text("Reply & Close") }
-            }
         }
     }
 }

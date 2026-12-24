@@ -69,6 +69,19 @@ class AppPreferences(context: Context) {
     fun getLastAdElapsedMs(): Long = prefs.getLong(KEY_LAST_AD_ELAPSED_MS, 0L)
     fun getLastAdUtcMs(): Long = prefs.getLong(KEY_LAST_AD_UTC_MS, 0L)
 
+    fun saveGameAdFinished(gameKey: String, elapsedRealtimeMs: Long, serverUtcMs: Long) {
+        prefs.edit()
+            .putLong("${KEY_GAME_AD_ELAPSED_PREFIX}$gameKey", elapsedRealtimeMs)
+            .putLong("${KEY_GAME_AD_UTC_PREFIX}$gameKey", serverUtcMs)
+            .apply()
+    }
+
+    fun getGameLastAdElapsedMs(gameKey: String): Long =
+        prefs.getLong("${KEY_GAME_AD_ELAPSED_PREFIX}$gameKey", 0L)
+
+    fun getGameLastAdUtcMs(gameKey: String): Long =
+        prefs.getLong("${KEY_GAME_AD_UTC_PREFIX}$gameKey", 0L)
+
     fun saveAccountCache(optionId: String, account: String) {
         if (optionId.isBlank() || account.isBlank()) return
         prefs.edit().putString("$KEY_SAVED_ACC_PREFIX$optionId", account.trim()).apply()
@@ -101,6 +114,8 @@ class AppPreferences(context: Context) {
         private const val KEY_READ_GLOBAL_NOTIFS = "read_global_notifs"
         private const val KEY_LAST_AD_ELAPSED_MS = "last_ad_elapsed_ms"
         private const val KEY_LAST_AD_UTC_MS = "last_ad_utc_ms"
+        private const val KEY_GAME_AD_ELAPSED_PREFIX = "game_ad_elapsed_"
+        private const val KEY_GAME_AD_UTC_PREFIX = "game_ad_utc_"
         private const val KEY_SAVED_ACC_PREFIX = "saved_acc_"
         private const val KEY_PUSH_ENABLED = "push_enabled"
         private const val KEY_SHOWN_PUSH_IDS = "shown_push_ids"

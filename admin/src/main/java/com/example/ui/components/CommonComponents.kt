@@ -31,18 +31,32 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -100,25 +114,196 @@ fun GlassCard(
     cornerRadius: Dp = 22.dp,
     contentPadding: PaddingValues = PaddingValues(16.dp),
     accentBorder: Color? = null,
+    elevation: Dp = 8.dp,
+    containerColor: Color? = null,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val dark = isAppDarkTheme()
-    val fill = if (dark) GlassDarkFill else GlassLightFill
-    val sheen = if (dark) GlassDarkHighlight else GlassLightHighlight
-    val borderColor = accentBorder ?: if (dark) GlassDarkBorder else GlassLightBorder
+    val baseFill = containerColor ?: MaterialTheme.colorScheme.surface
+    val sheen = if (dark) Color.White.copy(alpha = 0.04f) else Color.White.copy(alpha = 0.7f)
+    val shadowTint = if (accentBorder != null) {
+        accentBorder.copy(alpha = if (dark) 0.35f else 0.22f)
+    } else if (dark) {
+        Color.Black.copy(alpha = 0.55f)
+    } else {
+        Color(0xFF18211B).copy(alpha = 0.14f)
+    }
     val shape = RoundedCornerShape(cornerRadius)
     val clickMod = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
 
     Box(
         modifier = modifier
+            .shadow(
+                elevation = if (dark) (elevation * 1.15f) else elevation,
+                shape = shape,
+                ambientColor = shadowTint,
+                spotColor = shadowTint,
+            )
             .clip(shape)
-            .background(fill)
+            .background(baseFill)
             .background(Brush.verticalGradient(listOf(sheen, Color.Transparent)))
-            .border(BorderStroke(1.dp, borderColor), shape)
             .then(clickMod),
     ) {
-        Column(modifier = Modifier.padding(contentPadding), content = content)
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+            Column(modifier = Modifier.padding(contentPadding), content = content)
+        }
+    }
+}
+
+@Composable
+fun SoftTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    label: String? = null,
+    placeholder: String = "",
+    singleLine: Boolean = true,
+    minLines: Int = 1,
+    maxLines: Int = if (singleLine) 1 else 6,
+    isError: Boolean = false,
+    enabled: Boolean = true,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    leadingIcon: (@Composable () -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null,
+    testTag: String? = null,
+) {
+    val dark = isAppDarkTheme()
+    val shape = RoundedCornerShape(15.dp)
+    val bgColor = if (dark) Color(0xFF232E28) else Color(0xFFF1F4EE)
+    val focusBorder = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+    val idleBorder = if (isError) MaterialTheme.colorScheme.error.copy(alpha = 0.7f) else Color.Transparent
+
+    Column(modifier = modifier) {
+        if (!label.isNullOrBlank()) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 4.dp, bottom = 6.dp),
+            )
+        }
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            placeholder = if (placeholder.isNotBlank()) {
+                {
+                    Text(
+                        text = placeholder,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                    )
+                }
+            } else null,
+            singleLine = singleLine,
+            minLines = minLines,
+            maxLines = maxLines,
+            isError = isError,
+            enabled = enabled,
+            keyboardOptions = keyboardOptions,
+            leadingIcon = leadingIcon,
+            trailingIcon = trailingIcon,
+            shape = shape,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = bgColor,
+                unfocusedContainerColor = bgColor,
+                disabledContainerColor = bgColor.copy(alpha = 0.55f),
+                errorContainerColor = bgColor,
+                focusedBorderColor = focusBorder,
+                unfocusedBorderColor = idleBorder,
+                disabledBorderColor = Color.Transparent,
+                errorBorderColor = MaterialTheme.colorScheme.error,
+                focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                disabledTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                cursorColor = MaterialTheme.colorScheme.primary,
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun <T> ShadowDropdownSelector(
+    label: String,
+    items: List<T>,
+    selectedItem: T,
+    itemLabel: (T) -> String,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    testTag: String = "admin_dropdown_selector",
+    enabled: Boolean = true,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val dark = isAppDarkTheme()
+    val shape = RoundedCornerShape(16.dp)
+    val bgColor = if (dark) Color(0xFF232E28) else Color(0xFFF1F4EE)
+    val shadowTint = if (dark) Color.Black.copy(alpha = 0.45f) else Color(0xFF18211B).copy(alpha = 0.1f)
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        if (label.isNotBlank()) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 4.dp, bottom = 6.dp),
+            )
+        }
+        ExposedDropdownMenuBox(
+            expanded = expanded && enabled,
+            onExpandedChange = { if (enabled) expanded = !expanded },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            OutlinedTextField(
+                value = itemLabel(selectedItem),
+                onValueChange = {},
+                readOnly = true,
+                enabled = enabled,
+                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded && enabled) },
+                shape = shape,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = bgColor,
+                    unfocusedContainerColor = bgColor,
+                    disabledContainerColor = bgColor.copy(alpha = 0.6f),
+                    focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                    unfocusedBorderColor = Color.Transparent,
+                    disabledBorderColor = Color.Transparent,
+                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                ),
+                modifier = Modifier
+                    .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                    .fillMaxWidth()
+                    .shadow(4.dp, shape, ambientColor = shadowTint, spotColor = shadowTint)
+                    .testTag(testTag),
+            )
+            ExposedDropdownMenu(
+                expanded = expanded && enabled,
+                onDismissRequest = { expanded = false },
+                containerColor = MaterialTheme.colorScheme.surface,
+            ) {
+                items.forEach { item ->
+                    val isSelected = item == selectedItem
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = itemLabel(item),
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            )
+                        },
+                        onClick = {
+                            expanded = false
+                            onSelect(item)
+                        },
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -137,45 +322,47 @@ fun SectionHeader(title: String, subtitle: String? = null, trailing: (@Composabl
 
 @Composable
 fun CoinPill(amount: String, modifier: Modifier = Modifier) {
+    val dark = isAppDarkTheme()
     Surface(
         modifier = modifier,
         shape = CircleShape,
-        color = AmberGold.copy(alpha = 0.16f),
-        border = BorderStroke(1.dp, AmberGold.copy(alpha = 0.45f)),
+        shadowElevation = 2.dp,
+        color = if (dark) Color(0xFF332A19) else Color(0xFFF6EFE1),
     ) {
         Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.MonetizationOn, contentDescription = null, tint = AmberGold, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(4.dp))
-            Text(amount, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = if (isAppDarkTheme()) AmberGold else Color(0xFF7D5D28))
+            Text(amount, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = if (dark) Color(0xFFF3D9A4) else Color(0xFF6B4E1E))
         }
     }
 }
 
 @Composable
 fun StatusChip(text: String, color: Color, modifier: Modifier = Modifier) {
-    Surface(modifier = modifier, shape = CircleShape, color = color.copy(alpha = 0.16f), border = BorderStroke(1.dp, color.copy(alpha = 0.45f))) {
+    val dark = isAppDarkTheme()
+    Surface(modifier = modifier, shape = CircleShape, color = color.copy(alpha = if (dark) 0.22f else 0.14f)) {
         Text(text, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = color)
     }
 }
 
 @Composable
 fun WithdrawStatusBadge(status: String) {
-    val color = when (status) {
-        WithdrawStatus.APPROVED.name -> ElectricEmerald
-        WithdrawStatus.REJECTED.name -> RoseError
-        else -> AmberGold
+    val (label, color) = when (status) {
+        WithdrawStatus.APPROVED.name -> "Approved" to ElectricEmerald
+        WithdrawStatus.REJECTED.name -> "Rejected" to RoseError
+        else -> "Pending" to AmberGold
     }
-    StatusChip(text = status, color = color)
+    StatusChip(text = label, color = color)
 }
 
 @Composable
 fun TicketStatusBadge(status: String) {
-    val color = when (status) {
-        TicketStatus.REPLIED.name -> ElectricEmerald
-        TicketStatus.CLOSED.name -> MaterialTheme.colorScheme.onSurfaceVariant
-        else -> CyberCyan
+    val (label, color) = when (status) {
+        TicketStatus.REPLIED.name -> "Replied" to ElectricEmerald
+        TicketStatus.CLOSED.name -> "Closed" to MaterialTheme.colorScheme.onSurfaceVariant
+        else -> "Open" to CyberCyan
     }
-    StatusChip(text = status, color = color)
+    StatusChip(text = label, color = color)
 }
 
 @Composable

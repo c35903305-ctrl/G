@@ -20,6 +20,10 @@ object AppConstants {
     const val WITHDRAW_COLLECTION = "withdrawRequests"
     const val TICKETS_COLLECTION = "supportTickets"
     const val MESSAGES_SUBCOLLECTION = "messages"
+    const val LEADERBOARD_COLLECTION = "leaderboard"
+    const val ENTRIES_SUBCOLLECTION = "entries"
+    const val REFERRAL_CODES_COLLECTION = "referralCodes"
+    const val REFERRAL_REWARDS_COLLECTION = "referralRewards"
     const val AUDIT_COLLECTION = "auditLogs"
 
     // Live exchange rate endpoints (keyless public APIs)
@@ -32,15 +36,54 @@ object AppConstants {
     }
 
     fun formatDateTime(date: Date?): String {
-        if (date == null) return "Now"
+        if (date == null) return "Just now"
         val sdf = SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault())
         return sdf.format(date)
+    }
+
+    fun formatDateFull(date: Date?): String {
+        if (date == null) return "—"
+        val sdf = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault())
+        return sdf.format(date)
+    }
+
+    fun formatCoins(value: Long): String {
+        return String.format(Locale.US, "%,d", value)
     }
 
     fun formatUtcIso(epochMs: Long): String {
         val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
         sdf.timeZone = TimeZone.getTimeZone("UTC")
         return sdf.format(Date(epochMs))
+    }
+
+    fun formatUtcMonthIso(epochMs: Long): String {
+        val sdf = SimpleDateFormat("yyyy-MM", Locale.US)
+        sdf.timeZone = TimeZone.getTimeZone("UTC")
+        return sdf.format(Date(epochMs))
+    }
+
+    fun formatMonthLabel(monthIso: String): String {
+        return try {
+            val parser = SimpleDateFormat("yyyy-MM", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
+            val date = parser.parse(monthIso) ?: return monthIso
+            SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(date)
+        } catch (_: Exception) {
+            monthIso
+        }
+    }
+
+    fun maskName(rawName: String): String {
+        val clean = rawName.trim().replace(Regex("\\s+"), " ")
+        if (clean.isEmpty()) return "Pl***r"
+        val len = clean.length
+        return when {
+            len <= 2 -> clean.first() + "*"
+            len <= 4 -> clean.first() + "*".repeat(len - 2) + clean.last()
+            else -> "${clean.take(2)}***${clean.takeLast(2)}"
+        }
     }
 
     fun isValidBdPhone(phone: String): Boolean {

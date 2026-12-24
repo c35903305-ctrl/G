@@ -264,3 +264,422 @@ test("Notifications (global, individual, owner) & support tickets work securely"
     updatedAt: new Date(Date.now() - 500),
   }));
 });
+
+test("Legacy v1 user doc migrates to v2 safely without PERMISSION_DENIED", async () => {
+  const ts = new Date(Date.now() - 5000);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID, { email: "AnimeOrdinary98@gmail.com", email_verified: true }).firestore();
+  const firebase = require("/usr/local/lib/node_modules/@firebase/rules-unit-testing/node_modules/firebase/compat/app");
+  require("/usr/local/lib/node_modules/@firebase/rules-unit-testing/node_modules/firebase/compat/firestore");
+  const deleteField = () => firebase.firestore.FieldValue.delete();
+
+  // Seed legacy v1 document (missing captchaToday/savedAccounts, has old socialUsername/todayTasks/lastCheckInDate, null lastCheckInAt)
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Legacy Alice",
+      email: "alice@example.com",
+      referralCode: "CMLEG01",
+      socialUsername: "@alice",
+      todayTasks: 3,
+      lastCheckInDate: "2026-12-23",
+      lastCheckInAt: null,
+      coins: 250,
+      totalEarned: 250,
+      todayDate: "2026-12-23",
+      streakDays: 2,
+      referralCount: 0,
+      banned: false,
+      riskFlag: false,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  // Self-migration preserving coins/totalEarned/banned succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      captchaToday: 0,
+      quizToday: 0,
+      scratchToday: 0,
+      spinToday: 0,
+      savedAccounts: {},
+      socialUsername: deleteField(),
+      todayTasks: deleteField(),
+      lastCheckInDate: deleteField(),
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Subsequent daily check-in (from null lastCheckInAt) succeeds!
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      coins: 265,
+      totalEarned: 265,
+      streakDays: 3,
+      lastCheckInAt: new Date(Date.now() - 500),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Game reward + taskLog succeed
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      coins: 270,
+      totalEarned: 270,
+      captchaToday: 1,
+      quizToday: 0,
+      scratchToday: 0,
+      spinToday: 0,
+      todayDate: "2026-12-24",
+      lastTaskAt: new Date(Date.now() - 300),
+      riskFlag: false,
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("taskLogs").doc("captcha_2026-12-24_abc").set({
+      userId: ALICE_UID,
+      taskType: "CAPTCHA",
+      referenceId: "captcha_2026-12-24_abc",
+      grossCoins: 10,
+      ownerMarginPercent: 40,
+      ownerProfitCoins: 4,
+      userCoins: 6,
+      adVerified: true,
+      createdAt: new Date(Date.now() - 300),
+    })
+  );
+
+  // Owner moderation (with mixed-case verified owner email) + audit log succeed
+  await assertSucceeds(
+    ownerDb.collection("users").doc(ALICE_UID).update({
+      banned: true,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+  await assertSucceeds(
+    ownerDb.collection("auditLogs").doc("ev_1").set({
+      actorEmail: OWNER_EMAIL,
+      action: "USER_BAN",
+      targetId: ALICE_UID,
+      details: "test",
+      createdAt: new Date(Date.now() - 100),
+    })
+  );
+});
+
+test("Owner can moderate and refund an un-migrated legacy v1 user doc directly", async () => {
+  const ts = new Date(Date.now() - 5000);
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID, { email: OWNER_EMAIL, email_verified: true }).firestore();
+  const firebase = require("/usr/local/lib/node_modules/@firebase/rules-unit-testing/node_modules/firebase/compat/app");
+  require("/usr/local/lib/node_modules/@firebase/rules-unit-testing/node_modules/firebase/compat/firestore");
+  const deleteField = () => firebase.firestore.FieldValue.delete();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(BOB_UID).set({
+      userId: BOB_UID,
+      displayName: "Legacy Bob",
+      email: "bob@example.com",
+      referralCode: "CMBOB01",
+      socialUsername: "@bob",
+      todayTasks: 1,
+      lastCheckInDate: "2026-12-22",
+      coins: 100,
+      totalEarned: 100,
+      streakDays: 1,
+      referralCount: 0,
+      banned: false,
+      riskFlag: true,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  await assertSucceeds(
+    ownerDb.collection("users").doc(BOB_UID).update({
+      captchaToday: 0,
+      quizToday: 0,
+      scratchToday: 0,
+      spinToday: 0,
+      savedAccounts: {},
+      todayDate: "2026-12-24",
+      socialUsername: deleteField(),
+      todayTasks: deleteField(),
+      lastCheckInDate: deleteField(),
+      banned: true,
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+});
+
+test("Self-referral is strictly blocked while valid referral succeeds", async () => {
+  const ts = new Date(Date.now() - 5000);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validUser(ALICE_UID, "alice@example.com", ts)));
+
+  // Self-referral (exact match and lowercase) MUST FAIL
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      referredBy: "CMALICE1",
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      referredBy: "cmalice1",
+      updatedAt: new Date(Date.now() - 1500),
+    })
+  );
+
+  // Applying another user's referral code succeeds once
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      referredBy: "CMBOB01",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Re-applying / changing referral code afterward MUST FAIL
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      referredBy: "CMOTHER1",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
+test("Check-in and game rewards update monthlyEarned/earnedMonth and privacy-safe leaderboard", async () => {
+  const ts = new Date(Date.now() - 5000);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validUser(ALICE_UID, "alice@example.com", ts)));
+
+  // Daily check-in with monthlyEarned & earnedMonth
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      coins: 15,
+      totalEarned: 15,
+      monthlyEarned: 15,
+      earnedMonth: "2026-12",
+      streakDays: 1,
+      lastCheckInAt: new Date(Date.now() - 2000),
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+
+  // Game reward with monthlyEarned & earnedMonth
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      coins: 23,
+      totalEarned: 23,
+      monthlyEarned: 23,
+      earnedMonth: "2026-12",
+      quizToday: 1,
+      todayDate: "2026-12-24",
+      lastTaskAt: new Date(Date.now() - 1000),
+      riskFlag: false,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Own leaderboard entry write succeeds
+  await assertSucceeds(
+    aliceDb.collection("leaderboard").doc("2026-12").collection("entries").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      maskedName: "Al***ce",
+      monthlyCoins: 23,
+      month: "2026-12",
+      updatedAt: new Date(Date.now() - 800),
+    })
+  );
+
+  // Authenticated user (Bob) can read/list leaderboard entries
+  await assertSucceeds(
+    bobDb.collection("leaderboard").doc("2026-12").collection("entries").get()
+  );
+
+  // Spoofing another user's leaderboard entry MUST FAIL
+  await assertFails(
+    bobDb.collection("leaderboard").doc("2026-12").collection("entries").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      maskedName: "Ha***er",
+      monthlyCoins: 99999,
+      month: "2026-12",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Month mismatch MUST FAIL
+  await assertFails(
+    aliceDb.collection("leaderboard").doc("2026-12").collection("entries").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      maskedName: "Al***ce",
+      monthlyCoins: 50,
+      month: "2026-11",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
+test("User can list & reply to ticket messages (including admin replies) without PERMISSION_DENIED", async () => {
+  const ts = new Date(Date.now() - 2000);
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID, { email: OWNER_EMAIL, email_verified: true }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+
+  await assertSucceeds(aliceDb.collection("supportTickets").doc("tk2").set({
+    userId: ALICE_UID,
+    userName: "Alice",
+    userEmail: "alice@example.com",
+    category: "WITHDRAW",
+    subject: "Delayed payout",
+    lastMessage: "Help please",
+    status: "OPEN",
+    createdAt: ts,
+    updatedAt: ts,
+  }));
+  await assertSucceeds(aliceDb.collection("supportTickets").doc("tk2").collection("messages").doc("m1").set({
+    userId: ALICE_UID,
+    senderRole: "USER",
+    senderName: "Alice",
+    body: "Help please",
+    createdAt: ts,
+  }));
+  await assertSucceeds(ownerDb.collection("supportTickets").doc("tk2").collection("messages").doc("m2").set({
+    userId: ALICE_UID,
+    senderRole: "ADMIN",
+    senderName: "Owner",
+    body: "We are checking",
+    createdAt: new Date(Date.now() - 1500),
+  }));
+  await assertSucceeds(ownerDb.collection("supportTickets").doc("tk2").update({
+    status: "REPLIED",
+    lastMessage: "We are checking",
+    updatedAt: new Date(Date.now() - 1500),
+  }));
+
+  // Alice can list messages WITH userId filter AND WITHOUT (parent-ticket check)
+  await assertSucceeds(
+    aliceDb.collection("supportTickets").doc("tk2").collection("messages").where("userId", "==", ALICE_UID).get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("supportTickets").doc("tk2").collection("messages").get()
+  );
+
+  // Bob CANNOT list Alice's ticket messages
+  await assertFails(
+    bobDb.collection("supportTickets").doc("tk2").collection("messages").get()
+  );
+
+  // Alice can reply back after admin reply and update status back to OPEN
+  await assertSucceeds(aliceDb.collection("supportTickets").doc("tk2").collection("messages").doc("m3").set({
+    userId: ALICE_UID,
+    senderRole: "USER",
+    senderName: "Alice",
+    body: "Thank you!",
+    createdAt: new Date(Date.now() - 500),
+  }));
+  await assertSucceeds(aliceDb.collection("supportTickets").doc("tk2").update({
+    status: "OPEN",
+    lastMessage: "Thank you!",
+    updatedAt: new Date(Date.now() - 500),
+  }));
+});
+
+test("Referral directory, signup bonus, commission rewards, and admin commission % work end-to-end", async () => {
+  const ts = new Date(Date.now() - 5000);
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID, { email: OWNER_EMAIL, email_verified: true }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+
+  // Admin saves referralCommissionPercent (valid 0..50, invalid >50)
+  const cfg = validConfig(ts);
+  cfg.referralCommissionPercent = 15;
+  await assertSucceeds(ownerDb.collection("appConfig").doc("public").set(cfg));
+  const badCfg = Object.assign({}, cfg, { referralCommissionPercent: 80 });
+  await assertFails(ownerDb.collection("appConfig").doc("public").set(badCfg));
+
+  // Alice & Bob create profiles and publish referral codes
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validUser(ALICE_UID, "alice@example.com", ts)));
+  await assertSucceeds(aliceDb.collection("referralCodes").doc("CMALICE1").set({
+    ownerUid: ALICE_UID,
+    code: "CMALICE1",
+    createdAt: ts,
+  }));
+  const bobProfile = validUser(BOB_UID, "bob@example.com", ts);
+  bobProfile.displayName = "Bob";
+  bobProfile.referralCode = "CMBOB01";
+  await assertSucceeds(bobDb.collection("users").doc(BOB_UID).set(bobProfile));
+
+  // Bob looks up Alice's referral code (single get allowed, list blocked for privacy)
+  await assertSucceeds(bobDb.collection("referralCodes").doc("CMALICE1").get());
+  await assertFails(bobDb.collection("referralCodes").get());
+
+  // Bob cannot self-refer via referrerUid == BOB_UID
+  await assertFails(bobDb.collection("users").doc(BOB_UID).update({
+    referredBy: "CMALICE1",
+    referrerUid: BOB_UID,
+    updatedAt: new Date(Date.now() - 3000),
+  }));
+
+  // Bob links Alice's code and creates SIGNUP reward for Alice
+  await assertSucceeds(bobDb.collection("users").doc(BOB_UID).update({
+    referredBy: "CMALICE1",
+    referrerUid: ALICE_UID,
+    updatedAt: new Date(Date.now() - 2500),
+  }));
+  await assertSucceeds(bobDb.collection("referralRewards").doc(`ref_signup_${BOB_UID}`).set({
+    referrerUid: ALICE_UID,
+    fromUid: BOB_UID,
+    fromMaskedName: "B*b",
+    type: "SIGNUP",
+    sourceTask: "SIGNUP",
+    earnedCoins: 0,
+    commissionPercent: 0,
+    rewardCoins: 50,
+    claimed: false,
+    createdAt: new Date(Date.now() - 2500),
+  }));
+
+  // Bob earns a game reward and emits a COMMISSION reward for Alice
+  await assertSucceeds(bobDb.collection("referralRewards").doc("ref_comm_bob_game1").set({
+    referrerUid: ALICE_UID,
+    fromUid: BOB_UID,
+    fromMaskedName: "B*b",
+    type: "COMMISSION",
+    sourceTask: "CAPTCHA",
+    earnedCoins: 80,
+    commissionPercent: 15,
+    rewardCoins: 12,
+    claimed: false,
+    createdAt: new Date(Date.now() - 2000),
+  }));
+
+  // Bob cannot read Alice's unclaimed rewards list
+  await assertFails(
+    bobDb.collection("referralRewards").where("referrerUid", "==", ALICE_UID).get()
+  );
+
+  // Alice queries, claims both rewards via Tier 2g, and marks claimed = true
+  await assertSucceeds(
+    aliceDb.collection("referralRewards").where("referrerUid", "==", ALICE_UID).where("claimed", "==", false).get()
+  );
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).update({
+    coins: 62,
+    totalEarned: 62,
+    referralIncome: 62,
+    referralCount: 1,
+    updatedAt: new Date(Date.now() - 1000),
+  }));
+  await assertSucceeds(aliceDb.collection("referralRewards").doc(`ref_signup_${BOB_UID}`).update({
+    claimed: true,
+  }));
+  await assertSucceeds(aliceDb.collection("referralRewards").doc("ref_comm_bob_game1").update({
+    claimed: true,
+  }));
+});
+
+

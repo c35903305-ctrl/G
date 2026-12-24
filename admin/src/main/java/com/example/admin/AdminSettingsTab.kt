@@ -12,15 +12,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -48,6 +46,8 @@ import com.example.data.model.AppConfig
 import com.example.data.model.WithdrawOption
 import com.example.ui.components.GlassCard
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.ShadowDropdownSelector
+import com.example.ui.components.SoftTextField
 import com.example.ui.components.StatusChip
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.RoseError
@@ -84,9 +84,10 @@ fun AdminSettingsTab(
     var scratchMin by remember(config.scratchMinCoins) { mutableStateOf(config.scratchMinCoins.toString()) }
     var scratchMax by remember(config.scratchMaxCoins) { mutableStateOf(config.scratchMaxCoins.toString()) }
     var scratchLimit by remember(config.scratchDailyLimit) { mutableStateOf(config.scratchDailyLimit.toString()) }
-    var spinLimit by remember(config.spinDailyLimit) { mutableStateOf(config.spinDailyLimit.toString()) }
     var checkInCoins by remember(config.dailyCheckInCoins) { mutableStateOf(config.dailyCheckInCoins.toString()) }
     var cooldownSec by remember(config.cooldownSeconds) { mutableStateOf(config.cooldownSeconds.toString()) }
+    var refBonusCoins by remember(config.referralBonusCoins) { mutableStateOf(config.referralBonusCoins.toString()) }
+    var refCommissionPct by remember(config.referralCommissionPercent) { mutableStateOf(config.referralCommissionPercent.toFloat()) }
 
     var enforceVpn by remember(config.securityEnforceVpn) { mutableStateOf(config.securityEnforceVpn) }
     var enforceAdBlock by remember(config.securityEnforceAdBlock) { mutableStateOf(config.securityEnforceAdBlock) }
@@ -102,6 +103,7 @@ fun AdminSettingsTab(
     var newMinCoins by remember { mutableStateOf("2000") }
 
     val previewSplit = ProfitCalculator.calculate(100L, marginPct.roundToLong())
+    val selectedAdEnum = AdNetworkType.entries.firstOrNull { it.name == adNetwork } ?: AdNetworkType.TEST
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -109,7 +111,7 @@ fun AdminSettingsTab(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            GlassCard(accentBorder = if (maintenance) RoseError.copy(alpha = 0.6f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)) {
+            GlassCard(accentBorder = if (maintenance) RoseError else MaterialTheme.colorScheme.primary, elevation = 7.dp) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Maintenance Mode", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -118,30 +120,30 @@ fun AdminSettingsTab(
                     Switch(checked = maintenance, onCheckedChange = { maintenance = it }, modifier = Modifier.testTag("admin_maint_switch"))
                 }
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(value = maintMsg, onValueChange = { maintMsg = it.take(400) }, label = { Text("Maintenance Message") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = maintMsg, onValueChange = { maintMsg = it.take(400) }, label = { Text("Maintenance Message") }, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(value = notice, onValueChange = { notice = it.take(400) }, label = { Text("Home Notice Banner") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = notice, onValueChange = { notice = it.take(400) }, label = { Text("Home Notice Banner") }, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
             }
         }
 
         item {
-            GlassCard {
+            GlassCard(elevation = 7.dp) {
                 SectionHeader(title = "Version Control", subtitle = "Force update blocks outdated APKs")
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = minVer, onValueChange = { minVer = it.filter(Char::isDigit) }, label = { Text("Min Code") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = latestVer, onValueChange = { latestVer = it.filter(Char::isDigit) }, label = { Text("Latest Code") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = latestVerName, onValueChange = { latestVerName = it.take(20) }, label = { Text("Ver Name") }, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = minVer, onValueChange = { minVer = it.filter(Char::isDigit) }, label = { Text("Min Code") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = latestVer, onValueChange = { latestVer = it.filter(Char::isDigit) }, label = { Text("Latest Code") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = latestVerName, onValueChange = { latestVerName = it.take(20) }, label = { Text("Ver Name") }, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
                 }
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(value = updateUrl, onValueChange = { updateUrl = it.take(500) }, label = { Text("Update Download URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = updateUrl, onValueChange = { updateUrl = it.take(500) }, label = { Text("Update Download URL") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(value = updateMsg, onValueChange = { updateMsg = it.take(400) }, label = { Text("Update Message") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = updateMsg, onValueChange = { updateMsg = it.take(400) }, label = { Text("Update Message") }, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
             }
         }
 
         item {
-            GlassCard(accentBorder = AmberGold.copy(alpha = 0.5f)) {
+            GlassCard(accentBorder = AmberGold, elevation = 7.dp) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Owner Profit Margin", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     StatusChip(text = "${marginPct.roundToLong()}%", color = AmberGold)
@@ -150,21 +152,48 @@ fun AdminSettingsTab(
                 Text("100 gross coins → Owner keeps ${previewSplit.ownerProfitCoins}, User gets ${previewSplit.userCoins}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = coinsPerUsd, onValueChange = { coinsPerUsd = it.filter(Char::isDigit) }, label = { Text("Coins / $1 USDT") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = fallbackBdt, onValueChange = { fallbackBdt = it.filter(Char::isDigit) }, label = { Text("Fallback BDT") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = coinsPerUsd, onValueChange = { coinsPerUsd = it.filter(Char::isDigit) }, label = { Text("Coins / $1 USDT") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = fallbackBdt, onValueChange = { fallbackBdt = it.filter(Char::isDigit) }, label = { Text("Fallback BDT") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
                 }
             }
         }
 
         item {
-            GlassCard {
-                SectionHeader(title = "Withdraw Coins & Networks", subtitle = "No PayPal. Add any coin/network.")
+            GlassCard(accentBorder = MaterialTheme.colorScheme.primary, elevation = 7.dp) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    SectionHeader(title = "Referral Rewards & Commission", subtitle = "Paid automatically to referrers")
+                    StatusChip(text = "${refCommissionPct.roundToLong()}%", color = MaterialTheme.colorScheme.primary)
+                }
+                Spacer(Modifier.height(10.dp))
+                SoftTextField(
+                    value = refBonusCoins,
+                    onValueChange = { refBonusCoins = it.filter(Char::isDigit).take(4) },
+                    label = "Signup Bonus (coins per friend)",
+                    placeholder = "100",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    testTag = "admin_ref_bonus_input",
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "Earning Commission: ${refCommissionPct.roundToLong()}% of every game/check-in earned by referred friends",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Slider(value = refCommissionPct, onValueChange = { refCommissionPct = it }, valueRange = 0f..50f)
+            }
+        }
+
+        item {
+            GlassCard(elevation = 7.dp) {
+                SectionHeader(title = "Withdraw Coins & Networks", subtitle = "Add or toggle payout options")
                 Spacer(Modifier.height(10.dp))
                 withdrawList.forEachIndexed { idx, opt ->
                     Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("${opt.label} • ${opt.network} (${opt.currency})", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-                            Text("Min: ${opt.minCoins} coins", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Min: ${AppConstants.formatCoins(opt.minCoins)} coins", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(checked = opt.enabled, onCheckedChange = { checked -> withdrawList[idx] = opt.copy(enabled = checked) })
                         IconButton(onClick = { if (withdrawList.size > 1) withdrawList.removeAt(idx) }, enabled = withdrawList.size > 1) {
@@ -174,13 +203,13 @@ fun AdminSettingsTab(
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = newLabel, onValueChange = { newLabel = it.take(24) }, label = { Text("Coin/App") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = newNetwork, onValueChange = { newNetwork = it.take(24) }, label = { Text("Network") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = newLabel, onValueChange = { newLabel = it.take(24) }, label = { Text("Coin/App") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = newNetwork, onValueChange = { newNetwork = it.take(24) }, label = { Text("Network") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = newCurrency, onValueChange = { newCurrency = it.uppercase().take(8) }, label = { Text("Currency") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = newMinCoins, onValueChange = { newMinCoins = it.filter(Char::isDigit).take(7) }, label = { Text("Min Coins") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = newCurrency, onValueChange = { newCurrency = it.uppercase().take(8) }, label = { Text("Currency") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = newMinCoins, onValueChange = { newMinCoins = it.filter(Char::isDigit).take(7) }, label = { Text("Min Coins") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
                 }
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(
@@ -202,51 +231,53 @@ fun AdminSettingsTab(
         }
 
         item {
-            GlassCard {
-                SectionHeader(title = "Games, Daily Limits & Cooldown")
+            GlassCard(elevation = 7.dp) {
+                SectionHeader(title = "Games, Daily Limits & Cooldown", subtitle = "Per-game cooldown runs independently")
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = captchaCoins, onValueChange = { captchaCoins = it.filter(Char::isDigit) }, label = { Text("Captcha Coins") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = captchaLimit, onValueChange = { captchaLimit = it.filter(Char::isDigit) }, label = { Text("Captcha/Day") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = captchaCoins, onValueChange = { captchaCoins = it.filter(Char::isDigit) }, label = { Text("Captcha Coins") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = captchaLimit, onValueChange = { captchaLimit = it.filter(Char::isDigit) }, label = { Text("Captcha/Day") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = quizCoins, onValueChange = { quizCoins = it.filter(Char::isDigit) }, label = { Text("Quiz Coins") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = quizLimit, onValueChange = { quizLimit = it.filter(Char::isDigit) }, label = { Text("Quiz/Day") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = quizCoins, onValueChange = { quizCoins = it.filter(Char::isDigit) }, label = { Text("Quiz Coins") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = quizLimit, onValueChange = { quizLimit = it.filter(Char::isDigit) }, label = { Text("Quiz/Day") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = scratchMin, onValueChange = { scratchMin = it.filter(Char::isDigit) }, label = { Text("Scratch Min") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = scratchMax, onValueChange = { scratchMax = it.filter(Char::isDigit) }, label = { Text("Scratch Max") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = scratchLimit, onValueChange = { scratchLimit = it.filter(Char::isDigit) }, label = { Text("Limit") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = scratchMin, onValueChange = { scratchMin = it.filter(Char::isDigit) }, label = { Text("Scratch Min") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = scratchMax, onValueChange = { scratchMax = it.filter(Char::isDigit) }, label = { Text("Scratch Max") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = scratchLimit, onValueChange = { scratchLimit = it.filter(Char::isDigit) }, label = { Text("Limit") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = spinLimit, onValueChange = { spinLimit = it.filter(Char::isDigit) }, label = { Text("Spin/Day") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = checkInCoins, onValueChange = { checkInCoins = it.filter(Char::isDigit) }, label = { Text("Check-In") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = cooldownSec, onValueChange = { cooldownSec = it.filter(Char::isDigit) }, label = { Text("Cooldown s") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = checkInCoins, onValueChange = { checkInCoins = it.filter(Char::isDigit) }, label = { Text("Check-In Coins") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = cooldownSec, onValueChange = { cooldownSec = it.filter(Char::isDigit) }, label = { Text("Cooldown (sec)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
                 }
             }
         }
 
         item {
-            GlassCard {
+            GlassCard(elevation = 7.dp) {
                 SectionHeader(title = "Ad Network")
+                Spacer(Modifier.height(10.dp))
+                ShadowDropdownSelector(
+                    label = "Active Network",
+                    items = AdNetworkType.entries,
+                    selectedItem = selectedAdEnum,
+                    itemLabel = { it.label },
+                    onSelect = { adNetwork = it.name },
+                    testTag = "admin_ad_network_dropdown",
+                )
                 Spacer(Modifier.height(8.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(AdNetworkType.entries) { net ->
-                        FilterChip(selected = adNetwork == net.name, onClick = { adNetwork = net.name }, label = { Text(net.label) })
-                    }
-                }
+                OutlinedTextField(value = adAppId, onValueChange = { adAppId = it.take(200) }, label = { Text("Ad App ID") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(value = adAppId, onValueChange = { adAppId = it.take(200) }, label = { Text("Ad App ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(value = adUnitId, onValueChange = { adUnitId = it.take(200) }, label = { Text("Rewarded Unit ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = adUnitId, onValueChange = { adUnitId = it.take(200) }, label = { Text("Rewarded Unit ID") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
             }
         }
 
         item {
-            GlassCard(accentBorder = RoseError.copy(alpha = 0.4f)) {
+            GlassCard(accentBorder = RoseError, elevation = 7.dp) {
                 SectionHeader(title = "Security Enforcement", subtitle = "Toggle strict blocking rules")
                 Spacer(Modifier.height(6.dp))
                 ToggleRow("Block VPN / Proxy", enforceVpn) { enforceVpn = it }
@@ -281,8 +312,9 @@ fun AdminSettingsTab(
                             scratchMinCoins = sMin,
                             scratchMaxCoins = sMax,
                             scratchDailyLimit = (scratchLimit.toLongOrNull() ?: 10L).coerceAtLeast(1L),
-                            spinDailyLimit = (spinLimit.toLongOrNull() ?: 10L).coerceAtLeast(1L),
                             dailyCheckInCoins = (checkInCoins.toLongOrNull() ?: 20L).coerceAtLeast(1L),
+                            referralBonusCoins = (refBonusCoins.toLongOrNull() ?: 100L).coerceIn(1L, 5000L),
+                            referralCommissionPercent = refCommissionPct.roundToLong().coerceIn(0L, 50L),
                             cooldownSeconds = (cooldownSec.toLongOrNull() ?: 25L).coerceIn(0L, 3600L),
                             withdrawOptions = withdrawList.toList().ifEmpty { WithdrawOption.defaults() },
                             adNetwork = adNetwork,
@@ -296,6 +328,7 @@ fun AdminSettingsTab(
                     )
                 },
                 enabled = !isBusy,
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth().height(54.dp).testTag("admin_save_config_btn"),
             ) {
                 Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(20.dp))

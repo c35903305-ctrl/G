@@ -6,10 +6,10 @@ import androidx.lifecycle.viewModelScope
 import com.example.MainActivity
 import com.example.core.AppPreferences
 import com.example.core.NotificationHelper
+import com.example.core.NotificationSyncWorker
 import com.example.core.ThemeMode
 import com.example.core.toUserFriendlyMessage
 import com.example.data.model.AppConfig
-import com.example.data.model.AuditLog
 import com.example.data.model.NotificationCategory
 import com.example.data.model.NotificationItem
 import com.example.data.model.SupportTicket
@@ -40,7 +40,6 @@ data class AdminUiState(
     val activeTicketMessages: List<TicketMessage> = emptyList(),
     val ownerNotifications: List<NotificationItem> = emptyList(),
     val unreadAlertsCount: Int = 0,
-    val auditLogs: List<AuditLog> = emptyList(),
     val inspectedUserLogs: List<TaskLog> = emptyList(),
     val usdtToBdtRate: Double = 120.0,
     val rateSource: String = "Default",
@@ -87,6 +86,7 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                 ownerEmail = repository.currentEmail().orEmpty(),
             )
         }
+        NotificationSyncWorker.schedule(getApplication())
         startObservers()
         startRatePolling()
         refreshTickets()
@@ -132,30 +132,28 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
         }
         jobs += viewModelScope.launch {
             repository.observeOwnerNotifications().catch { }.collect { list ->
+                val filtered = list.filter { it.category != NotificationCategory.SECURITY.name }
                 _uiState.update {
-                    it.copy(ownerNotifications = list, unreadAlertsCount = list.count { n -> !n.read })
+                    it.copy(ownerNotifications = filtered, unreadAlertsCount = filtered.count { n -> !n.read })
                 }
-                dispatchOwnerPushAlerts(list)
-            }
-        }
-        jobs += viewModelScope.launch {
-            repository.observeAuditLogs().catch { }.collect { list ->
-                _uiState.update { it.copy(auditLogs = list) }
+                dispatchOwnerPushAlerts(filtered)
             }
         }
     }
 
     private fun dispatchOwnerPushAlerts(list: List<NotificationItem>) {
-        if (list.isEmpty()) return
+        // Strictly ignore SECURITY/risk alerts for admin push
+        val allowed = list.filter { it.category != NotificationCategory.SECURITY.name }
+        if (allowed.isEmpty()) return
         val shown = prefs.getShownPushIds()
-        val allKeys = list.map { "oa_${it.id}" }
+        val allKeys = allowed.map { "oa_${it.id}" }
         if (!alertsBaselineSeeded && shown.isEmpty()) {
             prefs.addShownPushIds(allKeys)
             alertsBaselineSeeded = true
             return
         }
         alertsBaselineSeeded = true
-        val brandNew = list.filter { !it.read && !shown.contains("oa_${it.id}") }
+        val brandNew = allowed.filter { !it.read && !shown.contains("oa_${it.id}") }
         if (brandNew.isNotEmpty()) {
             prefs.addShownPushIds(brandNew.map { "oa_${it.id}" })
             brandNew.take(3).forEach { alert ->

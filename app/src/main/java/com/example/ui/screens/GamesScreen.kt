@@ -1,10 +1,12 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,9 +25,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CardGiftcard
-import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Timer
@@ -34,35 +37,48 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.ScrollableTabRow
-import androidx.compose.material3.Tab
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.example.R
 import com.example.core.LocalStrings
 import com.example.core.ProfitCalculator
 import com.example.core.ServerTimeProvider
@@ -71,14 +87,14 @@ import com.example.ui.components.CoinPill
 import com.example.ui.components.GlassCard
 import com.example.ui.components.RewardedAdGateDialog
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.SoftTextField
 import com.example.ui.components.StatusChip
+import com.example.ui.components.isAppDarkTheme
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.ElectricEmerald
 import com.example.ui.theme.RoseError
-import com.example.ui.theme.RoyalIndigo
 import com.example.ui.viewmodel.MainUiState
-import kotlinx.coroutines.launch
 import kotlin.random.Random
 
 private data class PendingReward(val type: TaskType, val grossCoins: Long, val userCoins: Long)
@@ -104,8 +120,9 @@ private fun randomMathQuestion(): MathQuestion {
 @Composable
 fun GamesScreen(
     state: MainUiState,
-    initialTab: Int,
-    onAdFinished: () -> Unit,
+    initialGameIndex: Int?,
+    onClearInitialGame: () -> Unit,
+    onAdFinished: (TaskType) -> Unit,
     onClaimReward: (TaskType, Long) -> Unit,
 ) {
     val strings = LocalStrings.current
@@ -113,38 +130,33 @@ fun GamesScreen(
     val user = state.user
     val todayUtc = ServerTimeProvider.todayUtcIso()
 
-    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 3)) }
+    var activeGame by remember { mutableStateOf<TaskType?>(null) }
     var pendingReward by remember { mutableStateOf<PendingReward?>(null) }
 
-    val cooldownSec = state.cooldownRemainingSec
-    val inCooldown = cooldownSec > 0L
+    LaunchedEffect(initialGameIndex) {
+        if (initialGameIndex != null) {
+            activeGame = when (initialGameIndex) {
+                0 -> TaskType.CAPTCHA
+                1 -> TaskType.QUIZ
+                2 -> TaskType.SCRATCH
+                else -> null
+            }
+            onClearInitialGame()
+        }
+    }
 
     val captchaUsed = user?.usedTodayFor(TaskType.CAPTCHA, todayUtc) ?: 0L
     val quizUsed = user?.usedTodayFor(TaskType.QUIZ, todayUtc) ?: 0L
     val scratchUsed = user?.usedTodayFor(TaskType.SCRATCH, todayUtc) ?: 0L
-    val spinUsed = user?.usedTodayFor(TaskType.SPIN, todayUtc) ?: 0L
 
-    val activeType = when (selectedTab) {
-        0 -> TaskType.CAPTCHA
-        1 -> TaskType.QUIZ
-        2 -> TaskType.SCRATCH
-        else -> TaskType.SPIN
-    }
-    val (activeUsed, activeLimit) = when (activeType) {
-        TaskType.CAPTCHA -> captchaUsed to cfg.captchaDailyLimit
-        TaskType.QUIZ -> quizUsed to cfg.quizDailyLimit
-        TaskType.SCRATCH -> scratchUsed to cfg.scratchDailyLimit
-        else -> spinUsed to cfg.spinDailyLimit
-    }
-    val limitReached = activeUsed >= activeLimit
-    val canPlay = !inCooldown && !limitReached && !state.isBusy
+    val captchaCd = state.cooldownByGame[TaskType.CAPTCHA] ?: 0L
+    val quizCd = state.cooldownByGame[TaskType.QUIZ] ?: 0L
+    val scratchCd = state.cooldownByGame[TaskType.SCRATCH] ?: 0L
 
-    val tabLabels = listOf(
-        strings.gameCaptcha to Icons.Filled.Keyboard,
-        strings.gameQuiz to Icons.Filled.Calculate,
-        strings.gameScratch to Icons.Filled.CardGiftcard,
-        strings.gameSpin to Icons.Filled.Casino,
-    )
+    val currentGame = activeGame
+    if (currentGame != null) {
+        BackHandler { activeGame = null }
+    }
 
     Column(
         modifier = Modifier
@@ -153,121 +165,149 @@ fun GamesScreen(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        SectionHeader(title = strings.gamesTitle, subtitle = strings.gamesSubtitle)
+        if (currentGame == null) {
+            SectionHeader(title = strings.gamesTitle, subtitle = strings.gamesSubtitle)
 
-        // Cooldown Countdown Banner (clearly visible whenever active)
-        if (inCooldown) {
-            GlassCard(
-                accentBorder = AmberGold.copy(alpha = 0.7f),
-                contentPadding = PaddingValues(14.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Timer, contentDescription = null, tint = AmberGold)
-                        Spacer(Modifier.width(10.dp))
-                        Text(strings.cooldownActive, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    }
-                    StatusChip(text = "${cooldownSec}${strings.secUnit}", color = AmberGold)
-                }
-                if (cfg.cooldownSeconds > 0) {
-                    Spacer(Modifier.height(8.dp))
-                    LinearProgressIndicator(
-                        progress = { ((cfg.cooldownSeconds - cooldownSec).toFloat() / cfg.cooldownSeconds.toFloat()).coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
-                        color = AmberGold,
-                    )
-                }
+            val captchaNet = ProfitCalculator.calculate(cfg.captchaCoins, cfg.ownerMarginPercent).userCoins
+            val quizNet = ProfitCalculator.calculate(cfg.quizCoins, cfg.ownerMarginPercent).userCoins
+            val scratchMinNet = ProfitCalculator.calculate(cfg.scratchMinCoins, cfg.ownerMarginPercent).userCoins
+            val scratchMaxNet = ProfitCalculator.calculate(cfg.scratchMaxCoins, cfg.ownerMarginPercent).userCoins
+
+            GameSelectionCard(
+                title = strings.gameCaptcha,
+                description = strings.gameCaptchaDesc,
+                icon = Icons.Filled.Keyboard,
+                drawableRes = R.drawable.game_captcha_bg_1798142516586,
+                rewardText = "+$captchaNet",
+                used = captchaUsed,
+                limit = cfg.captchaDailyLimit,
+                cooldownSec = captchaCd,
+                onClick = { activeGame = TaskType.CAPTCHA },
+                testTag = "game_card_captcha",
+            )
+
+            GameSelectionCard(
+                title = strings.gameQuiz,
+                description = strings.gameQuizDesc,
+                icon = Icons.Filled.Calculate,
+                drawableRes = R.drawable.game_quiz_bg_1798142518194,
+                rewardText = "+$quizNet",
+                used = quizUsed,
+                limit = cfg.quizDailyLimit,
+                cooldownSec = quizCd,
+                onClick = { activeGame = TaskType.QUIZ },
+                testTag = "game_card_quiz",
+            )
+
+            GameSelectionCard(
+                title = strings.gameScratch,
+                description = strings.gameScratchDesc,
+                icon = Icons.Filled.CardGiftcard,
+                drawableRes = R.drawable.game_scratch_bg_1798142533660,
+                rewardText = "+$scratchMinNet–$scratchMaxNet",
+                used = scratchUsed,
+                limit = cfg.scratchDailyLimit,
+                cooldownSec = scratchCd,
+                onClick = { activeGame = TaskType.SCRATCH },
+                testTag = "game_card_scratch",
+            )
+        } else {
+            val (gameTitle, gameArtwork, used, limit, gameCd) = when (currentGame) {
+                TaskType.CAPTCHA -> GameMeta(strings.gameCaptcha, R.drawable.game_captcha_bg_1798142516586, captchaUsed, cfg.captchaDailyLimit, captchaCd)
+                TaskType.QUIZ -> GameMeta(strings.gameQuiz, R.drawable.game_quiz_bg_1798142518194, quizUsed, cfg.quizDailyLimit, quizCd)
+                else -> GameMeta(strings.gameScratch, R.drawable.game_scratch_bg_1798142533660, scratchUsed, cfg.scratchDailyLimit, scratchCd)
             }
-        }
+            val limitReached = used >= limit
+            val inCooldown = gameCd > 0L
+            val canPlay = !inCooldown && !limitReached && !state.isBusy
 
-        // Game Tabs
-        ScrollableTabRow(
-            selectedTabIndex = selectedTab,
-            containerColor = Color.Transparent,
-            edgePadding = 0.dp,
-            divider = {},
-        ) {
-            tabLabels.forEachIndexed { index, (label, icon) ->
-                Tab(
-                    selected = selectedTab == index,
-                    onClick = { selectedTab = index },
-                    text = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(label, fontWeight = FontWeight.SemiBold)
-                        }
-                    },
-                    modifier = Modifier.testTag("game_tab_$index"),
-                )
-            }
-        }
-
-        // Per-Game Daily Limit Bar
-        GlassCard(cornerRadius = 16.dp, contentPadding = PaddingValues(12.dp)) {
+            // Back Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                IconButton(
+                    onClick = { activeGame = null },
+                    modifier = Modifier.testTag("game_back_btn"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = strings.backToGames,
+                        tint = MaterialTheme.colorScheme.onBackground,
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
                 Text(
-                    text = "${strings.remainingToday}: ${(activeLimit - activeUsed).coerceAtLeast(0L)} / $activeLimit",
-                    style = MaterialTheme.typography.labelLarge,
+                    text = gameTitle,
+                    style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.weight(1f),
                 )
                 StatusChip(
-                    text = if (limitReached) strings.limitReached else "$activeUsed/$activeLimit",
+                    text = "${(limit - used).coerceAtLeast(0L)}/$limit",
                     color = if (limitReached) RoseError else ElectricEmerald,
                 )
             }
-            Spacer(Modifier.height(6.dp))
-            LinearProgressIndicator(
-                progress = { (activeUsed.toFloat() / activeLimit.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
-                color = if (limitReached) RoseError else ElectricEmerald,
-            )
-        }
 
-        when (selectedTab) {
-            0 -> CaptchaGameCard(
-                canPlay = canPlay,
-                rewardCoins = ProfitCalculator.calculate(cfg.captchaCoins, cfg.ownerMarginPercent).userCoins,
-                onSolved = {
-                    val net = ProfitCalculator.calculate(cfg.captchaCoins, cfg.ownerMarginPercent).userCoins
-                    pendingReward = PendingReward(TaskType.CAPTCHA, cfg.captchaCoins, net)
-                },
-            )
-            1 -> MathQuizCard(
-                canPlay = canPlay,
-                rewardCoins = ProfitCalculator.calculate(cfg.quizCoins, cfg.ownerMarginPercent).userCoins,
-                onSolved = {
-                    val net = ProfitCalculator.calculate(cfg.quizCoins, cfg.ownerMarginPercent).userCoins
-                    pendingReward = PendingReward(TaskType.QUIZ, cfg.quizCoins, net)
-                },
-            )
-            2 -> ScratchGameCard(
-                canPlay = canPlay,
-                minGross = cfg.scratchMinCoins,
-                maxGross = cfg.scratchMaxCoins,
-                margin = cfg.ownerMarginPercent,
-                onRevealClaim = { gross, net ->
-                    pendingReward = PendingReward(TaskType.SCRATCH, gross, net)
-                },
-            )
-            else -> SpinWheelCard(
-                canPlay = canPlay,
-                rewards = cfg.spinRewards.ifEmpty { listOf(5L, 10L, 15L, 20L) },
-                margin = cfg.ownerMarginPercent,
-                onSpinWon = { gross, net ->
-                    pendingReward = PendingReward(TaskType.SPIN, gross, net)
-                },
-            )
+            // Artwork Banner
+            GameArtworkBanner(drawableRes = gameArtwork, title = gameTitle, used = used, limit = limit)
+
+            // Independent Per-Game Cooldown Card
+            if (inCooldown) {
+                GlassCard(accentBorder = AmberGold, elevation = 6.dp, contentPadding = PaddingValues(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.Timer, contentDescription = null, tint = AmberGold)
+                            Spacer(Modifier.width(10.dp))
+                            Text(strings.cooldownActive, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        }
+                        StatusChip(text = "${gameCd}${strings.secUnit}", color = AmberGold)
+                    }
+                    if (cfg.cooldownSeconds > 0) {
+                        Spacer(Modifier.height(8.dp))
+                        LinearProgressIndicator(
+                            progress = { ((cfg.cooldownSeconds - gameCd).toFloat() / cfg.cooldownSeconds.toFloat()).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
+                            color = AmberGold,
+                        )
+                    }
+                }
+            }
+
+            when (currentGame) {
+                TaskType.CAPTCHA -> CaptchaGameCard(
+                    canPlay = canPlay,
+                    rewardCoins = ProfitCalculator.calculate(cfg.captchaCoins, cfg.ownerMarginPercent).userCoins,
+                    onSolved = {
+                        val net = ProfitCalculator.calculate(cfg.captchaCoins, cfg.ownerMarginPercent).userCoins
+                        pendingReward = PendingReward(TaskType.CAPTCHA, cfg.captchaCoins, net)
+                    },
+                )
+                TaskType.QUIZ -> MathQuizCard(
+                    canPlay = canPlay,
+                    rewardCoins = ProfitCalculator.calculate(cfg.quizCoins, cfg.ownerMarginPercent).userCoins,
+                    onSolved = {
+                        val net = ProfitCalculator.calculate(cfg.quizCoins, cfg.ownerMarginPercent).userCoins
+                        pendingReward = PendingReward(TaskType.QUIZ, cfg.quizCoins, net)
+                    },
+                )
+                else -> ScratchGameCard(
+                    canPlay = canPlay,
+                    minGross = cfg.scratchMinCoins,
+                    maxGross = cfg.scratchMaxCoins,
+                    margin = cfg.ownerMarginPercent,
+                    onRevealClaim = { gross, net ->
+                        pendingReward = PendingReward(TaskType.SCRATCH, gross, net)
+                    },
+                )
+            }
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(14.dp))
     }
 
     pendingReward?.let { reward ->
@@ -277,11 +317,218 @@ fun GamesScreen(
             onDismissCancelled = { pendingReward = null },
             onAdCompleted = {
                 pendingReward = null
-                // IMMEDIATELY trigger post-ad cooldown BEFORE crediting reward
-                onAdFinished()
+                // Trigger cooldown ONLY for this specific game!
+                onAdFinished(reward.type)
                 onClaimReward(reward.type, reward.grossCoins)
             },
         )
+    }
+}
+
+private data class GameMeta(
+    val title: String,
+    val drawableRes: Int,
+    val used: Long,
+    val limit: Long,
+    val cooldownSec: Long,
+)
+
+@Composable
+private fun GameSelectionCard(
+    title: String,
+    description: String,
+    icon: ImageVector,
+    drawableRes: Int,
+    rewardText: String,
+    used: Long,
+    limit: Long,
+    cooldownSec: Long,
+    onClick: () -> Unit,
+    testTag: String,
+) {
+    val strings = LocalStrings.current
+    val isPreview = LocalInspectionMode.current
+    val left = (limit - used).coerceAtLeast(0L)
+    val shape = RoundedCornerShape(24.dp)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(148.dp)
+            .shadow(10.dp, shape, spotColor = Color(0xFF10543C).copy(alpha = 0.28f))
+            .clip(shape)
+            .background(Color(0xFF134836))
+            .clickable(onClick = onClick)
+            .testTag(testTag),
+    ) {
+        if (!isPreview) {
+            AsyncImage(
+                model = drawableRes,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(
+                            Color(0xF00B3325),
+                            Color(0xCF0E3B2B),
+                            Color(0x380E3B2B),
+                        )
+                    )
+                ),
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.White.copy(alpha = 0.2f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = description,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color(0xFFE3F0E7),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(shape = CircleShape, color = Color(0xE6332A19)) {
+                        Text(
+                            text = "$rewardText ${strings.coinsLabel}",
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFF3D9A4),
+                        )
+                    }
+                    Surface(shape = CircleShape, color = Color.White.copy(alpha = 0.2f)) {
+                        Text(
+                            text = "${strings.remainingToday}: $left/$limit",
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                        )
+                    }
+                }
+                if (cooldownSec > 0L) {
+                    Surface(shape = CircleShape, color = Color(0xE6B45309)) {
+                        Text(
+                            text = "${cooldownSec}${strings.secUnit}",
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                        )
+                    }
+                } else {
+                    Surface(shape = CircleShape, color = Color.White) {
+                        Text(
+                            text = if (left > 0) strings.playNow else strings.limitReached,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (left > 0) Color(0xFF10543C) else RoseError,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GameArtworkBanner(drawableRes: Int, title: String, used: Long, limit: Long) {
+    val strings = LocalStrings.current
+    val isPreview = LocalInspectionMode.current
+    val shape = RoundedCornerShape(20.dp)
+    val left = (limit - used).coerceAtLeast(0L)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(92.dp)
+            .shadow(6.dp, shape, spotColor = Color(0xFF10543C).copy(alpha = 0.22f))
+            .clip(shape)
+            .background(Color(0xFF134836)),
+    ) {
+        if (!isPreview) {
+            AsyncImage(
+                model = drawableRes,
+                contentDescription = title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(Color(0xEB0B3325), Color(0xA60E3B2B), Color(0x280E3B2B))
+                    )
+                ),
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                text = "${strings.remainingToday}: $left / $limit",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+            )
+            Spacer(Modifier.height(8.dp))
+            LinearProgressIndicator(
+                progress = { (used.toFloat() / limit.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f) },
+                modifier = Modifier
+                    .fillMaxWidth(0.7f)
+                    .height(6.dp)
+                    .clip(CircleShape),
+                color = AmberGold,
+                trackColor = Color.White.copy(alpha = 0.25f),
+            )
+        }
     }
 }
 
@@ -292,7 +539,7 @@ private fun CaptchaGameCard(canPlay: Boolean, rewardCoins: Long, onSolved: () ->
     var input by remember { mutableStateOf("") }
     var mismatch by remember { mutableStateOf(false) }
 
-    GlassCard(accentBorder = ElectricEmerald.copy(alpha = 0.5f)) {
+    GlassCard(elevation = 8.dp) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -305,9 +552,10 @@ private fun CaptchaGameCard(canPlay: Boolean, rewardCoins: Long, onSolved: () ->
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(84.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(Brush.linearGradient(listOf(Color(0xFF064E3B), Color(0xFF0F172A)))),
+                .height(90.dp)
+                .shadow(4.dp, RoundedCornerShape(18.dp))
+                .clip(RoundedCornerShape(18.dp))
+                .background(Brush.linearGradient(listOf(Color(0xFF0E3B2B), Color(0xFF176B4D)))),
             contentAlignment = Alignment.Center,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -315,7 +563,7 @@ private fun CaptchaGameCard(canPlay: Boolean, rewardCoins: Long, onSolved: () ->
                     text = code.toCharArray().joinToString("  "),
                     style = MaterialTheme.typography.headlineLarge.copy(letterSpacing = 4.sp),
                     fontWeight = FontWeight.Bold,
-                    color = ElectricEmerald,
+                    color = Color(0xFFF3D9A4),
                 )
                 Spacer(Modifier.width(12.dp))
                 IconButton(
@@ -331,16 +579,18 @@ private fun CaptchaGameCard(canPlay: Boolean, rewardCoins: Long, onSolved: () ->
             }
         }
         Spacer(Modifier.height(12.dp))
-        OutlinedTextField(
+        SoftTextField(
             value = input,
             onValueChange = {
                 input = it.uppercase().take(6)
                 mismatch = false
             },
-            label = { Text(strings.captchaPlaceholder) },
+            label = strings.captchaPlaceholder,
+            placeholder = "A1B2C3",
             isError = mismatch,
             singleLine = true,
-            modifier = Modifier.fillMaxWidth().testTag("captcha_input"),
+            testTag = "captcha_input",
+            modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(12.dp))
         Button(
@@ -355,6 +605,7 @@ private fun CaptchaGameCard(canPlay: Boolean, rewardCoins: Long, onSolved: () ->
                 }
             },
             enabled = canPlay && input.length >= 6,
+            shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth().height(48.dp).testTag("captcha_submit_btn"),
         ) {
             Text(strings.verifyAndClaim)
@@ -365,10 +616,11 @@ private fun CaptchaGameCard(canPlay: Boolean, rewardCoins: Long, onSolved: () ->
 @Composable
 private fun MathQuizCard(canPlay: Boolean, rewardCoins: Long, onSolved: () -> Unit) {
     val strings = LocalStrings.current
+    val dark = isAppDarkTheme()
     var question by remember { mutableStateOf(randomMathQuestion()) }
     var wrongShake by remember { mutableStateOf(false) }
 
-    GlassCard(accentBorder = CyberCyan.copy(alpha = 0.5f)) {
+    GlassCard(elevation = 8.dp) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -381,9 +633,10 @@ private fun MathQuizCard(canPlay: Boolean, rewardCoins: Long, onSolved: () -> Un
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(100.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(Brush.linearGradient(listOf(Color(0xFF0C4A6E), Color(0xFF1E1B4B)))),
+                .height(106.dp)
+                .shadow(4.dp, RoundedCornerShape(18.dp))
+                .clip(RoundedCornerShape(18.dp))
+                .background(Brush.linearGradient(listOf(Color(0xFF10543C), Color(0xFF223C34)))),
             contentAlignment = Alignment.Center,
         ) {
             Text(
@@ -394,27 +647,42 @@ private fun MathQuizCard(canPlay: Boolean, rewardCoins: Long, onSolved: () -> Un
             )
         }
         Spacer(Modifier.height(10.dp))
-        Text(strings.answerHint, style = MaterialTheme.typography.bodyMedium, color = if (wrongShake) RoseError else MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            text = strings.answerHint,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (wrongShake) RoseError else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Spacer(Modifier.height(10.dp))
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             question.options.chunked(2).forEach { rowOpts ->
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     rowOpts.forEach { opt ->
-                        OutlinedButton(
-                            onClick = {
-                                if (opt == question.answer) {
-                                    wrongShake = false
-                                    question = randomMathQuestion()
-                                    onSolved()
-                                } else {
-                                    wrongShake = true
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            shadowElevation = 4.dp,
+                            color = if (dark) MaterialTheme.colorScheme.surfaceVariant else Color(0xFFF6F7F3),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(54.dp)
+                                .clickable(enabled = canPlay) {
+                                    if (opt == question.answer) {
+                                        wrongShake = false
+                                        question = randomMathQuestion()
+                                        onSolved()
+                                    } else {
+                                        wrongShake = true
+                                    }
                                 }
-                            },
-                            enabled = canPlay,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.weight(1f).height(50.dp).testTag("quiz_opt_$opt"),
+                                .testTag("quiz_opt_$opt"),
                         ) {
-                            Text(opt.toString(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = opt.toString(),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (canPlay) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }
@@ -432,162 +700,243 @@ private fun ScratchGameCard(
     onRevealClaim: (Long, Long) -> Unit,
 ) {
     val strings = LocalStrings.current
+    val haptic = LocalHapticFeedback.current
     val safeMin = minGross.coerceAtLeast(1L)
     val safeMax = maxGross.coerceAtLeast(safeMin)
     var currentGross by remember { mutableStateOf(Random.nextLong(safeMin, safeMax + 1L)) }
-    val strokes = remember { mutableStateListOf<Offset>() }
-    val scratchProgress = (strokes.size / 42f).coerceIn(0f, 1f)
-    val revealed = scratchProgress >= 0.5f
+    val erasePath = remember { Path() }
+    val touchPoints = remember { mutableStateListOf<Offset>() }
+    var cardSize by remember { mutableStateOf(IntSize.Zero) }
+    var pathVersion by remember { mutableIntStateOf(0) }
+    val coveredCells = remember { mutableSetOf<Int>() }
+    var scratchedRatio by remember { mutableStateOf(0f) }
+    var hapticMilestone by remember { mutableIntStateOf(0) }
 
-    GlassCard(accentBorder = AmberGold.copy(alpha = 0.55f)) {
+    val revealed = scratchedRatio >= 0.78f
+    val netPreview = ProfitCalculator.calculate(currentGross, margin).userCoins
+
+    fun markCoverage(pos: Offset) {
+        if (cardSize.width <= 0 || cardSize.height <= 0) return
+        val cols = 12
+        val rows = 7
+        val gx = ((pos.x / cardSize.width.toFloat()) * cols).toInt().coerceIn(0, cols - 1)
+        val gy = ((pos.y / cardSize.height.toFloat()) * rows).toInt().coerceIn(0, rows - 1)
+        coveredCells.add(gy * cols + gx)
+        if (gx > 0) coveredCells.add(gy * cols + (gx - 1))
+        if (gx < cols - 1) coveredCells.add(gy * cols + (gx + 1))
+        val ratio = (coveredCells.size.toFloat() / (cols * rows).toFloat()).coerceIn(0f, 1f)
+        scratchedRatio = ratio
+        val milestone = (ratio * 5).toInt()
+        if (milestone > hapticMilestone) {
+            hapticMilestone = milestone
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
+
+    GlassCard(elevation = 10.dp) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(strings.gameScratch, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            CoinPill("+${ProfitCalculator.calculate(safeMin, margin).userCoins}-${ProfitCalculator.calculate(safeMax, margin).userCoins}")
+            CoinPill("+${ProfitCalculator.calculate(safeMin, margin).userCoins}–${ProfitCalculator.calculate(safeMax, margin).userCoins}")
         }
-        Spacer(Modifier.height(10.dp))
-        Text(strings.scratchHint, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = strings.scratchHint,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Spacer(Modifier.height(12.dp))
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(160.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(Brush.linearGradient(listOf(Color(0xFF78350F), Color(0xFFD97706))))
-                .pointerInput(canPlay, currentGross) {
-                    if (canPlay) {
-                        detectDragGestures { change, _ ->
-                            change.consume()
-                            strokes.add(change.position)
-                        }
-                    }
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            val netPreview = ProfitCalculator.calculate(currentGross, margin).userCoins
-            Text(
-                text = "+$netPreview ${strings.coinsLabel}!",
-                style = MaterialTheme.typography.displaySmall,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-            )
-            if (!revealed) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    drawRect(
-                        color = Color(0xFF64748B).copy(alpha = (1f - scratchProgress * 0.85f).coerceIn(0.15f, 1f)),
-                    )
-                    strokes.forEach { pt ->
-                        drawCircle(color = Color(0xFFD97706).copy(alpha = 0.4f), radius = 34f, center = pt)
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-        Button(
-            onClick = {
-                val wonGross = currentGross
-                val wonNet = ProfitCalculator.calculate(wonGross, margin).userCoins
-                strokes.clear()
-                currentGross = Random.nextLong(safeMin, safeMax + 1L)
-                onRevealClaim(wonGross, wonNet)
-            },
-            enabled = canPlay && revealed,
-            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("scratch_claim_btn"),
-        ) {
-            Text(strings.scratchRevealBtn)
-        }
-    }
-}
 
-@Composable
-private fun SpinWheelCard(
-    canPlay: Boolean,
-    rewards: List<Long>,
-    margin: Long,
-    onSpinWon: (Long, Long) -> Unit,
-) {
-    val strings = LocalStrings.current
-    val scope = rememberCoroutineScope()
-    val angle = remember { Animatable(0f) }
-    var spinning by remember { mutableStateOf(false) }
-    var lastDeg by remember { mutableFloatStateOf(0f) }
-    val sliceColors = listOf(ElectricEmerald, CyberCyan, RoyalIndigo, AmberGold, RoseError, Color(0xFF14B8A6))
-
-    GlassCard(accentBorder = RoyalIndigo.copy(alpha = 0.55f)) {
+        // Live Scratch Progress Bar
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(strings.gameSpin, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            CoinPill("Max +${ProfitCalculator.calculate(rewards.maxOrNull() ?: 20L, margin).userCoins}")
+            Text(
+                text = strings.scratchProgress,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "${(scratchedRatio * 100).toInt()}%",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = if (revealed) ElectricEmerald else AmberGold,
+            )
         }
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(4.dp))
+        LinearProgressIndicator(
+            progress = { if (revealed) 1f else scratchedRatio },
+            modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
+            color = if (revealed) ElectricEmerald else AmberGold,
+        )
+        Spacer(Modifier.height(12.dp))
+
+        // Real Offscreen-Composited Metallic Gold Foil Scratch Surface
         Box(
-            modifier = Modifier.fillMaxWidth().height(230.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(188.dp)
+                .shadow(10.dp, RoundedCornerShape(22.dp), spotColor = AmberGold.copy(alpha = 0.35f))
+                .clip(RoundedCornerShape(22.dp))
+                .onSizeChanged { cardSize = it }
+                .background(
+                    Brush.linearGradient(
+                        listOf(Color(0xFF0E3B2B), Color(0xFF176B4D), Color(0xFF234D3C))
+                    )
+                )
+                .pointerInput(canPlay, currentGross, revealed) {
+                    if (canPlay && !revealed) {
+                        detectDragGestures(
+                            onDragStart = { start ->
+                                erasePath.moveTo(start.x, start.y)
+                                touchPoints.add(start)
+                                markCoverage(start)
+                                pathVersion++
+                            },
+                            onDrag = { change, _ ->
+                                change.consume()
+                                val pt = change.position
+                                erasePath.lineTo(pt.x, pt.y)
+                                touchPoints.add(pt)
+                                markCoverage(pt)
+                                pathVersion++
+                            },
+                        )
+                    }
+                },
             contentAlignment = Alignment.Center,
         ) {
-            Canvas(modifier = Modifier.size(210.dp)) {
-                val sweep = 360f / rewards.size
-                rotate(degrees = angle.value) {
-                    rewards.forEachIndexed { idx, _ ->
-                        drawArc(
-                            color = sliceColors[idx % sliceColors.size],
-                            startAngle = idx * sweep,
-                            sweepAngle = sweep,
-                            useCenter = true,
-                            topLeft = Offset.Zero,
-                            size = Size(size.width, size.height),
+            // Hidden Reward Layer underneath foil
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                AnimatedVisibility(visible = revealed, enter = fadeIn() + scaleIn()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = Color(0xFFF3D9A4), modifier = Modifier.size(22.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = strings.scratchRevealedTitle,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFF3D9A4),
                         )
                     }
                 }
-                // Center glossy knob
-                drawCircle(color = Color.White, radius = 24f)
-                drawCircle(color = Color(0xFF0F172A), radius = 14f)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "+$netPreview",
+                    style = MaterialTheme.typography.displaySmall.copy(fontSize = 44.sp),
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                )
+                Text(
+                    text = strings.coinsLabel,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color(0xFFD5F2E5),
+                )
             }
-            // Top pointer indicator
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .size(width = 16.dp, height = 22.dp)
-                    .clip(RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp))
-                    .background(AmberGold),
-            )
+
+            // Brushed Metallic Gold Foil Layer (erased cleanly with BlendMode.Clear)
+            if (!revealed) {
+                val redrawTrigger = pathVersion
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen },
+                ) {
+                    // Use redrawTrigger so Canvas invalidates on each drag stroke
+                    if (redrawTrigger >= 0) {
+                        drawRoundRect(
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    Color(0xFFC5A46D),
+                                    Color(0xFFE7CE9B),
+                                    Color(0xFFB39158),
+                                    Color(0xFFDCC08A),
+                                )
+                            ),
+                            cornerRadius = CornerRadius(22.dp.toPx(), 22.dp.toPx()),
+                        )
+                        // Subtle shimmer diagonal stripes
+                        val stripeCount = 9
+                        val step = size.width / stripeCount
+                        for (i in -2..stripeCount + 2) {
+                            val sx = i * step
+                            drawLine(
+                                color = Color.White.copy(alpha = 0.18f),
+                                start = Offset(sx, 0f),
+                                end = Offset(sx - size.height * 0.45f, size.height),
+                                strokeWidth = 14f,
+                            )
+                        }
+                        // Sparkle dots
+                        val dots = listOf(0.18f to 0.25f, 0.78f to 0.2f, 0.85f to 0.72f, 0.22f to 0.76f)
+                        dots.forEach { (px, py) ->
+                            drawCircle(
+                                color = Color.White.copy(alpha = 0.55f),
+                                radius = 7f,
+                                center = Offset(size.width * px, size.height * py),
+                            )
+                        }
+                        // Erase scratched strokes (tighter brush for real scratching feel)
+                        drawPath(
+                            path = erasePath,
+                            color = Color.Transparent,
+                            style = Stroke(width = 68f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                            blendMode = BlendMode.Clear,
+                        )
+                        touchPoints.forEach { pt ->
+                            drawCircle(
+                                color = Color.Transparent,
+                                radius = 30f,
+                                center = pt,
+                                blendMode = BlendMode.Clear,
+                            )
+                        }
+                    }
+                }
+                if (touchPoints.isEmpty()) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            imageVector = Icons.Filled.CardGiftcard,
+                            contentDescription = null,
+                            tint = Color(0xFF4F3B17),
+                            modifier = Modifier.size(34.dp),
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = if (strings.isBengali) "এখানে ঘষুন" else "SCRATCH HERE",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF4F3B17),
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+            }
         }
-        Spacer(Modifier.height(10.dp))
-        Text(
-            text = rewards.joinToString(" • ") { "${ProfitCalculator.calculate(it, margin).userCoins}" },
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(14.dp))
         Button(
             onClick = {
-                if (spinning || !canPlay) return@Button
-                spinning = true
-                val winIdx = Random.nextInt(rewards.size)
-                val target = lastDeg + 1440f + Random.nextInt(40, 320).toFloat()
-                scope.launch {
-                    angle.animateTo(
-                        targetValue = target,
-                        animationSpec = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
-                    )
-                    lastDeg = target % 360f
-                    spinning = false
-                    val gross = rewards[winIdx]
-                    val net = ProfitCalculator.calculate(gross, margin).userCoins
-                    onSpinWon(gross, net)
-                }
+                val wonGross = currentGross
+                val wonNet = ProfitCalculator.calculate(wonGross, margin).userCoins
+                erasePath.reset()
+                touchPoints.clear()
+                coveredCells.clear()
+                scratchedRatio = 0f
+                hapticMilestone = 0
+                pathVersion = 0
+                currentGross = Random.nextLong(safeMin, safeMax + 1L)
+                onRevealClaim(wonGross, wonNet)
             },
-            enabled = canPlay && !spinning,
-            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("spin_now_btn"),
+            enabled = canPlay && revealed,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("scratch_claim_btn"),
         ) {
-            Text(if (spinning) strings.spinning else strings.spinBtn)
+            Text(strings.scratchRevealBtn)
         }
     }
 }

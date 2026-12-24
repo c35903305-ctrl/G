@@ -15,21 +15,21 @@ val LightMainText = Color(0xFF18211B)         // Main Text #18211B
 val LightSecondaryText = Color(0xFF6D786F)    // Secondary Text #6D786F
 
 // Harmonious Graphite × Platinum × Emerald Dark Mode Palette
-val GraphiteBg = Color(0xFF101512)
-val GraphiteCard = Color(0xFF171E1A)
-val GraphiteSurface = Color(0xFF1F2823)
-val EmeraldDarkPrimary = Color(0xFF28966E)
+val GraphiteBg = Color(0xFF0E1411)
+val GraphiteCard = Color(0xFF171F1B)
+val GraphiteSurface = Color(0xFF212B25)
+val EmeraldDarkPrimary = Color(0xFF42C48F)
 val EmeraldDarkContainer = Color(0xFF15382B)
-val PlatinumText = Color(0xFFECEFE9)
-val PlatinumMuted = Color(0xFF9AA49C)
+val PlatinumText = Color(0xFFF3F6F1)
+val PlatinumMuted = Color(0xFFB5BEB7)
 
 // Semantic Accents (kept tasteful & harmonized with Graphite/Platinum/Emerald)
-val RoseError = Color(0xFFC44545)
+val RoseError = Color(0xFFD95353)
 val RoseSoft = Color(0xFFFCEAEA)
 
 // Compatibility aliases used across screens
 val ElectricEmerald = EmeraldPrimary
-val CyberCyan = Color(0xFF2E6F65)
+val CyberCyan = Color(0xFF3E8E81)
 val RoyalIndigo = Color(0xFF3E4A44)
 val AmberGold = GoldAccent
 

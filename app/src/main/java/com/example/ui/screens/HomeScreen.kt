@@ -1,8 +1,8 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,12 +21,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.CardGiftcard
-import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.LightMode
@@ -47,20 +48,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.core.AppConstants
+import com.example.core.AppStrings
 import com.example.core.LocalStrings
 import com.example.core.ProfitCalculator
 import com.example.core.ServerTimeProvider
+import com.example.data.model.TaskLog
 import com.example.data.model.TaskType
 import com.example.ui.components.CoinPill
 import com.example.ui.components.EmptyStateCard
@@ -72,7 +78,6 @@ import com.example.ui.theme.AmberGold
 import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.ElectricEmerald
 import com.example.ui.theme.RoseError
-import com.example.ui.theme.RoyalIndigo
 import com.example.ui.viewmodel.MainUiState
 import java.util.Locale
 
@@ -81,6 +86,7 @@ fun HomeScreen(
     state: MainUiState,
     onToggleTheme: () -> Unit,
     onOpenNotifications: () -> Unit,
+    onOpenLeaderboard: () -> Unit,
     onClaimCheckIn: () -> Unit,
     onNavigateToGames: (Int) -> Unit,
 ) {
@@ -102,7 +108,7 @@ fun HomeScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // Top Header with Theme toggle & Bell badge
+        // Top Header with Leaderboard Trophy, Theme Toggle & Bell
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -132,6 +138,7 @@ fun HomeScreen(
                         Icon(
                             imageVector = if (isDark) Icons.Filled.LightMode else Icons.Filled.DarkMode,
                             contentDescription = strings.appearance,
+                            tint = MaterialTheme.colorScheme.onBackground,
                         )
                     }
                     Box {
@@ -142,6 +149,7 @@ fun HomeScreen(
                             Icon(
                                 imageVector = Icons.Filled.Notifications,
                                 contentDescription = strings.notificationsTitle,
+                                tint = MaterialTheme.colorScheme.onBackground,
                             )
                         }
                         if (state.unreadNotifCount > 0) {
@@ -179,18 +187,19 @@ fun HomeScreen(
                         Text(
                             text = strings.clockTamperWarning,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onBackground,
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
                     }
                 }
             }
         }
 
-        // Glossy Hero Balance Card
+        // Elevated Hero Balance Card with prominent "Earn More" CTA button
         item {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .shadow(14.dp, RoundedCornerShape(26.dp), spotColor = Color(0xFF10543C).copy(alpha = 0.4f))
                     .clip(RoundedCornerShape(26.dp))
                     .background(
                         Brush.linearGradient(
@@ -219,7 +228,6 @@ fun HomeScreen(
                         Surface(
                             shape = CircleShape,
                             color = Color.White.copy(alpha = 0.18f),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
                         ) {
                             Text(
                                 text = "1 USDT = ৳${String.format(Locale.US, "%.2f", state.usdtToBdtRate)}",
@@ -230,17 +238,51 @@ fun HomeScreen(
                         }
                     }
                     Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "$coins",
-                        style = MaterialTheme.typography.displaySmall,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                    )
-                    Text(
-                        text = "${strings.approxValue}: ৳$bdtApprox  •  $$usdApprox",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.9f),
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = AppConstants.formatCoins(coins),
+                                style = MaterialTheme.typography.displaySmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                            )
+                            Text(
+                                text = "${strings.approxValue}: ৳$bdtApprox  •  $$usdApprox",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White.copy(alpha = 0.9f),
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Button(
+                            onClick = { onNavigateToGames(-1) },
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFFF3D9A4),
+                                contentColor = Color(0xFF103A2A),
+                            ),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("home_earn_more_btn"),
+                        ) {
+                            Text(
+                                text = strings.earnMoreBtn,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = strings.earnMoreBtn,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
                     Spacer(Modifier.height(16.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -249,7 +291,7 @@ fun HomeScreen(
                         HeroMiniStat(
                             icon = Icons.Filled.TrendingUp,
                             label = strings.totalEarned,
-                            value = "${user?.totalEarned ?: 0L}",
+                            value = AppConstants.formatCoins(user?.totalEarned ?: 0L),
                             modifier = Modifier.weight(1f),
                         )
                         HeroMiniStat(
@@ -269,9 +311,12 @@ fun HomeScreen(
             }
         }
 
-        // Server-Time Protected Daily Check-In Card
+        // Clean Daily Check-In Card
         item {
-            GlassCard(accentBorder = if (checkedInToday) ElectricEmerald.copy(alpha = 0.45f) else AmberGold.copy(alpha = 0.55f)) {
+            GlassCard(
+                accentBorder = if (checkedInToday) ElectricEmerald else AmberGold,
+                elevation = 8.dp,
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -280,9 +325,9 @@ fun HomeScreen(
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                         Box(
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(46.dp)
                                 .clip(RoundedCornerShape(14.dp))
-                                .background((if (checkedInToday) ElectricEmerald else AmberGold).copy(alpha = 0.18f)),
+                                .background((if (checkedInToday) ElectricEmerald else AmberGold).copy(alpha = 0.16f)),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
@@ -298,6 +343,7 @@ fun HomeScreen(
                                 text = strings.dailyCheckIn,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
                                 text = if (checkedInToday) {
@@ -312,27 +358,77 @@ fun HomeScreen(
                     }
                     CoinPill("+$checkInUserCoins")
                 }
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(12.dp))
+                Button(
+                    onClick = onClaimCheckIn,
+                    enabled = !checkedInToday && !state.isBusy,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("daily_checkin_btn"),
+                ) {
+                    Icon(
+                        imageVector = if (checkedInToday) Icons.Filled.Schedule else Icons.Filled.CheckCircle,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (checkedInToday) strings.checkInDone else strings.checkInClaimBtn)
+                }
+            }
+        }
+
+        // Monthly Leaderboard Promo Card
+        item {
+            GlassCard(
+                elevation = 7.dp,
+                accentBorder = AmberGold,
+                contentPadding = PaddingValues(14.dp),
+                onClick = onOpenLeaderboard,
+                modifier = Modifier.testTag("home_leaderboard_card"),
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    StatusChip(text = strings.serverTimeProtected, color = CyberCyan)
-                    Button(
-                        onClick = onClaimCheckIn,
-                        enabled = !checkedInToday && !state.isBusy,
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                        modifier = Modifier.height(48.dp).testTag("daily_checkin_btn"),
-                    ) {
-                        Icon(
-                            imageVector = if (checkedInToday) Icons.Filled.Schedule else Icons.Filled.CheckCircle,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (checkedInToday) strings.checkInDone else strings.checkInClaimBtn)
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(AmberGold.copy(alpha = 0.18f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.EmojiEvents,
+                                contentDescription = strings.leaderboardTitle,
+                                tint = AmberGold,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = strings.leaderboardTitle,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = strings.leaderboardSubtitle,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }
@@ -341,7 +437,8 @@ fun HomeScreen(
         if (cfg.notice.isNotBlank()) {
             item {
                 GlassCard(
-                    accentBorder = CyberCyan.copy(alpha = 0.45f),
+                    accentBorder = CyberCyan,
+                    elevation = 5.dp,
                     contentPadding = PaddingValues(14.dp),
                 ) {
                     Row(verticalAlignment = Alignment.Top) {
@@ -357,64 +454,7 @@ fun HomeScreen(
             }
         }
 
-        // Quick Games 2x2 Grid with Per-Game Remaining Limits
-        item {
-            SectionHeader(title = strings.quickGames)
-        }
-        item {
-            val cUsed = user?.usedTodayFor(TaskType.CAPTCHA, todayUtc) ?: 0L
-            val qUsed = user?.usedTodayFor(TaskType.QUIZ, todayUtc) ?: 0L
-            val scUsed = user?.usedTodayFor(TaskType.SCRATCH, todayUtc) ?: 0L
-            val spUsed = user?.usedTodayFor(TaskType.SPIN, todayUtc) ?: 0L
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    QuickGameTile(
-                        title = strings.gameCaptcha,
-                        icon = Icons.Filled.Keyboard,
-                        accent = ElectricEmerald,
-                        used = cUsed,
-                        limit = cfg.captchaDailyLimit,
-                        reward = "+${ProfitCalculator.calculate(cfg.captchaCoins, cfg.ownerMarginPercent).userCoins}",
-                        onClick = { onNavigateToGames(0) },
-                        modifier = Modifier.weight(1f),
-                    )
-                    QuickGameTile(
-                        title = strings.gameQuiz,
-                        icon = Icons.Filled.Calculate,
-                        accent = CyberCyan,
-                        used = qUsed,
-                        limit = cfg.quizDailyLimit,
-                        reward = "+${ProfitCalculator.calculate(cfg.quizCoins, cfg.ownerMarginPercent).userCoins}",
-                        onClick = { onNavigateToGames(1) },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    QuickGameTile(
-                        title = strings.gameScratch,
-                        icon = Icons.Filled.CardGiftcard,
-                        accent = AmberGold,
-                        used = scUsed,
-                        limit = cfg.scratchDailyLimit,
-                        reward = "+${ProfitCalculator.calculate(cfg.scratchMinCoins, cfg.ownerMarginPercent).userCoins}-${ProfitCalculator.calculate(cfg.scratchMaxCoins, cfg.ownerMarginPercent).userCoins}",
-                        onClick = { onNavigateToGames(2) },
-                        modifier = Modifier.weight(1f),
-                    )
-                    QuickGameTile(
-                        title = strings.gameSpin,
-                        icon = Icons.Filled.Casino,
-                        accent = RoyalIndigo,
-                        used = spUsed,
-                        limit = cfg.spinDailyLimit,
-                        reward = "${(cfg.spinDailyLimit - spUsed).coerceAtLeast(0L)} left",
-                        onClick = { onNavigateToGames(3) },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-        }
-
-        // Recent Earnings
+        // Recent Earnings (clean top 5 rows)
         item {
             SectionHeader(title = strings.recentEarnings)
         }
@@ -423,27 +463,78 @@ fun HomeScreen(
                 EmptyStateCard(Icons.Filled.TrendingUp, strings.noEarningsYet)
             }
         } else {
-            items(state.taskLogs.take(6), key = { it.id }) { log ->
-                GlassCard(cornerRadius = 16.dp, contentPadding = PaddingValues(14.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column {
-                            Text(log.taskType, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                text = AppConstants.formatDateTime(log.createdAt?.toDate()),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        CoinPill("+${log.userCoins}")
-                    }
-                }
+            items(state.taskLogs.take(5), key = { it.id }) { log ->
+                RecentEarningRow(log = log, strings = strings)
             }
         }
         item { Spacer(Modifier.height(12.dp)) }
+    }
+}
+
+@Composable
+private fun RecentEarningRow(log: TaskLog, strings: AppStrings) {
+    val dark = isAppDarkTheme()
+    val (title, icon, tint) = when (log.taskType) {
+        TaskType.CAPTCHA.name -> Triple(strings.gameCaptcha, Icons.Filled.Keyboard, ElectricEmerald)
+        TaskType.QUIZ.name -> Triple(strings.gameQuiz, Icons.Filled.Calculate, CyberCyan)
+        TaskType.SCRATCH.name -> Triple(strings.gameScratch, Icons.Filled.CardGiftcard, AmberGold)
+        TaskType.CHECK_IN.name -> Triple(strings.taskCheckIn, Icons.Filled.CheckCircle, Color(0xFF28966E))
+        else -> Triple(strings.taskSpinLegacy, Icons.Filled.TrendingUp, MaterialTheme.colorScheme.primary)
+    }
+
+    GlassCard(
+        cornerRadius = 18.dp,
+        elevation = 5.dp,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(tint.copy(alpha = if (dark) 0.22f else 0.14f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = tint,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = AppConstants.formatDateTime(log.createdAt?.toDate()),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Surface(
+                shape = CircleShape,
+                color = if (dark) Color(0xFF15382B) else Color(0xFFE3F0E7),
+            ) {
+                Text(
+                    text = "+${AppConstants.formatCoins(log.userCoins)}",
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = if (dark) Color(0xFF7FE0B6) else Color(0xFF10543C),
+                )
+            }
+        }
     }
 }
 
@@ -463,48 +554,7 @@ private fun HeroMiniStat(
     ) {
         Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
         Spacer(Modifier.height(2.dp))
-        Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
+        Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
         Text(label, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.8f), maxLines = 1)
-    }
-}
-
-@Composable
-private fun QuickGameTile(
-    title: String,
-    icon: ImageVector,
-    accent: Color,
-    used: Long,
-    limit: Long,
-    reward: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val left = (limit - used).coerceAtLeast(0L)
-    GlassCard(
-        modifier = modifier,
-        cornerRadius = 18.dp,
-        contentPadding = PaddingValues(14.dp),
-        accentBorder = accent.copy(alpha = 0.4f),
-        onClick = onClick,
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(accent.copy(alpha = 0.18f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(icon, contentDescription = title, tint = accent, modifier = Modifier.size(22.dp))
-            }
-            StatusChip(text = "$left/$limit", color = if (left > 0) accent else RoseError)
-        }
-        Spacer(Modifier.height(10.dp))
-        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1)
-        Text(reward, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
