@@ -1,0 +1,271 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Single verified owner account ONLY (passes email spoofing audit via email_verified check)
+    function isOwner() {
+      return isSignedIn()
+        && request.auth.token.email == 'animeordinary98@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidAppConfig(data) {
+      return data.keys().hasAll([
+          'appName', 'notice', 'maintenance', 'ownerMarginPercent', 'coinsPerUsd',
+          'usdToBdtRate', 'prSocialBaseCoins', 'captchaCoins', 'quizCoins',
+          'scratchMinCoins', 'scratchMaxCoins', 'spinRewards', 'dailyCheckInCoins',
+          'referralBonusCoins', 'dailyTaskLimit', 'cooldownSeconds', 'minWithdrawCoins',
+          'adNetwork', 'adAppId', 'adRewardedUnitId', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'appName', 'notice', 'maintenance', 'ownerMarginPercent', 'coinsPerUsd',
+          'usdToBdtRate', 'prSocialBaseCoins', 'captchaCoins', 'quizCoins',
+          'scratchMinCoins', 'scratchMaxCoins', 'spinRewards', 'dailyCheckInCoins',
+          'referralBonusCoins', 'dailyTaskLimit', 'cooldownSeconds', 'minWithdrawCoins',
+          'adNetwork', 'adAppId', 'adRewardedUnitId', 'updatedAt'
+        ])
+        && data.appName is string && data.appName.size() >= 2 && data.appName.size() <= 30
+        && data.notice is string && data.notice.size() <= 400
+        && data.maintenance is bool
+        && data.ownerMarginPercent is int && data.ownerMarginPercent >= 0 && data.ownerMarginPercent <= 90
+        && data.coinsPerUsd is int && data.coinsPerUsd >= 10 && data.coinsPerUsd <= 100000
+        && data.usdToBdtRate is int && data.usdToBdtRate >= 10 && data.usdToBdtRate <= 500
+        && data.prSocialBaseCoins is int && data.prSocialBaseCoins >= 1 && data.prSocialBaseCoins <= 5000
+        && data.captchaCoins is int && data.captchaCoins >= 1 && data.captchaCoins <= 500
+        && data.quizCoins is int && data.quizCoins >= 1 && data.quizCoins <= 500
+        && data.scratchMinCoins is int && data.scratchMinCoins >= 1 && data.scratchMinCoins <= 500
+        && data.scratchMaxCoins is int && data.scratchMaxCoins >= data.scratchMinCoins && data.scratchMaxCoins <= 2000
+        && data.spinRewards is list && data.spinRewards.size() >= 2 && data.spinRewards.size() <= 12
+        && data.spinRewards[0] is int
+        && data.dailyCheckInCoins is int && data.dailyCheckInCoins >= 1 && data.dailyCheckInCoins <= 500
+        && data.referralBonusCoins is int && data.referralBonusCoins >= 1 && data.referralBonusCoins <= 5000
+        && data.dailyTaskLimit is int && data.dailyTaskLimit >= 1 && data.dailyTaskLimit <= 500
+        && data.cooldownSeconds is int && data.cooldownSeconds >= 0 && data.cooldownSeconds <= 3600
+        && data.minWithdrawCoins is int && data.minWithdrawCoins >= 10 && data.minWithdrawCoins <= 1000000
+        && data.adNetwork in ['TEST', 'ADMOB', 'UNITY', 'APPLOVIN', 'STARTIO']
+        && data.adAppId is string && data.adAppId.size() <= 200
+        && data.adRewardedUnitId is string && data.adRewardedUnitId.size() <= 200
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUser(data) {
+      return data.keys().hasAll([
+          'userId', 'displayName', 'email', 'referralCode', 'coins', 'totalEarned',
+          'todayTasks', 'todayDate', 'streakDays', 'referralCount', 'banned', 'riskFlag',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'displayName', 'email', 'referralCode', 'referredBy', 'socialUsername',
+          'coins', 'totalEarned', 'todayTasks', 'todayDate', 'streakDays', 'lastCheckInDate',
+          'referralCount', 'banned', 'riskFlag', 'createdAt', 'updatedAt', 'lastTaskAt'
+        ])
+        && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.email is string && data.email.size() <= 200
+        && data.referralCode is string && data.referralCode.size() >= 4 && data.referralCode.size() <= 24
+        && (!('referredBy' in data) || (data.referredBy is string && data.referredBy.size() <= 24))
+        && (!('socialUsername' in data) || (data.socialUsername is string && data.socialUsername.size() <= 60))
+        && data.coins is int && data.coins >= 0 && data.coins <= 100000000
+        && data.totalEarned is int && data.totalEarned >= 0 && data.totalEarned <= 100000000
+        && data.todayTasks is int && data.todayTasks >= 0 && data.todayTasks <= 1000
+        && data.todayDate is string && data.todayDate.size() <= 16
+        && data.streakDays is int && data.streakDays >= 0 && data.streakDays <= 3650
+        && (!('lastCheckInDate' in data) || (data.lastCheckInDate is string && data.lastCheckInDate.size() <= 16))
+        && data.referralCount is int && data.referralCount >= 0 && data.referralCount <= 100000
+        && data.banned is bool
+        && data.riskFlag is bool
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt)
+        && (!('lastTaskAt' in data) || isValidTimestamp(data.lastTaskAt));
+    }
+
+    function isValidTaskLog(data) {
+      return data.keys().hasAll([
+          'userId', 'taskType', 'referenceId', 'grossCoins', 'ownerMarginPercent',
+          'ownerProfitCoins', 'userCoins', 'adVerified', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'taskType', 'referenceId', 'grossCoins', 'ownerMarginPercent',
+          'ownerProfitCoins', 'userCoins', 'adVerified', 'createdAt'
+        ])
+        && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
+        && data.taskType in ['PR_SOCIAL', 'CAPTCHA', 'QUIZ', 'SCRATCH', 'SPIN', 'CHECK_IN']
+        && data.referenceId is string && data.referenceId.size() >= 1 && data.referenceId.size() <= 128
+        && data.grossCoins is int && data.grossCoins >= 1 && data.grossCoins <= 5000
+        && data.ownerMarginPercent is int && data.ownerMarginPercent >= 0 && data.ownerMarginPercent <= 90
+        && data.ownerProfitCoins is int && data.ownerProfitCoins >= 0 && data.ownerProfitCoins <= 5000
+        && data.userCoins is int && data.userCoins >= 1 && data.userCoins <= 5000
+        && data.userCoins <= data.grossCoins
+        && data.adVerified is bool
+        && isValidTimestamp(data.createdAt);
+    }
+
+    function isValidWithdraw(data) {
+      return data.keys().hasAll([
+          'userId', 'userName', 'userEmail', 'method', 'accountDetails', 'coins',
+          'fiatAmount', 'currency', 'status', 'riskFlag', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'userName', 'userEmail', 'method', 'accountDetails', 'coins',
+          'fiatAmount', 'currency', 'status', 'ownerNote', 'riskFlag', 'createdAt',
+          'updatedAt', 'processedAt'
+        ])
+        && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
+        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80
+        && data.userEmail is string && data.userEmail.size() <= 200
+        && data.method in ['BKASH', 'NAGAD', 'USDT']
+        && data.accountDetails is string && data.accountDetails.size() >= 8 && data.accountDetails.size() <= 120
+        && data.coins is int && data.coins >= 10 && data.coins <= 100000000
+        && data.fiatAmount is number && data.fiatAmount > 0 && data.fiatAmount <= 1000000
+        && data.currency in ['BDT', 'USDT']
+        && data.status in ['PENDING', 'APPROVED', 'REJECTED']
+        && (!('ownerNote' in data) || (data.ownerNote is string && data.ownerNote.size() <= 300))
+        && data.riskFlag is bool
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt)
+        && (!('processedAt' in data) || isValidTimestamp(data.processedAt));
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['actorEmail', 'action', 'targetId', 'details', 'createdAt'])
+        && data.keys().hasOnly(['actorEmail', 'action', 'targetId', 'details', 'createdAt'])
+        && data.actorEmail is string && data.actorEmail.size() <= 200
+        && data.action is string && data.action.size() >= 2 && data.action.size() <= 60
+        && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
+        && data.details is string && data.details.size() <= 500
+        && isValidTimestamp(data.createdAt);
+    }
+
+    // 1. Global app config: readable by authenticated users, writable ONLY by single owner
+    match /appConfig/{configId} {
+      allow get: if isSignedIn() && isValidId(configId);
+      allow list: if false;
+      allow create, update: if isOwner() && isValidId(configId) && isValidAppConfig(incoming());
+      allow delete: if false;
+    }
+
+    // 2. Users collection (PII isolated to self and owner)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isOwner());
+      allow list: if isOwner();
+
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUser(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().coins == 0
+        && incoming().totalEarned == 0
+        && incoming().todayTasks == 0
+        && incoming().streakDays == 0
+        && incoming().referralCount == 0
+        && incoming().banned == false
+        && incoming().riskFlag == false;
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidUser(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && (
+          // Tier 1: Single Owner controls bans, risk flags, manual coin/refund adjustments
+          (isOwner() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'coins', 'banned', 'riskFlag', 'referralCount', 'updatedAt'
+          ])) ||
+          // Tier 2a: User updates own profile/social handle/referral code once
+          (request.auth.uid == userId && !existing().banned
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'socialUsername', 'referredBy', 'updatedAt'])
+            && (!('referredBy' in existing()) || incoming().referredBy == existing().referredBy)) ||
+          // Tier 2b: User records bounded task reward credit
+          (request.auth.uid == userId && !existing().banned
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'coins', 'totalEarned', 'todayTasks', 'todayDate', 'streakDays', 'lastCheckInDate', 'lastTaskAt', 'riskFlag', 'updatedAt'
+            ])
+            && incoming().coins >= existing().coins
+            && (incoming().coins - existing().coins) <= 5000
+            && (incoming().totalEarned - existing().totalEarned) == (incoming().coins - existing().coins)) ||
+          // Tier 2c: User deducts balance when submitting a withdrawal request
+          (request.auth.uid == userId && !existing().banned
+            && incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'updatedAt'])
+            && incoming().coins >= 0
+            && incoming().coins < existing().coins)
+        );
+
+      allow delete: if false;
+
+      // Immutable task logs under user (pr_<orderId> blocks duplicate PR.SOCIAL claims)
+      match /taskLogs/{logId} {
+        allow get: if isSignedIn() && isValidId(logId) && (request.auth.uid == userId || isOwner());
+        allow list: if isSignedIn() && (request.auth.uid == userId || isOwner());
+        allow create: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(logId)
+          && request.auth.uid == userId
+          && isValidTaskLog(incoming())
+          && incoming().userId == request.auth.uid;
+        allow update, delete: if false;
+      }
+    }
+
+    // 3. Withdrawal requests (bKash, Nagad, USDT only — terminal state locked)
+    match /withdrawRequests/{reqId} {
+      allow get: if isSignedIn() && isValidId(reqId) && (existing().userId == request.auth.uid || isOwner());
+      allow list: if isSignedIn() && (isOwner() || existing().userId == request.auth.uid);
+
+      allow create: if isSignedIn()
+        && isValidId(reqId)
+        && isValidWithdraw(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'PENDING'
+        && !('processedAt' in incoming());
+
+      allow update: if isOwner()
+        && isValidId(reqId)
+        && isValidWithdraw(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().coins == existing().coins
+        && incoming().method == existing().method
+        && incoming().accountDetails == existing().accountDetails
+        && existing().status == 'PENDING'
+        && incoming().status in ['APPROVED', 'REJECTED']
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'ownerNote', 'processedAt', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // 4. Immutable owner audit logs
+    match /auditLogs/{eventId} {
+      allow get, list: if isOwner();
+      allow create: if isOwner()
+        && isValidId(eventId)
+        && isValidAuditLog(incoming())
+        && incoming().actorEmail == request.auth.token.email;
+      allow update, delete: if false;
+    }
+  }
+}

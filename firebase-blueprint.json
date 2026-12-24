@@ -1,0 +1,149 @@
+{
+  "entities": {
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Global owner-controlled configuration for rewards, profit margin, ad network, and payouts.",
+      "type": "object",
+      "properties": {
+        "appName": { "type": "string", "description": "Display brand name" },
+        "notice": { "type": "string", "description": "Home banner notice from owner" },
+        "maintenance": { "type": "boolean", "description": "Maintenance lock toggle" },
+        "ownerMarginPercent": { "type": "integer", "description": "Percentage kept by owner before user coin payout (0-90)" },
+        "coinsPerUsd": { "type": "integer", "description": "Coins equivalent to 1 USD" },
+        "usdToBdtRate": { "type": "integer", "description": "BDT exchange rate per 1 USD" },
+        "prSocialBaseCoins": { "type": "integer", "description": "Default gross coins per PR.SOCIAL task before owner margin" },
+        "captchaCoins": { "type": "integer", "description": "Coins per completed captcha" },
+        "quizCoins": { "type": "integer", "description": "Coins per correct math quiz" },
+        "scratchMinCoins": { "type": "integer", "description": "Minimum scratch card reward" },
+        "scratchMaxCoins": { "type": "integer", "description": "Maximum scratch card reward" },
+        "spinRewards": { "type": "array", "description": "Up to 12 wheel reward integers" },
+        "dailyCheckInCoins": { "type": "integer", "description": "Daily check-in base coins" },
+        "referralBonusCoins": { "type": "integer", "description": "Referral bonus coins" },
+        "dailyTaskLimit": { "type": "integer", "description": "Maximum daily game/captcha tasks per user" },
+        "cooldownSeconds": { "type": "integer", "description": "Cooldown between rewarded tasks" },
+        "minWithdrawCoins": { "type": "integer", "description": "Minimum coins required to request withdrawal" },
+        "adNetwork": { "type": "string", "enum": ["TEST", "ADMOB", "UNITY", "APPLOVIN", "STARTIO"] },
+        "adAppId": { "type": "string", "description": "Ad network App ID" },
+        "adRewardedUnitId": { "type": "string", "description": "Rewarded ad unit/placement ID" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" }
+      },
+      "required": [
+        "appName", "notice", "maintenance", "ownerMarginPercent", "coinsPerUsd",
+        "usdToBdtRate", "prSocialBaseCoins", "captchaCoins", "quizCoins",
+        "scratchMinCoins", "scratchMaxCoins", "spinRewards", "dailyCheckInCoins",
+        "referralBonusCoins", "dailyTaskLimit", "cooldownSeconds", "minWithdrawCoins",
+        "adNetwork", "adAppId", "adRewardedUnitId", "updatedAt"
+      ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated earner account isolated per UID with PII protected.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "referralCode": { "type": "string" },
+        "referredBy": { "type": "string" },
+        "socialUsername": { "type": "string" },
+        "coins": { "type": "integer" },
+        "totalEarned": { "type": "integer" },
+        "todayTasks": { "type": "integer" },
+        "todayDate": { "type": "string" },
+        "streakDays": { "type": "integer" },
+        "lastCheckInDate": { "type": "string" },
+        "referralCount": { "type": "integer" },
+        "banned": { "type": "boolean" },
+        "riskFlag": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "lastTaskAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "displayName", "email", "referralCode", "coins", "totalEarned",
+        "todayTasks", "todayDate", "streakDays", "referralCount", "banned", "riskFlag",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "TaskLog": {
+      "title": "TaskLog",
+      "description": "Immutable task completion & profit-split ledger entry under a user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "taskType": { "type": "string", "enum": ["PR_SOCIAL", "CAPTCHA", "QUIZ", "SCRATCH", "SPIN", "CHECK_IN"] },
+        "referenceId": { "type": "string", "description": "PR.SOCIAL orderId or generated task token" },
+        "grossCoins": { "type": "integer" },
+        "ownerMarginPercent": { "type": "integer" },
+        "ownerProfitCoins": { "type": "integer" },
+        "userCoins": { "type": "integer" },
+        "adVerified": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "taskType", "referenceId", "grossCoins", "ownerMarginPercent",
+        "ownerProfitCoins", "userCoins", "adVerified", "createdAt"
+      ]
+    },
+    "WithdrawRequest": {
+      "title": "WithdrawRequest",
+      "description": "Payout request supporting bKash, Nagad, and USDT only (no PayPal).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "method": { "type": "string", "enum": ["BKASH", "NAGAD", "USDT"] },
+        "accountDetails": { "type": "string" },
+        "coins": { "type": "integer" },
+        "fiatAmount": { "type": "number" },
+        "currency": { "type": "string", "enum": ["BDT", "USDT"] },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "ownerNote": { "type": "string" },
+        "riskFlag": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "processedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "userName", "userEmail", "method", "accountDetails", "coins",
+        "fiatAmount", "currency", "status", "riskFlag", "createdAt", "updatedAt"
+      ]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable owner action log.",
+      "type": "object",
+      "properties": {
+        "actorEmail": { "type": "string" },
+        "action": { "type": "string" },
+        "targetId": { "type": "string" },
+        "details": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorEmail", "action", "targetId", "details", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/appConfig/{configId}": {
+      "schema": { "$ref": "#/entities/AppConfig" },
+      "description": "Public readable, owner-only writable global app configuration."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Per-user account document (PII isolated to owner UID and app owner)."
+    },
+    "/users/{userId}/taskLogs/{logId}": {
+      "schema": { "$ref": "#/entities/TaskLog" },
+      "description": "Immutable earning & profit-split logs; PR.SOCIAL uses pr_<orderId> to block duplicates."
+    },
+    "/withdrawRequests/{reqId}": {
+      "schema": { "$ref": "#/entities/WithdrawRequest" },
+      "description": "bKash, Nagad, and USDT payout requests with terminal state locking."
+    },
+    "/auditLogs/{eventId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable owner administrative action log."
+    }
+  }
+}

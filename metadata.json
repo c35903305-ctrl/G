@@ -1,0 +1,6 @@
+{
+  "name": "CoinMint",
+  "description": "Single-owner earning app with PR.SOCIAL tasks, captcha, math quiz, scratch card, spin wheel, bKash/Nagad/USDT payouts, and a private owner panel.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
