@@ -2,34 +2,42 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Emerald & Amber Reward Ledger Palette
-val EmeraldPrimary = Color(0xFF047857)
-val EmeraldDeep = Color(0xFF065F46)
-val EmeraldBright = Color(0xFF10B981)
-val MintSoft = Color(0xFFD1FAE5)
-val MintSurface = Color(0xFFECFDF5)
+// Design Theme: Graphite × Platinum × Emerald
+// Exact Light Mode Palette requested by user
+val LightBackground = Color(0xFFF6F7F3)       // Background #F6F7F3
+val LightMainCard = Color(0xFFFFFFFF)         // Main Card #FFFFFF
+val LightSecondarySurface = Color(0xFFEEF1EB) // Secondary Surface #EEF1EB
+val EmeraldPrimary = Color(0xFF176B4D)        // Primary Green #176B4D
+val EmeraldPressed = Color(0xFF10543C)        // Pressed Green #10543C
+val EmeraldSoft = Color(0xFFE3F0E7)           // Soft Green #E3F0E7
+val GoldAccent = Color(0xFFC5A46D)            // Gold Accent #C5A46D
+val LightMainText = Color(0xFF18211B)         // Main Text #18211B
+val LightSecondaryText = Color(0xFF6D786F)    // Secondary Text #6D786F
 
-val AmberGold = Color(0xFFF59E0B)
-val AmberLight = Color(0xFFFEF3C7)
-val AmberDeep = Color(0xFF92400E)
+// Harmonious Graphite × Platinum × Emerald Dark Mode Palette
+val GraphiteBg = Color(0xFF101512)
+val GraphiteCard = Color(0xFF171E1A)
+val GraphiteSurface = Color(0xFF1F2823)
+val EmeraldDarkPrimary = Color(0xFF28966E)
+val EmeraldDarkContainer = Color(0xFF15382B)
+val PlatinumText = Color(0xFFECEFE9)
+val PlatinumMuted = Color(0xFF9AA49C)
 
-val SlateInk = Color(0xFF0F172A)
-val SlateMuted = Color(0xFF475569)
-val SlateBorder = Color(0xFFE2E8F0)
-val BgLight = Color(0xFFF8FAFC)
-val SurfaceWhite = Color(0xFFFFFFFF)
+// Semantic Accents (kept tasteful & harmonized with Graphite/Platinum/Emerald)
+val RoseError = Color(0xFFC44545)
+val RoseSoft = Color(0xFFFCEAEA)
 
-val BgDark = Color(0xFF0B1210)
-val SurfaceDark = Color(0xFF131E1A)
-val SurfaceDarkElevated = Color(0xFF1B2B25)
-val MintTextDark = Color(0xFFD1FAE5)
-val SlateMutedDark = Color(0xFF94A3B8)
-val BorderDark = Color(0xFF243831)
+// Compatibility aliases used across screens
+val ElectricEmerald = EmeraldPrimary
+val CyberCyan = Color(0xFF2E6F65)
+val RoyalIndigo = Color(0xFF3E4A44)
+val AmberGold = GoldAccent
 
-val ErrorCrimson = Color(0xFFDC2626)
-val ErrorContainerLight = Color(0xFFFEE2E2)
-val ErrorContainerDark = Color(0xFF451A1A)
+// Glossy / Platinum hairline card overlays
+val GlassLightFill = Color(0xEBFFFFFF)
+val GlassLightBorder = Color(0x28176B4D)
+val GlassLightHighlight = Color(0xB3FFFFFF)
 
-val BkashPink = Color(0xFFD12053)
-val NagadOrange = Color(0xFFEC6A1E)
-val UsdtTeal = Color(0xFF26A17B)
+val GlassDarkFill = Color(0xDB171E1A)
+val GlassDarkBorder = Color(0x33C5A46D)
+val GlassDarkHighlight = Color(0x14ECEFE9)

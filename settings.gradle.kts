@@ -25,3 +25,4 @@ dependencyResolutionManagement {
 rootProject.name = "CoinMint"
 
 include(":app")
+include(":admin")

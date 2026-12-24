@@ -1,183 +1,548 @@
 package com.example.ui.viewmodel
 
-import androidx.lifecycle.ViewModel
+import android.app.Application
+import android.os.SystemClock
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.core.ProfitSplit
-import com.example.core.UiState
+import com.example.core.AppLanguage
+import com.example.core.AppPreferences
+import com.example.core.SecurityGuard
+import com.example.core.SecurityReport
+import com.example.core.ServerTimeProvider
+import com.example.core.ThemeMode
 import com.example.core.toUserFriendlyMessage
 import com.example.data.model.AppConfig
+import com.example.data.model.NotificationItem
+import com.example.data.model.SupportTicket
 import com.example.data.model.TaskLog
 import com.example.data.model.TaskType
+import com.example.data.model.TicketCategory
+import com.example.data.model.TicketMessage
 import com.example.data.model.UserProfile
-import com.example.data.model.WithdrawMethod
+import com.example.data.model.WithdrawOption
 import com.example.data.model.WithdrawRequest
+import com.example.data.remote.ExchangeRateRepository
 import com.example.data.repository.FirestoreRepository
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestoreException
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-class MainViewModel(
-    private val uid: String,
-    private val repo: FirestoreRepository,
-) : ViewModel() {
+data class MainUiState(
+    val config: AppConfig = AppConfig(),
+    val user: UserProfile? = null,
+    val taskLogs: List<TaskLog> = emptyList(),
+    val withdraws: List<WithdrawRequest> = emptyList(),
+    val notifications: List<NotificationItem> = emptyList(),
+    val unreadNotifCount: Int = 0,
+    val themeMode: ThemeMode = ThemeMode.LIGHT,
+    val language: AppLanguage = AppLanguage.AUTO,
+    val pushEnabled: Boolean = true,
+    val usdtToBdtRate: Double = 120.0,
+    val rateSource: String = "Default",
+    val cooldownRemainingSec: Long = 0L,
+    val nextCheckInRemainingSec: Long = 0L,
+    val serverTimeSynced: Boolean = false,
+    val clockTampered: Boolean = false,
+    val securityReport: SecurityReport = SecurityReport(),
+    val isCheckingSecurity: Boolean = false,
+    val optionalUpdateDismissed: Boolean = false,
+    // Non-live support ticket state
+    val tickets: List<SupportTicket> = emptyList(),
+    val activeTicketMessages: List<TicketMessage> = emptyList(),
+    val isLoadingTickets: Boolean = false,
+    val isLoadingMessages: Boolean = false,
+    val isLoadingProfile: Boolean = true,
+    val isBusy: Boolean = false,
+    val bannerMessage: String? = null,
+    val errorMessage: String? = null,
+)
 
-    val isOwner: Boolean = repo.isCurrentUserOwner()
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+    private val prefs = AppPreferences(application)
+    private val repository = FirestoreRepository(application)
+    private val rateRepository = ExchangeRateRepository()
 
-    private val _message = MutableStateFlow<String?>(null)
-    val message: StateFlow<String?> = _message.asStateFlow()
+    private val _uiState = MutableStateFlow(
+        MainUiState(
+            themeMode = prefs.getThemeMode(),
+            language = prefs.getLanguage(),
+            pushEnabled = prefs.isPushEnabled(),
+        )
+    )
+    val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
-    private val _isBusy = MutableStateFlow(false)
-    val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
+    private var configJob: Job? = null
+    private var profileJob: Job? = null
+    private var logsJob: Job? = null
+    private var withdrawJob: Job? = null
+    private var globalNotifJob: Job? = null
+    private var userNotifJob: Job? = null
+    private var ratePollJob: Job? = null
+    private var tickerJob: Job? = null
 
-    private val _lastSplit = MutableStateFlow<ProfitSplit?>(null)
-    val lastSplit: StateFlow<ProfitSplit?> = _lastSplit.asStateFlow()
-
-    val appConfig: StateFlow<AppConfig> = repo.observeAppConfig()
-        .catch { error ->
-            val fsErr = error.unwrapFirestore()
-            if (fsErr == null && error is CancellationException) throw error
-            emit(AppConfig())
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), AppConfig())
-
-    val userState: StateFlow<UiState<UserProfile?>> = repo.observeCurrentUser(uid)
-        .map<UserProfile?, UiState<UserProfile?>> { UiState.Success(it) }
-        .catch { error ->
-            val fsErr = error.unwrapFirestore()
-            if (fsErr == null && error is CancellationException) throw error
-            emit(UiState.Error((fsErr ?: error).toUserFriendlyMessage("প্রোফাইল লোড করা যায়নি।")))
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
-
-    val taskLogsState: StateFlow<UiState<List<TaskLog>>> = repo.observeMyTaskLogs(uid)
-        .map<List<TaskLog>, UiState<List<TaskLog>>> { UiState.Success(it) }
-        .catch { error ->
-            val fsErr = error.unwrapFirestore()
-            if (fsErr == null && error is CancellationException) throw error
-            emit(UiState.Error((fsErr ?: error).toUserFriendlyMessage("টাস্ক হিস্ট্রি লোড করা যায়নি।")))
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
-
-    val withdrawsState: StateFlow<UiState<List<WithdrawRequest>>> = repo.observeMyWithdrawRequests(uid)
-        .map<List<WithdrawRequest>, UiState<List<WithdrawRequest>>> { UiState.Success(it) }
-        .catch { error ->
-            val fsErr = error.unwrapFirestore()
-            if (fsErr == null && error is CancellationException) throw error
-            emit(UiState.Error((fsErr ?: error).toUserFriendlyMessage("উইথড্র হিস্ট্রি লোড করা যায়নি।")))
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+    private var cachedGlobalNotifs: List<NotificationItem> = emptyList()
+    private var cachedUserNotifs: List<NotificationItem> = emptyList()
+    private var notifBaselineSeeded = false
+    private var currentUid: String? = null
+    private var securityReportedForSession = false
 
     init {
-        viewModelScope.launch {
-            Firebase.auth.currentUser?.let { user ->
-                repo.ensureUserProfileExists(user)
+        com.example.core.NotificationHelper.ensureChannels(application)
+        startClockTicker()
+        startRatePolling()
+        syncServerTimeAndSecurity()
+    }
+
+    fun isOwner(): Boolean = repository.isCurrentUserOwner()
+
+    fun setThemeMode(mode: ThemeMode) {
+        prefs.setThemeMode(mode)
+        _uiState.update { it.copy(themeMode = mode) }
+    }
+
+    fun setLanguage(language: AppLanguage) {
+        prefs.setLanguage(language)
+        _uiState.update { it.copy(language = language) }
+    }
+
+    fun setPushEnabled(enabled: Boolean) {
+        prefs.setPushEnabled(enabled)
+        _uiState.update { it.copy(pushEnabled = enabled) }
+    }
+
+    fun dismissOptionalUpdate() {
+        _uiState.update { it.copy(optionalUpdateDismissed = true) }
+    }
+
+    fun clearMessages() {
+        _uiState.update { it.copy(bannerMessage = null, errorMessage = null) }
+    }
+
+    fun getSavedAccount(optionId: String): String {
+        return _uiState.value.user?.savedAccounts?.get(optionId)?.takeIf { it.isNotBlank() }
+            ?: prefs.getSavedAccountCache(optionId)
+    }
+
+    fun bindUserSession(uid: String) {
+        if (currentUid == uid && profileJob?.isActive == true) return
+        currentUid = uid
+        securityReportedForSession = false
+        notifBaselineSeeded = false
+
+        configJob?.cancel()
+        configJob = viewModelScope.launch {
+            repository.observeAppConfig()
+                .catch { /* defaults kept */ }
+                .collect { cfg ->
+                    _uiState.update { it.copy(config = cfg) }
+                    refreshSecurityCheck()
+                }
+        }
+
+        profileJob?.cancel()
+        profileJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingProfile = true) }
+            repository.ensureUserProfile().onFailure { err ->
+                _uiState.update { it.copy(errorMessage = err.toUserFriendlyMessage()) }
+            }
+            repository.observeUserProfile(uid)
+                .catch { err ->
+                    _uiState.update { it.copy(isLoadingProfile = false, errorMessage = err.toUserFriendlyMessage()) }
+                }
+                .collect { profile ->
+                    _uiState.update { it.copy(user = profile, isLoadingProfile = false) }
+                    updateCountdowns()
+                }
+        }
+
+        logsJob?.cancel()
+        logsJob = viewModelScope.launch {
+            repository.observeUserTaskLogs(uid).catch { }.collect { logs ->
+                _uiState.update { it.copy(taskLogs = logs) }
+            }
+        }
+
+        withdrawJob?.cancel()
+        withdrawJob = viewModelScope.launch {
+            repository.observeMyWithdrawRequests(uid).catch { }.collect { items ->
+                _uiState.update { it.copy(withdraws = items) }
+            }
+        }
+
+        globalNotifJob?.cancel()
+        globalNotifJob = viewModelScope.launch {
+            repository.observeGlobalNotifications().catch { }.collect { list ->
+                cachedGlobalNotifs = list
+                mergeNotifications(fromRealtime = true)
+            }
+        }
+
+        userNotifJob?.cancel()
+        userNotifJob = viewModelScope.launch {
+            repository.observeUserNotifications(uid).catch { }.collect { list ->
+                cachedUserNotifs = list
+                mergeNotifications(fromRealtime = true)
+            }
+        }
+
+        syncServerTimeAndSecurity()
+        refreshTickets()
+    }
+
+    fun clearSession() {
+        currentUid = null
+        configJob?.cancel()
+        profileJob?.cancel()
+        logsJob?.cancel()
+        withdrawJob?.cancel()
+        globalNotifJob?.cancel()
+        userNotifJob?.cancel()
+        cachedGlobalNotifs = emptyList()
+        cachedUserNotifs = emptyList()
+        notifBaselineSeeded = false
+        _uiState.update {
+            MainUiState(
+                themeMode = prefs.getThemeMode(),
+                language = prefs.getLanguage(),
+                pushEnabled = prefs.isPushEnabled(),
+                usdtToBdtRate = it.usdtToBdtRate,
+                rateSource = it.rateSource,
+                isLoadingProfile = false,
+            )
+        }
+    }
+
+    private fun mergeNotifications(fromRealtime: Boolean = false) {
+        val readGlobalIds = prefs.getReadGlobalNotifIds()
+        val mappedGlobal = cachedGlobalNotifs.map { item ->
+            item.copy(read = readGlobalIds.contains(item.id))
+        }
+        val combined = (mappedGlobal + cachedUserNotifs)
+            .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+        val unread = combined.count { !it.read }
+        _uiState.update { it.copy(notifications = combined, unreadNotifCount = unread) }
+
+        if (fromRealtime && combined.isNotEmpty()) {
+            val allKeys = combined.map { (if (it.globalSource) "g_" else "u_") + it.id }
+            val shown = prefs.getShownPushIds()
+            if (!notifBaselineSeeded && shown.isEmpty()) {
+                // First-ever load: remember existing items so we don't spam old notifications
+                prefs.addShownPushIds(allKeys)
+                notifBaselineSeeded = true
+                return
+            }
+            notifBaselineSeeded = true
+            val brandNew = combined.filter { item ->
+                val key = (if (item.globalSource) "g_" else "u_") + item.id
+                !shown.contains(key) && !item.read
+            }
+            if (brandNew.isNotEmpty()) {
+                val newKeys = brandNew.map { (if (it.globalSource) "g_" else "u_") + it.id }
+                prefs.addShownPushIds(newKeys)
+                if (_uiState.value.pushEnabled) {
+                    brandNew.take(3).forEach { item ->
+                        val key = (if (item.globalSource) "g_" else "u_") + item.id
+                        com.example.core.NotificationHelper.showPushNotification(
+                            context = getApplication(),
+                            notificationKey = key,
+                            title = item.title,
+                            body = item.body,
+                            targetActivityClass = com.example.MainActivity::class.java,
+                            important = item.category != "GENERAL",
+                        )
+                    }
+                }
             }
         }
     }
 
-    fun clearMessage() {
-        _message.value = null
-    }
-
-    fun clearLastSplit() {
-        _lastSplit.value = null
-    }
-
-    fun postMessage(text: String) {
-        _message.value = text
-    }
-
-    fun claimReward(
-        taskType: TaskType,
-        referenceId: String,
-        grossCoins: Int,
-        adVerified: Boolean,
-        onDone: (Boolean) -> Unit = {},
-    ) {
-        val cfg = appConfig.value
-        if (cfg.maintenance && !isOwner) {
-            _message.value = "অ্যাপটি এখন মেইনটেন্যান্সে আছে। একটু পরে চেষ্টা করুন।"
-            onDone(false)
-            return
+    fun markNotificationRead(item: NotificationItem) {
+        if (item.read) return
+        if (item.globalSource) {
+            prefs.markGlobalNotifRead(item.id)
+            mergeNotifications()
+        } else {
+            val uid = currentUid ?: return
+            viewModelScope.launch {
+                repository.markUserNotifRead(uid, item.id)
+            }
         }
+    }
+
+    fun markAllNotificationsRead() {
+        val globalIds = cachedGlobalNotifs.map { it.id }
+        if (globalIds.isNotEmpty()) prefs.markAllGlobalNotifsRead(globalIds)
+        val uid = currentUid
+        if (uid != null) {
+            val unreadUser = cachedUserNotifs.filter { !it.read }
+            viewModelScope.launch {
+                unreadUser.forEach { repository.markUserNotifRead(uid, it.id) }
+            }
+        }
+        mergeNotifications()
+    }
+
+    private fun startRatePolling() {
+        ratePollJob?.cancel()
+        ratePollJob = viewModelScope.launch {
+            while (isActive) {
+                val fallback = _uiState.value.config.usdToBdtRate.toDouble().coerceAtLeast(10.0)
+                val result = rateRepository.fetchUsdtToBdt(fallback)
+                _uiState.update {
+                    it.copy(usdtToBdtRate = result.usdtToBdt, rateSource = result.source)
+                }
+                delay(60_000L) // Poll every 60 seconds as requested
+            }
+        }
+    }
+
+    fun refreshRateNow() {
         viewModelScope.launch {
-            _isBusy.value = true
-            val result = repo.claimTaskReward(
-                uid = uid,
+            val fallback = _uiState.value.config.usdToBdtRate.toDouble().coerceAtLeast(10.0)
+            val result = rateRepository.fetchUsdtToBdt(fallback)
+            _uiState.update {
+                it.copy(usdtToBdtRate = result.usdtToBdt, rateSource = result.source)
+            }
+        }
+    }
+
+    fun syncServerTimeAndSecurity() {
+        viewModelScope.launch {
+            val synced = ServerTimeProvider.sync()
+            _uiState.update {
+                it.copy(
+                    serverTimeSynced = synced,
+                    clockTampered = ServerTimeProvider.isClockTampered(),
+                )
+            }
+            refreshSecurityCheck()
+            updateCountdowns()
+        }
+    }
+
+    fun refreshSecurityCheck() {
+        val cfg = _uiState.value.config
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCheckingSecurity = true) }
+            val report = SecurityGuard.inspect(
+                context = getApplication(),
+                enforceVpn = cfg.securityEnforceVpn,
+                enforceAdBlock = cfg.securityEnforceAdBlock,
+                enforceRoot = cfg.securityEnforceRoot,
+                enforceMod = cfg.securityEnforceMod,
+            )
+            _uiState.update {
+                it.copy(
+                    securityReport = report,
+                    clockTampered = report.clockTampered,
+                    isCheckingSecurity = false,
+                )
+            }
+            val uid = currentUid
+            if (uid != null && report.hasBlockingIssue && !securityReportedForSession) {
+                securityReportedForSession = true
+                val summary = report.issues.joinToString(", ") { it.code }
+                repository.reportSecurityRisk(uid, "Detected: $summary")
+            }
+        }
+    }
+
+    /** Called immediately when ANY rewarded ad completes or closes — enforces cooldown reliably! */
+    fun markAdFinished() {
+        prefs.saveLastAdFinished(SystemClock.elapsedRealtime(), ServerTimeProvider.nowUtcMs())
+        updateCountdowns()
+    }
+
+    private fun startClockTicker() {
+        tickerJob?.cancel()
+        tickerJob = viewModelScope.launch {
+            while (isActive) {
+                updateCountdowns()
+                delay(1000L)
+            }
+        }
+    }
+
+    private fun updateCountdowns() {
+        val state = _uiState.value
+        val cdTotalMs = (state.config.cooldownSeconds.coerceAtLeast(0L)) * 1000L
+        var maxRemainingMs = 0L
+
+        if (cdTotalMs > 0L) {
+            // 1) Monotonic elapsedRealtime clock (immune to phone clock edits during runtime)
+            val lastElapsed = prefs.getLastAdElapsedMs()
+            if (lastElapsed > 0L) {
+                val nowElapsed = SystemClock.elapsedRealtime()
+                if (nowElapsed >= lastElapsed) {
+                    val elapsedDiff = nowElapsed - lastElapsed
+                    maxRemainingMs = maxOf(maxRemainingMs, cdTotalMs - elapsedDiff)
+                }
+            }
+            // 2) Server-UTC persisted timestamp (survives process restart & clock edits)
+            val lastUtc = prefs.getLastAdUtcMs()
+            val serverNow = ServerTimeProvider.nowUtcMs()
+            if (lastUtc > 0L && serverNow >= lastUtc) {
+                maxRemainingMs = maxOf(maxRemainingMs, cdTotalMs - (serverNow - lastUtc))
+            }
+            // 3) Firestore server timestamp from lastTaskAt (survives app reinstall / cache clear)
+            val lastTaskMs = state.user?.lastTaskAt?.toDate()?.time ?: 0L
+            if (lastTaskMs > 0L && serverNow >= lastTaskMs) {
+                maxRemainingMs = maxOf(maxRemainingMs, cdTotalMs - (serverNow - lastTaskMs))
+            }
+        }
+
+        val lastCheckInMs = state.user?.lastCheckInAt?.toDate()?.time
+        val checkedInToday = lastCheckInMs != null && ServerTimeProvider.sameUtcDay(lastCheckInMs, ServerTimeProvider.nowUtcMs())
+        val nextCheckInSec = if (checkedInToday) ServerTimeProvider.msUntilNextUtcDay() / 1000L else 0L
+
+        val cdSec = ((maxRemainingMs + 999L) / 1000L).coerceAtLeast(0L)
+        if (cdSec != state.cooldownRemainingSec || nextCheckInSec != state.nextCheckInRemainingSec) {
+            _uiState.update {
+                it.copy(cooldownRemainingSec = cdSec, nextCheckInRemainingSec = nextCheckInSec)
+            }
+        }
+    }
+
+    fun claimDailyCheckIn() {
+        val state = _uiState.value
+        if (state.isBusy || state.user == null) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            // Always re-sync server time before check-in attempt
+            ServerTimeProvider.sync()
+            repository.claimDailyCheckIn(state.config)
+                .onSuccess { earned ->
+                    _uiState.update {
+                        it.copy(isBusy = false, bannerMessage = "+$earned Coins added!")
+                    }
+                    updateCountdowns()
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(isBusy = false, errorMessage = err.toUserFriendlyMessage()) }
+                }
+        }
+    }
+
+    fun claimGameReward(taskType: TaskType, grossCoins: Long) {
+        val state = _uiState.value
+        if (state.isBusy) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            repository.claimGameReward(
                 taskType = taskType,
-                referenceId = referenceId,
                 grossCoins = grossCoins,
-                config = cfg,
-                adVerified = adVerified,
-            )
-            _isBusy.value = false
-            result.onSuccess { split ->
-                _lastSplit.value = split
-                _message.value = "অভিনন্দন! +${split.userCoins} কয়েন আপনার ওয়ালেটে যোগ হয়েছে।"
-                onDone(true)
+                config = state.config,
+                adVerified = true,
+            ).onSuccess { credited ->
+                _uiState.update {
+                    it.copy(isBusy = false, bannerMessage = "+$credited Coins earned!")
+                }
+                updateCountdowns()
             }.onFailure { err ->
-                _message.value = err.toUserFriendlyMessage()
-                onDone(false)
+                _uiState.update { it.copy(isBusy = false, errorMessage = err.toUserFriendlyMessage()) }
             }
         }
     }
 
-    fun submitWithdraw(
-        method: WithdrawMethod,
-        accountDetails: String,
-        coins: Long,
-        onSuccess: () -> Unit,
-    ) {
-        val cfg = appConfig.value
+    fun submitWithdraw(option: WithdrawOption, account: String, coins: Long) {
+        val state = _uiState.value
+        if (state.isBusy) return
         viewModelScope.launch {
-            _isBusy.value = true
-            val res = repo.submitWithdrawRequest(
-                uid = uid,
-                method = method,
-                accountDetails = accountDetails,
+            _uiState.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            repository.submitWithdrawRequest(
+                option = option,
+                accountDetails = account,
                 coins = coins,
-                config = cfg,
-            )
-            _isBusy.value = false
-            res.onSuccess {
-                _message.value = "${method.label} উইথড্র রিকোয়েস্ট পাঠানো হয়েছে! যাচাই শেষে পেমেন্ট পাবেন।"
-                onSuccess()
+                config = state.config,
+                usdtToBdtRate = state.usdtToBdtRate,
+            ).onSuccess {
+                prefs.saveAccountCache(option.id, account)
+                _uiState.update {
+                    it.copy(isBusy = false, bannerMessage = "Withdraw request submitted!")
+                }
             }.onFailure { err ->
-                _message.value = err.toUserFriendlyMessage()
+                _uiState.update { it.copy(isBusy = false, errorMessage = err.toUserFriendlyMessage()) }
             }
         }
     }
 
-    fun updateProfile(
-        displayName: String,
-        socialUsername: String,
-        referralCode: String?,
-        onSuccess: () -> Unit = {},
-    ) {
+    fun updateDisplayName(newName: String) {
+        val uid = currentUid ?: return
         viewModelScope.launch {
-            _isBusy.value = true
-            val res = repo.updateProfileDetails(uid, displayName, socialUsername, referralCode)
-            _isBusy.value = false
-            res.onSuccess {
-                _message.value = "প্রোফাইল তথ্য সফলভাবে সেভ হয়েছে।"
-                onSuccess()
-            }.onFailure { err ->
-                _message.value = err.toUserFriendlyMessage()
-            }
+            _uiState.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            repository.updateDisplayName(uid, newName)
+                .onSuccess { _uiState.update { it.copy(isBusy = false, bannerMessage = "Profile updated!") } }
+                .onFailure { err -> _uiState.update { it.copy(isBusy = false, errorMessage = err.toUserFriendlyMessage()) } }
         }
     }
 
-    private fun Throwable.unwrapFirestore(): FirebaseFirestoreException? =
-        generateSequence(this) { it.cause }
-            .filterIsInstance<FirebaseFirestoreException>()
-            .firstOrNull()
+    fun applyReferralCode(code: String) {
+        val uid = currentUid ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            repository.applyReferralCode(uid, code)
+                .onSuccess { _uiState.update { it.copy(isBusy = false, bannerMessage = "Referral code applied!") } }
+                .onFailure { err -> _uiState.update { it.copy(isBusy = false, errorMessage = err.toUserFriendlyMessage()) } }
+        }
+    }
+
+    // --- Non-live Support Tickets ---
+
+    fun refreshTickets() {
+        val uid = currentUid ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingTickets = true) }
+            repository.fetchMyTickets(uid)
+                .onSuccess { list -> _uiState.update { it.copy(tickets = list, isLoadingTickets = false) } }
+                .onFailure { err -> _uiState.update { it.copy(isLoadingTickets = false, errorMessage = err.toUserFriendlyMessage()) } }
+        }
+    }
+
+    fun loadTicketMessages(ticketId: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingMessages = true, activeTicketMessages = emptyList()) }
+            repository.fetchTicketMessages(ticketId)
+                .onSuccess { msgs -> _uiState.update { it.copy(activeTicketMessages = msgs, isLoadingMessages = false) } }
+                .onFailure { err -> _uiState.update { it.copy(isLoadingMessages = false, errorMessage = err.toUserFriendlyMessage()) } }
+        }
+    }
+
+    fun createTicket(category: TicketCategory, subject: String, message: String, onCreated: () -> Unit = {}) {
+        val user = _uiState.value.user ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            repository.createTicket(user, category, subject, message)
+                .onSuccess {
+                    _uiState.update { it.copy(isBusy = false, bannerMessage = "Ticket submitted!") }
+                    refreshTickets()
+                    onCreated()
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(isBusy = false, errorMessage = err.toUserFriendlyMessage()) }
+                }
+        }
+    }
+
+    fun replyTicket(ticket: SupportTicket, body: String, onSent: () -> Unit = {}) {
+        val user = _uiState.value.user ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            repository.replyTicketAsUser(ticket, user.displayName, body)
+                .onSuccess {
+                    _uiState.update { it.copy(isBusy = false, bannerMessage = "Reply sent!") }
+                    loadTicketMessages(ticket.id)
+                    refreshTickets()
+                    onSent()
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(isBusy = false, errorMessage = err.toUserFriendlyMessage()) }
+                }
+        }
+    }
 }

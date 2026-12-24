@@ -3,45 +3,75 @@ package com.example.core
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 object AppConstants {
     // Sole verified owner email (enforced both in UI and strictly inside firestore.rules)
     const val OWNER_EMAIL = "animeordinary98@gmail.com"
+
+    // Firestore collection & subcollection names
     const val CONFIG_COLLECTION = "appConfig"
     const val CONFIG_DOC_ID = "public"
     const val USERS_COLLECTION = "users"
     const val TASK_LOGS_SUBCOLLECTION = "taskLogs"
+    const val NOTIFICATIONS_SUBCOLLECTION = "notifications"
+    const val GLOBAL_NOTIF_COLLECTION = "globalNotifications"
+    const val OWNER_NOTIF_COLLECTION = "ownerNotifications"
     const val WITHDRAW_COLLECTION = "withdrawRequests"
+    const val TICKETS_COLLECTION = "supportTickets"
+    const val MESSAGES_SUBCOLLECTION = "messages"
     const val AUDIT_COLLECTION = "auditLogs"
 
-    // Public non-secret API base URL (secret key comes from BuildConfig.PR_SOCIAL_API_KEY via AI Studio Secrets)
-    const val PR_SOCIAL_BASE_URL = "https://api.pr.social/api/v1/"
-
-    fun todayIso(): String {
-        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        return sdf.format(Date())
-    }
+    // Live exchange rate endpoints (keyless public APIs)
+    const val COINGECKO_BASE_URL = "https://api.coingecko.com/"
+    const val OPEN_ER_BASE_URL = "https://open.er-api.com/"
 
     fun sanitizeId(raw: String): String {
         val cleaned = raw.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
-        return cleaned.take(100).ifBlank { "task_${System.currentTimeMillis()}" }
+        return cleaned.take(100).ifBlank { "id_${System.currentTimeMillis()}" }
     }
 
     fun formatDateTime(date: Date?): String {
-        if (date == null) return "এখনই"
+        if (date == null) return "Now"
         val sdf = SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault())
         return sdf.format(date)
+    }
+
+    fun formatUtcIso(epochMs: Long): String {
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        sdf.timeZone = TimeZone.getTimeZone("UTC")
+        return sdf.format(Date(epochMs))
     }
 
     fun isValidBdPhone(phone: String): Boolean {
         return phone.trim().matches(Regex("^01[3-9]\\d{8}$"))
     }
 
-    fun isValidUsdtAddress(address: String): Boolean {
+    fun isValidWithdrawAddress(currency: String, network: String, address: String): Boolean {
         val trimmed = address.trim()
-        // Supports TRC20 (T...) or BEP20/ERC20 (0x...)
-        val isTrc20 = trimmed.matches(Regex("^T[a-zA-Z0-9]{33}$"))
-        val isEvm = trimmed.matches(Regex("^0x[a-fA-F0-9]{40}$"))
-        return isTrc20 || isEvm
+        if (trimmed.length < 6 || trimmed.length > 140) return false
+        val upperCurrency = currency.uppercase(Locale.US)
+        val upperNetwork = network.uppercase(Locale.US)
+        return when {
+            upperCurrency == "BDT" && (upperNetwork.contains("BKASH") || upperNetwork.contains("NAGAD") || upperNetwork.contains("ROCKET") || upperNetwork.contains("UPAY") || upperNetwork.contains("MOBILE")) ->
+                isValidBdPhone(trimmed)
+            upperNetwork.contains("TRC20") || upperNetwork.contains("TRON") || upperCurrency == "TRX" ->
+                trimmed.matches(Regex("^T[a-zA-Z0-9]{33}$"))
+            upperNetwork.contains("BEP20") || upperNetwork.contains("ERC20") || upperNetwork.contains("POLYGON") || upperNetwork.contains("BSC") || upperNetwork.contains("ETH") ->
+                trimmed.matches(Regex("^0x[a-fA-F0-9]{40}$"))
+            else -> trimmed.length >= 6
+        }
+    }
+
+    fun formatCountdown(seconds: Long): String {
+        val safe = seconds.coerceAtLeast(0L)
+        val h = safe / 3600
+        val m = (safe % 3600) / 60
+        val s = safe % 60
+        return if (h > 0) {
+            String.format(Locale.US, "%02d:%02d:%02d", h, m, s)
+        } else {
+            String.format(Locale.US, "%02d:%02d", m, s)
+        }
     }
 }

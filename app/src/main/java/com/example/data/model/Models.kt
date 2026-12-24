@@ -3,66 +3,223 @@ package com.example.data.model
 import androidx.annotation.Keep
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
 
-enum class AdNetworkType(val label: String, val helper: String) {
-    TEST("Demo / Test Mode", "কোনো অ্যাড নেটওয়ার্ক ছাড়াই সেফ ডেমো রিওয়ার্ড ফ্লো"),
-    ADMOB("Google AdMob", "বড় অ্যাপের জন্য জনপ্রিয় (নতুন অ্যাপে লিমিট থাকতে পারে)"),
-    UNITY("Unity Ads", "গেমিং ও নতুন অ্যাপে সহজে অনুমোদনযোগ্য"),
-    APPLOVIN("AppLovin MAX", "উচ্চ eCPM ও একাধিক নেটওয়ার্ক মিডিয়েশন"),
-    STARTIO("Start.io", "নতুন অ্যাপের জন্য দ্রুত চালু করার বিকল্প"),
+enum class AdNetworkType(val label: String) {
+    TEST("Test Mode"),
+    ADMOB("AdMob"),
+    UNITY("Unity Ads"),
+    APPLOVIN("AppLovin MAX"),
+    STARTIO("Start.io"),
 }
 
-enum class TaskType(val label: String) {
-    PR_SOCIAL("PR.SOCIAL টাস্ক"),
-    CAPTCHA("ক্যাপচা"),
-    QUIZ("ম্যাথ কুইজ"),
-    SCRATCH("স্ক্র্যাচ কার্ড"),
-    SPIN("স্পিন হুইল"),
-    CHECK_IN("ডেইলি চেক-ইন"),
+enum class TaskType {
+    CAPTCHA,
+    QUIZ,
+    SCRATCH,
+    SPIN,
+    CHECK_IN,
 }
 
-// PayPal explicitly excluded per owner decision — bKash, Nagad, and USDT only.
-enum class WithdrawMethod(val label: String, val currency: String, val hint: String) {
-    BKASH("বিকাশ (bKash)", "BDT", "01XXXXXXXXX (১১ ডিজিট পার্সোনাল নম্বর)"),
-    NAGAD("নগদ (Nagad)", "BDT", "01XXXXXXXXX (১১ ডিজিট পার্সোনাল নম্বর)"),
-    USDT("USDT (TRC20 / BEP20)", "USDT", "T... অথবা 0x... ওয়ালেট অ্যাড্রেস"),
+enum class WithdrawStatus {
+    PENDING,
+    APPROVED,
+    REJECTED,
 }
 
-enum class WithdrawStatus(val label: String) {
-    PENDING("পেন্ডিং"),
-    APPROVED("অ্যাপ্রুভড"),
-    REJECTED("রিজেক্টেড"),
+enum class NotificationCategory(val labelEn: String, val labelBn: String) {
+    UPDATE("Update", "আপডেট"),
+    WITHDRAW("Withdraw", "উইথড্র"),
+    SUPPORT("Support", "সাপোর্ট"),
+    SECURITY("Security", "নিরাপত্তা"),
+    GENERAL("General", "সাধারণ"),
+}
+
+enum class TicketCategory(val labelEn: String, val labelBn: String) {
+    WITHDRAW("Withdraw", "উইথড্র"),
+    TASK("Games / Coins", "গেম / কয়েন"),
+    ACCOUNT("Account", "অ্যাকাউন্ট"),
+    BUG("Bug Report", "বাগ রিপোর্ট"),
+    OTHER("Other", "অন্যান্য"),
+}
+
+enum class TicketStatus {
+    OPEN,
+    REPLIED,
+    CLOSED,
+}
+
+@Keep
+@IgnoreExtraProperties
+data class WithdrawOption(
+    val id: String = "",
+    val label: String = "",
+    val network: String = "",
+    val currency: String = "BDT",
+    val minCoins: Long = 1000L,
+    val enabled: Boolean = true,
+) {
+    fun toMap(): Map<String, Any> = mapOf(
+        "id" to id,
+        "label" to label,
+        "network" to network,
+        "currency" to currency,
+        "minCoins" to minCoins,
+        "enabled" to enabled,
+    )
+
+    companion object {
+        fun defaults(): List<WithdrawOption> = listOf(
+            WithdrawOption(id = "bkash_bdt", label = "bKash", network = "Mobile Banking", currency = "BDT", minCoins = 1000L, enabled = true),
+            WithdrawOption(id = "nagad_bdt", label = "Nagad", network = "Mobile Banking", currency = "BDT", minCoins = 1000L, enabled = true),
+            WithdrawOption(id = "usdt_trc20", label = "USDT", network = "TRC20", currency = "USDT", minCoins = 2000L, enabled = true),
+            WithdrawOption(id = "usdt_bep20", label = "USDT", network = "BEP20", currency = "USDT", minCoins = 2000L, enabled = true),
+            WithdrawOption(id = "trx_trc20", label = "TRX", network = "TRC20", currency = "USDT", minCoins = 1500L, enabled = true),
+        )
+
+        @Suppress("UNCHECKED_CAST")
+        fun fromMap(map: Map<*, *>): WithdrawOption {
+            return WithdrawOption(
+                id = map["id"] as? String ?: "",
+                label = map["label"] as? String ?: "",
+                network = map["network"] as? String ?: "",
+                currency = map["currency"] as? String ?: "BDT",
+                minCoins = (map["minCoins"] as? Number)?.toLong() ?: 1000L,
+                enabled = map["enabled"] as? Boolean ?: true,
+            )
+        }
+    }
 }
 
 @Keep
 @IgnoreExtraProperties
 data class AppConfig(
+    @DocumentId val id: String = "public",
     val appName: String = "CoinMint",
-    val notice: String = "সোশ্যাল টাস্কে কোনো অ্যাড নেই! সঠিকভাবে কাজ শেষ করে Verify করলেই কয়েন যোগ হবে।",
+    val notice: String = "Play daily games fairly. Complete rewarded ads to earn coins!",
     val maintenance: Boolean = false,
-    val ownerMarginPercent: Int = 40,
-    val coinsPerUsd: Int = 1000,
-    val usdToBdtRate: Int = 120,
-    val prSocialBaseCoins: Int = 25,
-    val captchaCoins: Int = 5,
-    val quizCoins: Int = 8,
-    val scratchMinCoins: Int = 3,
-    val scratchMaxCoins: Int = 20,
-    val spinRewards: List<Long> = listOf(2L, 5L, 8L, 10L, 15L, 20L),
-    val dailyCheckInCoins: Int = 15,
-    val referralBonusCoins: Int = 50,
-    val dailyTaskLimit: Int = 30,
-    val cooldownSeconds: Int = 15,
-    val minWithdrawCoins: Int = 500,
+    val maintenanceMessage: String = "We are upgrading our servers. Please check back soon.",
+    val minRequiredVersionCode: Long = 1L,
+    val latestVersionCode: Long = 1L,
+    val latestVersionName: String = "2.0",
+    val updateUrl: String = "",
+    val updateMessage: String = "A newer version of CoinMint is available with fixes and improvements.",
+    val ownerMarginPercent: Long = 35L,
+    val coinsPerUsd: Long = 1000L,
+    val usdToBdtRate: Long = 120L,
+    val captchaCoins: Long = 10L,
+    val quizCoins: Long = 12L,
+    val scratchMinCoins: Long = 5L,
+    val scratchMaxCoins: Long = 25L,
+    val spinRewards: List<Long> = listOf(5L, 10L, 15L, 20L, 30L, 50L),
+    val dailyCheckInCoins: Long = 20L,
+    val referralBonusCoins: Long = 100L,
+    val captchaDailyLimit: Long = 15L,
+    val quizDailyLimit: Long = 15L,
+    val scratchDailyLimit: Long = 10L,
+    val spinDailyLimit: Long = 10L,
+    val cooldownSeconds: Long = 25L,
+    val minWithdrawCoins: Long = 1000L,
+    val withdrawOptions: List<WithdrawOption> = WithdrawOption.defaults(),
     val adNetwork: String = AdNetworkType.TEST.name,
     val adAppId: String = "",
     val adRewardedUnitId: String = "",
+    val securityEnforceVpn: Boolean = true,
+    val securityEnforceAdBlock: Boolean = true,
+    val securityEnforceRoot: Boolean = true,
+    val securityEnforceMod: Boolean = true,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
-    fun resolvedAdNetwork(): AdNetworkType =
-        enumValues<AdNetworkType>().firstOrNull { it.name == adNetwork } ?: AdNetworkType.TEST
+    fun toMap(): Map<String, Any> = mapOf(
+        "appName" to appName.trim().take(30).ifBlank { "CoinMint" },
+        "notice" to notice.trim().take(400),
+        "maintenance" to maintenance,
+        "maintenanceMessage" to maintenanceMessage.trim().take(400),
+        "minRequiredVersionCode" to minRequiredVersionCode.coerceIn(1L, 100000L),
+        "latestVersionCode" to latestVersionCode.coerceIn(1L, 100000L),
+        "latestVersionName" to latestVersionName.trim().take(30),
+        "updateUrl" to updateUrl.trim().take(500),
+        "updateMessage" to updateMessage.trim().take(400),
+        "ownerMarginPercent" to ownerMarginPercent.coerceIn(0L, 90L),
+        "coinsPerUsd" to coinsPerUsd.coerceIn(10L, 100000L),
+        "usdToBdtRate" to usdToBdtRate.coerceIn(10L, 500L),
+        "captchaCoins" to captchaCoins.coerceIn(1L, 500L),
+        "quizCoins" to quizCoins.coerceIn(1L, 500L),
+        "scratchMinCoins" to scratchMinCoins.coerceIn(1L, 500L),
+        "scratchMaxCoins" to scratchMaxCoins.coerceIn(scratchMinCoins.coerceAtLeast(1L), 2000L),
+        "spinRewards" to spinRewards.ifEmpty { listOf(5L, 10L, 15L, 20L) }.take(12),
+        "dailyCheckInCoins" to dailyCheckInCoins.coerceIn(1L, 500L),
+        "referralBonusCoins" to referralBonusCoins.coerceIn(1L, 5000L),
+        "captchaDailyLimit" to captchaDailyLimit.coerceIn(1L, 500L),
+        "quizDailyLimit" to quizDailyLimit.coerceIn(1L, 500L),
+        "scratchDailyLimit" to scratchDailyLimit.coerceIn(1L, 500L),
+        "spinDailyLimit" to spinDailyLimit.coerceIn(1L, 500L),
+        "cooldownSeconds" to cooldownSeconds.coerceIn(0L, 3600L),
+        "minWithdrawCoins" to minWithdrawCoins.coerceIn(10L, 1000000L),
+        "withdrawOptions" to withdrawOptions.ifEmpty { WithdrawOption.defaults() }.take(20).map { it.toMap() },
+        "adNetwork" to (AdNetworkType.entries.firstOrNull { it.name == adNetwork }?.name ?: AdNetworkType.TEST.name),
+        "adAppId" to adAppId.trim().take(200),
+        "adRewardedUnitId" to adRewardedUnitId.trim().take(200),
+        "securityEnforceVpn" to securityEnforceVpn,
+        "securityEnforceAdBlock" to securityEnforceAdBlock,
+        "securityEnforceRoot" to securityEnforceRoot,
+        "securityEnforceMod" to securityEnforceMod,
+        "updatedAt" to FieldValue.serverTimestamp(),
+    )
+
+    companion object {
+        @Suppress("UNCHECKED_CAST")
+        fun fromRawMap(docId: String, raw: Map<String, Any?>): AppConfig {
+            val rawOpts = raw["withdrawOptions"] as? List<*>
+            val parsedOpts = rawOpts?.mapNotNull { (it as? Map<*, *>)?.let(WithdrawOption::fromMap) }
+                ?.filter { it.id.isNotBlank() && it.label.isNotBlank() }
+                ?.takeIf { it.isNotEmpty() }
+                ?: WithdrawOption.defaults()
+            val rawSpin = raw["spinRewards"] as? List<*>
+            val parsedSpin = rawSpin?.mapNotNull { (it as? Number)?.toLong() }
+                ?.takeIf { it.size >= 2 }
+                ?: listOf(5L, 10L, 15L, 20L, 30L, 50L)
+            return AppConfig(
+                id = docId,
+                appName = raw["appName"] as? String ?: "CoinMint",
+                notice = raw["notice"] as? String ?: "",
+                maintenance = raw["maintenance"] as? Boolean ?: false,
+                maintenanceMessage = raw["maintenanceMessage"] as? String ?: "Under maintenance. Please try again later.",
+                minRequiredVersionCode = (raw["minRequiredVersionCode"] as? Number)?.toLong() ?: 1L,
+                latestVersionCode = (raw["latestVersionCode"] as? Number)?.toLong() ?: 1L,
+                latestVersionName = raw["latestVersionName"] as? String ?: "2.0",
+                updateUrl = raw["updateUrl"] as? String ?: "",
+                updateMessage = raw["updateMessage"] as? String ?: "New update available.",
+                ownerMarginPercent = (raw["ownerMarginPercent"] as? Number)?.toLong() ?: 35L,
+                coinsPerUsd = (raw["coinsPerUsd"] as? Number)?.toLong() ?: 1000L,
+                usdToBdtRate = (raw["usdToBdtRate"] as? Number)?.toLong() ?: 120L,
+                captchaCoins = (raw["captchaCoins"] as? Number)?.toLong() ?: 10L,
+                quizCoins = (raw["quizCoins"] as? Number)?.toLong() ?: 12L,
+                scratchMinCoins = (raw["scratchMinCoins"] as? Number)?.toLong() ?: 5L,
+                scratchMaxCoins = (raw["scratchMaxCoins"] as? Number)?.toLong() ?: 25L,
+                spinRewards = parsedSpin,
+                dailyCheckInCoins = (raw["dailyCheckInCoins"] as? Number)?.toLong() ?: 20L,
+                referralBonusCoins = (raw["referralBonusCoins"] as? Number)?.toLong() ?: 100L,
+                captchaDailyLimit = (raw["captchaDailyLimit"] as? Number)?.toLong() ?: 15L,
+                quizDailyLimit = (raw["quizDailyLimit"] as? Number)?.toLong() ?: 15L,
+                scratchDailyLimit = (raw["scratchDailyLimit"] as? Number)?.toLong() ?: 10L,
+                spinDailyLimit = (raw["spinDailyLimit"] as? Number)?.toLong() ?: 10L,
+                cooldownSeconds = (raw["cooldownSeconds"] as? Number)?.toLong() ?: 25L,
+                minWithdrawCoins = (raw["minWithdrawCoins"] as? Number)?.toLong() ?: 1000L,
+                withdrawOptions = parsedOpts,
+                adNetwork = raw["adNetwork"] as? String ?: AdNetworkType.TEST.name,
+                adAppId = raw["adAppId"] as? String ?: "",
+                adRewardedUnitId = raw["adRewardedUnitId"] as? String ?: "",
+                securityEnforceVpn = raw["securityEnforceVpn"] as? Boolean ?: true,
+                securityEnforceAdBlock = raw["securityEnforceAdBlock"] as? Boolean ?: true,
+                securityEnforceRoot = raw["securityEnforceRoot"] as? Boolean ?: true,
+                securityEnforceMod = raw["securityEnforceMod"] as? Boolean ?: true,
+                updatedAt = raw["updatedAt"] as? Timestamp,
+            )
+        }
+    }
 }
 
 @Keep
@@ -74,38 +231,49 @@ data class UserProfile(
     val email: String = "",
     val referralCode: String = "",
     val referredBy: String = "",
-    val socialUsername: String = "",
     val coins: Long = 0L,
     val totalEarned: Long = 0L,
-    val todayTasks: Int = 0,
+    val captchaToday: Long = 0L,
+    val quizToday: Long = 0L,
+    val scratchToday: Long = 0L,
+    val spinToday: Long = 0L,
     val todayDate: String = "",
-    val streakDays: Int = 0,
-    val lastCheckInDate: String = "",
-    val referralCount: Int = 0,
+    val streakDays: Long = 0L,
+    val lastCheckInAt: Timestamp? = null,
+    val referralCount: Long = 0L,
+    val savedAccounts: Map<String, String> = emptyMap(),
     val banned: Boolean = false,
     val riskFlag: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
     val lastTaskAt: Timestamp? = null,
-)
+) {
+    fun usedTodayFor(type: TaskType, utcToday: String): Long {
+        if (todayDate != utcToday) return 0L
+        return when (type) {
+            TaskType.CAPTCHA -> captchaToday
+            TaskType.QUIZ -> quizToday
+            TaskType.SCRATCH -> scratchToday
+            TaskType.SPIN -> spinToday
+            TaskType.CHECK_IN -> 0L
+        }
+    }
+}
 
 @Keep
 @IgnoreExtraProperties
 data class TaskLog(
     @DocumentId val id: String = "",
     val userId: String = "",
-    val taskType: String = TaskType.CAPTCHA.name,
+    val taskType: String = "",
     val referenceId: String = "",
-    val grossCoins: Int = 0,
-    val ownerMarginPercent: Int = 0,
-    val ownerProfitCoins: Int = 0,
-    val userCoins: Int = 0,
+    val grossCoins: Long = 0L,
+    val ownerMarginPercent: Long = 0L,
+    val ownerProfitCoins: Long = 0L,
+    val userCoins: Long = 0L,
     val adVerified: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
-) {
-    fun resolvedTaskType(): TaskType =
-        enumValues<TaskType>().firstOrNull { it.name == taskType } ?: TaskType.CAPTCHA
-}
+)
 
 @Keep
 @IgnoreExtraProperties
@@ -114,7 +282,9 @@ data class WithdrawRequest(
     val userId: String = "",
     val userName: String = "",
     val userEmail: String = "",
-    val method: String = WithdrawMethod.BKASH.name,
+    val optionId: String = "",
+    val method: String = "",
+    val network: String = "",
     val accountDetails: String = "",
     val coins: Long = 0L,
     val fiatAmount: Double = 0.0,
@@ -125,13 +295,45 @@ data class WithdrawRequest(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
     val processedAt: Timestamp? = null,
-) {
-    fun resolvedMethod(): WithdrawMethod =
-        enumValues<WithdrawMethod>().firstOrNull { it.name == method } ?: WithdrawMethod.BKASH
+)
 
-    fun resolvedStatus(): WithdrawStatus =
-        enumValues<WithdrawStatus>().firstOrNull { it.name == status } ?: WithdrawStatus.PENDING
-}
+@Keep
+@IgnoreExtraProperties
+data class NotificationItem(
+    @DocumentId val id: String = "",
+    val title: String = "",
+    val body: String = "",
+    val category: String = NotificationCategory.GENERAL.name,
+    val read: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @get:com.google.firebase.firestore.Exclude val globalSource: Boolean = false,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SupportTicket(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val userName: String = "",
+    val userEmail: String = "",
+    val category: String = TicketCategory.OTHER.name,
+    val subject: String = "",
+    val lastMessage: String = "",
+    val status: String = TicketStatus.OPEN.name,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class TicketMessage(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val senderRole: String = "USER",
+    val senderName: String = "",
+    val body: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+)
 
 @Keep
 @IgnoreExtraProperties

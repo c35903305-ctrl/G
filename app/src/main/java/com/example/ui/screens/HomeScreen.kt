@@ -1,17 +1,18 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,23 +21,25 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.rounded.Campaign
-import androidx.compose.material.icons.rounded.Casino
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.LocalFireDepartment
-import androidx.compose.material.icons.rounded.Pin
-import androidx.compose.material.icons.rounded.Quiz
-import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Style
-import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.CardGiftcard
+import androidx.compose.material.icons.filled.Casino
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.TrendingUp
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -48,515 +51,460 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import com.example.R
 import com.example.core.AppConstants
+import com.example.core.LocalStrings
 import com.example.core.ProfitCalculator
-import com.example.data.model.AppConfig
-import com.example.data.model.TaskLog
+import com.example.core.ServerTimeProvider
 import com.example.data.model.TaskType
-import com.example.data.model.UserProfile
 import com.example.ui.components.CoinPill
 import com.example.ui.components.EmptyStateCard
-import com.example.ui.components.StatusBadge
-import com.example.ui.theme.AmberDeep
+import com.example.ui.components.GlassCard
+import com.example.ui.components.SectionHeader
+import com.example.ui.components.StatusChip
+import com.example.ui.components.isAppDarkTheme
 import com.example.ui.theme.AmberGold
-import com.example.ui.theme.AmberLight
-import com.example.ui.theme.EmeraldDeep
-import com.example.ui.theme.EmeraldPrimary
-import com.example.ui.theme.MintSoft
+import com.example.ui.theme.CyberCyan
+import com.example.ui.theme.ElectricEmerald
+import com.example.ui.theme.RoseError
+import com.example.ui.theme.RoyalIndigo
+import com.example.ui.viewmodel.MainUiState
 import java.util.Locale
 
 @Composable
 fun HomeScreen(
-    user: UserProfile?,
-    config: AppConfig,
-    recentLogs: List<TaskLog>,
-    isBusy: Boolean,
-    isOwner: Boolean,
-    onCheckIn: () -> Unit,
-    onNavigateToSocial: () -> Unit,
-    onNavigateToGame: (TaskType) -> Unit,
-    onNavigateToWallet: () -> Unit,
+    state: MainUiState,
+    onToggleTheme: () -> Unit,
+    onOpenNotifications: () -> Unit,
+    onClaimCheckIn: () -> Unit,
+    onNavigateToGames: (Int) -> Unit,
 ) {
-    val today = AppConstants.todayIso()
-    val checkedInToday = user?.lastCheckInDate == today
-    val todayTasks = if (user?.todayDate == today) user.todayTasks else 0
-    val progress = (todayTasks.toFloat() / config.dailyTaskLimit.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
-    val bdtVal = ProfitCalculator.coinsToBdt(user?.coins ?: 0L, config)
-    val usdVal = ProfitCalculator.coinsToUsd(user?.coins ?: 0L, config)
-    val previewPainter = if (LocalInspectionMode.current) {
-        painterResource(R.drawable.img_hero_rewards_1798130671086)
-    } else null
+    val strings = LocalStrings.current
+    val user = state.user
+    val cfg = state.config
+    val isDark = isAppDarkTheme()
+    val coins = user?.coins ?: 0L
+    val bdtApprox = ProfitCalculator.round2(ProfitCalculator.coinsToBdt(coins, cfg.coinsPerUsd, state.usdtToBdtRate))
+    val usdApprox = ProfitCalculator.round2(ProfitCalculator.coinsToUsd(coins, cfg.coinsPerUsd))
+    val todayUtc = ServerTimeProvider.todayUtcIso()
+
+    val lastCheckInMs = user?.lastCheckInAt?.toDate()?.time
+    val checkedInToday = lastCheckInMs != null && ServerTimeProvider.sameUtcDay(lastCheckInMs, ServerTimeProvider.nowUtcMs())
+    val checkInUserCoins = ProfitCalculator.calculate(cfg.dailyCheckInCoins, cfg.ownerMarginPercent).userCoins
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        // Top Header with Theme toggle & Bell badge
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = config.appName,
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.primary,
+                        text = strings.appName,
+                        style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground,
                     )
                     Text(
-                        text = "স্বাগতম, ${user?.displayName ?: "Earner"}",
+                        text = user?.displayName?.ifBlank { "Player" } ?: strings.loading,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-                CoinPill(coins = user?.coins ?: 0L)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onToggleTheme,
+                        modifier = Modifier.testTag("home_theme_toggle"),
+                    ) {
+                        Icon(
+                            imageVector = if (isDark) Icons.Filled.LightMode else Icons.Filled.DarkMode,
+                            contentDescription = strings.appearance,
+                        )
+                    }
+                    Box {
+                        IconButton(
+                            onClick = onOpenNotifications,
+                            modifier = Modifier.testTag("home_notifications_btn"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Notifications,
+                                contentDescription = strings.notificationsTitle,
+                            )
+                        }
+                        if (state.unreadNotifCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .offset(x = (-6).dp, y = 6.dp)
+                                    .size(18.dp)
+                                    .clip(CircleShape)
+                                    .background(RoseError),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = state.unreadNotifCount.coerceAtMost(9).toString(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
-        if (config.maintenance && !isOwner) {
+        // Clock Tamper Warning Banner
+        if (state.clockTampered) {
             item {
-                Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth(),
+                GlassCard(
+                    accentBorder = RoseError.copy(alpha = 0.65f),
+                    contentPadding = PaddingValues(12.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Warning,
-                            contentDescription = "মেইনটেন্যান্স",
-                            tint = MaterialTheme.colorScheme.error,
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Warning, contentDescription = null, tint = RoseError, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            text = "অ্যাপটি এখন মেইনটেন্যান্সে আছে। অনুগ্রহ করে কিছুক্ষণ পরে চেষ্টা করুন।",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            text = strings.clockTamperWarning,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
                         )
                     }
                 }
             }
         }
 
-        // Hero Balance Banner
+        // Glossy Hero Balance Card
         item {
-            Card(
-                shape = RoundedCornerShape(24.dp),
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onNavigateToWallet)
-                    .testTag("hero_balance_card"),
-                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(Color(0xFF10543C), Color(0xFF176B4D), Color(0xFF1D2822)),
+                        )
+                    ),
             ) {
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    AsyncImage(
-                        model = R.drawable.img_hero_rewards_1798130671086,
-                        contentDescription = "রিওয়ার্ড ব্যানার",
-                        placeholder = previewPainter,
-                        error = previewPainter,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(16f / 8.5f),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .background(
-                                Brush.horizontalGradient(
-                                    listOf(
-                                        Color(0xD9033A2A),
-                                        Color(0x88047857),
-                                        Color.Transparent,
-                                    )
-                                )
-                            )
-                    )
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(20.dp),
+                Image(
+                    painter = painterResource(id = R.drawable.img_hero_rewards_1798130671086),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alpha = 0.16f,
+                    modifier = Modifier.matchParentSize(),
+                )
+                Column(modifier = Modifier.padding(20.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = "মোট কয়েন ব্যালেন্স",
+                            text = strings.totalBalance,
                             style = MaterialTheme.typography.labelLarge,
                             color = Color.White.copy(alpha = 0.85f),
                         )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "${user?.coins ?: 0L} Coins",
-                            style = MaterialTheme.typography.displaySmall,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = String.format(Locale.US, "≈ ৳%.2f  •  $%.2f USDT", bdtVal, usdVal),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = AmberLight,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Spacer(Modifier.height(14.dp))
                         Surface(
-                            color = Color.White.copy(alpha = 0.2f),
-                            shape = RoundedCornerShape(999.dp),
+                            shape = CircleShape,
+                            color = Color.White.copy(alpha = 0.18f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = "উইথড্র করুন (বিকাশ / নগদ / USDT)",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = Color.White,
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
+                            Text(
+                                text = "1 USDT = ৳${String.format(Locale.US, "%.2f", state.usdtToBdtRate)}",
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                            )
                         }
-                    }
-                }
-            }
-        }
-
-        // Notice Banner
-        if (config.notice.isNotBlank()) {
-            item {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Campaign,
-                            contentDescription = "নোটিশ",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp),
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = config.notice,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                }
-            }
-        }
-
-        // Daily Check-in + Progress Row
-        item {
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(42.dp)
-                                    .clip(CircleShape)
-                                    .background(AmberLight),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.LocalFireDepartment,
-                                    contentDescription = "স্ট্রিক",
-                                    tint = AmberGold,
-                                )
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            Column {
-                                Text(
-                                    text = "ডেইলি চেক-ইন (${user?.streakDays ?: 0} দিন)",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    text = if (checkedInToday) "আজকের বোনাস নেওয়া হয়েছে" else "আজই +${ProfitCalculator.computeSplit(config.dailyCheckInCoins, config.ownerMarginPercent).userCoins} কয়েন নিন",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                        Button(
-                            onClick = onCheckIn,
-                            enabled = !checkedInToday && !isBusy && (!config.maintenance || isOwner),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = EmeraldPrimary,
-                                disabledContainerColor = MintSoft,
-                            ),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.testTag("daily_checkin_button"),
-                        ) {
-                            Text(if (checkedInToday) "সম্পন্ন" else "নিন")
-                        }
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = "আজকের গেম টাস্ক",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = "$todayTasks / ${config.dailyTaskLimit}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Bold,
-                        )
                     }
                     Spacer(Modifier.height(6.dp))
-                    LinearProgressIndicator(
-                        progress = { progress },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(8.dp)
-                            .clip(RoundedCornerShape(8.dp)),
+                    Text(
+                        text = "$coins",
+                        style = MaterialTheme.typography.displaySmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
                     )
+                    Text(
+                        text = "${strings.approxValue}: ৳$bdtApprox  •  $$usdApprox",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.9f),
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        HeroMiniStat(
+                            icon = Icons.Filled.TrendingUp,
+                            label = strings.totalEarned,
+                            value = "${user?.totalEarned ?: 0L}",
+                            modifier = Modifier.weight(1f),
+                        )
+                        HeroMiniStat(
+                            icon = Icons.Filled.LocalFireDepartment,
+                            label = strings.streakLabel,
+                            value = "${user?.streakDays ?: 0L}d",
+                            modifier = Modifier.weight(1f),
+                        )
+                        HeroMiniStat(
+                            icon = Icons.Filled.Group,
+                            label = strings.referralsLabel,
+                            value = "${user?.referralCount ?: 0L}",
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
         }
 
-        // Featured PR.SOCIAL Ad-Free Card
+        // Server-Time Protected Daily Check-In Card
         item {
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onNavigateToSocial)
-                    .testTag("home_social_card"),
-            ) {
+            GlassCard(accentBorder = if (checkedInToday) ElectricEmerald.copy(alpha = 0.45f) else AmberGold.copy(alpha = 0.55f)) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(50.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(EmeraldDeep),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Share,
-                            contentDescription = "PR.SOCIAL",
-                            tint = Color.White,
-                            modifier = Modifier.size(26.dp),
-                        )
-                    }
-                    Spacer(Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = "PR.SOCIAL টাস্ক",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = EmeraldDeep,
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            StatusBadge(
-                                text = "No Ads",
-                                containerColor = AmberLight,
-                                contentColor = AmberDeep,
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background((if (checkedInToday) ElectricEmerald else AmberGold).copy(alpha = 0.18f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = if (checkedInToday) Icons.Filled.CheckCircle else Icons.Filled.VerifiedUser,
+                                contentDescription = null,
+                                tint = if (checkedInToday) ElectricEmerald else AmberGold,
+                                modifier = Modifier.size(24.dp),
                             )
                         }
-                        Spacer(Modifier.height(2.dp))
-                        val estUserCoins = ProfitCalculator.computeSplit(config.prSocialBaseCoins, config.ownerMarginPercent).userCoins
-                        Text(
-                            text = "লাইক, ফলো ও সাবস্ক্রাইব করে সরাসরি ~$estUserCoins কয়েন পান",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = EmeraldDeep.copy(alpha = 0.85f),
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                        contentDescription = null,
-                        tint = EmeraldDeep,
-                    )
-                }
-            }
-        }
-
-        // Quick Games Grid
-        item {
-            Text(
-                text = "কয়েন জমানোর গেমস",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-            )
-        }
-        item {
-            val capReward = ProfitCalculator.computeSplit(config.captchaCoins, config.ownerMarginPercent).userCoins
-            val quizReward = ProfitCalculator.computeSplit(config.quizCoins, config.ownerMarginPercent).userCoins
-            val scrReward = ProfitCalculator.computeSplit(config.scratchMaxCoins, config.ownerMarginPercent).userCoins
-            val spinReward = ProfitCalculator.computeSplit(config.spinRewards.maxOrNull()?.toInt() ?: 20, config.ownerMarginPercent).userCoins
-
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    GameShortcutCard(
-                        title = "ক্যাপচা টাইপিং",
-                        subtitle = "+$capReward কয়েন",
-                        icon = Icons.Rounded.Pin,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onNavigateToGame(TaskType.CAPTCHA) },
-                    )
-                    GameShortcutCard(
-                        title = "ম্যাথ কুইজ",
-                        subtitle = "+$quizReward কয়েন",
-                        icon = Icons.Rounded.Quiz,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onNavigateToGame(TaskType.QUIZ) },
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    GameShortcutCard(
-                        title = "স্ক্র্যাচ কার্ড",
-                        subtitle = "$scrReward পর্যন্ত",
-                        icon = Icons.Rounded.Style,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onNavigateToGame(TaskType.SCRATCH) },
-                    )
-                    GameShortcutCard(
-                        title = "স্পিন হুইল",
-                        subtitle = "$spinReward পর্যন্ত",
-                        icon = Icons.Rounded.Casino,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onNavigateToGame(TaskType.SPIN) },
-                    )
-                }
-            }
-        }
-
-        // Recent Activity
-        item {
-            Text(
-                text = "সাম্প্রতিক আয়",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-            )
-        }
-        if (recentLogs.isEmpty()) {
-            item {
-                EmptyStateCard(
-                    icon = Icons.Rounded.History,
-                    title = "এখনো কোনো টাস্ক সম্পন্ন হয়নি",
-                    subtitle = "উপরের PR.SOCIAL টাস্ক বা গেম খেলে কয়েন জমানো শুরু করুন।",
-                )
-            }
-        } else {
-            items(recentLogs.take(5), key = { it.id }) { log ->
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp),
-                        )
                         Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column {
                             Text(
-                                text = log.resolvedTaskType().label,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
+                                text = strings.dailyCheckIn,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
                             )
                             Text(
-                                text = AppConstants.formatDateTime(log.createdAt?.toDate()),
-                                style = MaterialTheme.typography.bodySmall,
+                                text = if (checkedInToday) {
+                                    "${strings.checkInNextIn} ${AppConstants.formatCountdown(state.nextCheckInRemainingSec)}"
+                                } else {
+                                    strings.checkInReady
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        CoinPill(coins = log.userCoins.toLong(), prefix = "+")
+                    }
+                    CoinPill("+$checkInUserCoins")
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    StatusChip(text = strings.serverTimeProtected, color = CyberCyan)
+                    Button(
+                        onClick = onClaimCheckIn,
+                        enabled = !checkedInToday && !state.isBusy,
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                        modifier = Modifier.height(48.dp).testTag("daily_checkin_btn"),
+                    ) {
+                        Icon(
+                            imageVector = if (checkedInToday) Icons.Filled.Schedule else Icons.Filled.CheckCircle,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (checkedInToday) strings.checkInDone else strings.checkInClaimBtn)
                     }
                 }
             }
         }
-        item { Spacer(Modifier.height(8.dp)) }
+
+        // Announcement Banner
+        if (cfg.notice.isNotBlank()) {
+            item {
+                GlassCard(
+                    accentBorder = CyberCyan.copy(alpha = 0.45f),
+                    contentPadding = PaddingValues(14.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.Top) {
+                        Icon(Icons.Filled.Campaign, contentDescription = null, tint = CyberCyan, modifier = Modifier.size(22.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text(strings.noticeTitle, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = CyberCyan)
+                            Spacer(Modifier.height(2.dp))
+                            Text(cfg.notice, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Quick Games 2x2 Grid with Per-Game Remaining Limits
+        item {
+            SectionHeader(title = strings.quickGames)
+        }
+        item {
+            val cUsed = user?.usedTodayFor(TaskType.CAPTCHA, todayUtc) ?: 0L
+            val qUsed = user?.usedTodayFor(TaskType.QUIZ, todayUtc) ?: 0L
+            val scUsed = user?.usedTodayFor(TaskType.SCRATCH, todayUtc) ?: 0L
+            val spUsed = user?.usedTodayFor(TaskType.SPIN, todayUtc) ?: 0L
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    QuickGameTile(
+                        title = strings.gameCaptcha,
+                        icon = Icons.Filled.Keyboard,
+                        accent = ElectricEmerald,
+                        used = cUsed,
+                        limit = cfg.captchaDailyLimit,
+                        reward = "+${ProfitCalculator.calculate(cfg.captchaCoins, cfg.ownerMarginPercent).userCoins}",
+                        onClick = { onNavigateToGames(0) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    QuickGameTile(
+                        title = strings.gameQuiz,
+                        icon = Icons.Filled.Calculate,
+                        accent = CyberCyan,
+                        used = qUsed,
+                        limit = cfg.quizDailyLimit,
+                        reward = "+${ProfitCalculator.calculate(cfg.quizCoins, cfg.ownerMarginPercent).userCoins}",
+                        onClick = { onNavigateToGames(1) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    QuickGameTile(
+                        title = strings.gameScratch,
+                        icon = Icons.Filled.CardGiftcard,
+                        accent = AmberGold,
+                        used = scUsed,
+                        limit = cfg.scratchDailyLimit,
+                        reward = "+${ProfitCalculator.calculate(cfg.scratchMinCoins, cfg.ownerMarginPercent).userCoins}-${ProfitCalculator.calculate(cfg.scratchMaxCoins, cfg.ownerMarginPercent).userCoins}",
+                        onClick = { onNavigateToGames(2) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    QuickGameTile(
+                        title = strings.gameSpin,
+                        icon = Icons.Filled.Casino,
+                        accent = RoyalIndigo,
+                        used = spUsed,
+                        limit = cfg.spinDailyLimit,
+                        reward = "${(cfg.spinDailyLimit - spUsed).coerceAtLeast(0L)} left",
+                        onClick = { onNavigateToGames(3) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
+        // Recent Earnings
+        item {
+            SectionHeader(title = strings.recentEarnings)
+        }
+        if (state.taskLogs.isEmpty()) {
+            item {
+                EmptyStateCard(Icons.Filled.TrendingUp, strings.noEarningsYet)
+            }
+        } else {
+            items(state.taskLogs.take(6), key = { it.id }) { log ->
+                GlassCard(cornerRadius = 16.dp, contentPadding = PaddingValues(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column {
+                            Text(log.taskType, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = AppConstants.formatDateTime(log.createdAt?.toDate()),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        CoinPill("+${log.userCoins}")
+                    }
+                }
+            }
+        }
+        item { Spacer(Modifier.height(12.dp)) }
     }
 }
 
 @Composable
-private fun GameShortcutCard(
-    title: String,
-    subtitle: String,
+private fun HeroMiniStat(
     icon: ImageVector,
+    label: String,
+    value: String,
     modifier: Modifier = Modifier,
-    onClick: () -> Unit,
 ) {
-    Card(
-        modifier = modifier.clickable(onClick = onClick),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.White.copy(alpha = 0.14f))
+            .padding(vertical = 8.dp, horizontal = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.height(2.dp))
+        Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.8f), maxLines = 1)
+    }
+}
+
+@Composable
+private fun QuickGameTile(
+    title: String,
+    icon: ImageVector,
+    accent: Color,
+    used: Long,
+    limit: Long,
+    reward: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val left = (limit - used).coerceAtLeast(0L)
+    GlassCard(
+        modifier = modifier,
+        cornerRadius = 18.dp,
+        contentPadding = PaddingValues(14.dp),
+        accentBorder = accent.copy(alpha = 0.4f),
+        onClick = onClick,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Box(
                 modifier = Modifier
                     .size(40.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                    .background(accent.copy(alpha = 0.18f)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = title,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(22.dp),
-                )
+                Icon(icon, contentDescription = title, tint = accent, modifier = Modifier.size(22.dp))
             }
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            StatusChip(text = "$left/$limit", color = if (left > 0) accent else RoseError)
         }
+        Spacer(Modifier.height(10.dp))
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(reward, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

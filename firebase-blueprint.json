@@ -2,42 +2,48 @@
   "entities": {
     "AppConfig": {
       "title": "AppConfig",
-      "description": "Global owner-controlled configuration for rewards, profit margin, ad network, and payouts.",
+      "description": "Global owner-controlled config for rewards, per-game limits, version control, security checks, dynamic withdraw options, and ad network.",
       "type": "object",
       "properties": {
-        "appName": { "type": "string", "description": "Display brand name" },
-        "notice": { "type": "string", "description": "Home banner notice from owner" },
-        "maintenance": { "type": "boolean", "description": "Maintenance lock toggle" },
-        "ownerMarginPercent": { "type": "integer", "description": "Percentage kept by owner before user coin payout (0-90)" },
-        "coinsPerUsd": { "type": "integer", "description": "Coins equivalent to 1 USD" },
-        "usdToBdtRate": { "type": "integer", "description": "BDT exchange rate per 1 USD" },
-        "prSocialBaseCoins": { "type": "integer", "description": "Default gross coins per PR.SOCIAL task before owner margin" },
-        "captchaCoins": { "type": "integer", "description": "Coins per completed captcha" },
-        "quizCoins": { "type": "integer", "description": "Coins per correct math quiz" },
-        "scratchMinCoins": { "type": "integer", "description": "Minimum scratch card reward" },
-        "scratchMaxCoins": { "type": "integer", "description": "Maximum scratch card reward" },
-        "spinRewards": { "type": "array", "description": "Up to 12 wheel reward integers" },
-        "dailyCheckInCoins": { "type": "integer", "description": "Daily check-in base coins" },
-        "referralBonusCoins": { "type": "integer", "description": "Referral bonus coins" },
-        "dailyTaskLimit": { "type": "integer", "description": "Maximum daily game/captcha tasks per user" },
-        "cooldownSeconds": { "type": "integer", "description": "Cooldown between rewarded tasks" },
-        "minWithdrawCoins": { "type": "integer", "description": "Minimum coins required to request withdrawal" },
+        "appName": { "type": "string" },
+        "notice": { "type": "string" },
+        "maintenance": { "type": "boolean" },
+        "maintenanceMessage": { "type": "string" },
+        "minRequiredVersionCode": { "type": "integer" },
+        "latestVersionCode": { "type": "integer" },
+        "latestVersionName": { "type": "string" },
+        "updateUrl": { "type": "string" },
+        "updateMessage": { "type": "string" },
+        "ownerMarginPercent": { "type": "integer" },
+        "coinsPerUsd": { "type": "integer" },
+        "usdToBdtRate": { "type": "integer" },
+        "captchaCoins": { "type": "integer" },
+        "quizCoins": { "type": "integer" },
+        "scratchMinCoins": { "type": "integer" },
+        "scratchMaxCoins": { "type": "integer" },
+        "spinRewards": { "type": "array" },
+        "dailyCheckInCoins": { "type": "integer" },
+        "referralBonusCoins": { "type": "integer" },
+        "captchaDailyLimit": { "type": "integer" },
+        "quizDailyLimit": { "type": "integer" },
+        "scratchDailyLimit": { "type": "integer" },
+        "spinDailyLimit": { "type": "integer" },
+        "cooldownSeconds": { "type": "integer" },
+        "minWithdrawCoins": { "type": "integer" },
+        "withdrawOptions": { "type": "array" },
         "adNetwork": { "type": "string", "enum": ["TEST", "ADMOB", "UNITY", "APPLOVIN", "STARTIO"] },
-        "adAppId": { "type": "string", "description": "Ad network App ID" },
-        "adRewardedUnitId": { "type": "string", "description": "Rewarded ad unit/placement ID" },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" }
-      },
-      "required": [
-        "appName", "notice", "maintenance", "ownerMarginPercent", "coinsPerUsd",
-        "usdToBdtRate", "prSocialBaseCoins", "captchaCoins", "quizCoins",
-        "scratchMinCoins", "scratchMaxCoins", "spinRewards", "dailyCheckInCoins",
-        "referralBonusCoins", "dailyTaskLimit", "cooldownSeconds", "minWithdrawCoins",
-        "adNetwork", "adAppId", "adRewardedUnitId", "updatedAt"
-      ]
+        "adAppId": { "type": "string" },
+        "adRewardedUnitId": { "type": "string" },
+        "securityEnforceVpn": { "type": "boolean" },
+        "securityEnforceAdBlock": { "type": "boolean" },
+        "securityEnforceRoot": { "type": "boolean" },
+        "securityEnforceMod": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      }
     },
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Authenticated earner account isolated per UID with PII protected.",
+      "description": "User account with server-time daily check-in, per-game counters, and saved withdraw addresses.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
@@ -45,70 +51,102 @@
         "email": { "type": "string" },
         "referralCode": { "type": "string" },
         "referredBy": { "type": "string" },
-        "socialUsername": { "type": "string" },
         "coins": { "type": "integer" },
         "totalEarned": { "type": "integer" },
-        "todayTasks": { "type": "integer" },
+        "captchaToday": { "type": "integer" },
+        "quizToday": { "type": "integer" },
+        "scratchToday": { "type": "integer" },
+        "spinToday": { "type": "integer" },
         "todayDate": { "type": "string" },
         "streakDays": { "type": "integer" },
-        "lastCheckInDate": { "type": "string" },
+        "lastCheckInAt": { "type": "string", "format": "date-time" },
         "referralCount": { "type": "integer" },
+        "savedAccounts": { "type": "object" },
         "banned": { "type": "boolean" },
         "riskFlag": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" },
         "lastTaskAt": { "type": "string", "format": "date-time" }
-      },
-      "required": [
-        "userId", "displayName", "email", "referralCode", "coins", "totalEarned",
-        "todayTasks", "todayDate", "streakDays", "referralCount", "banned", "riskFlag",
-        "createdAt", "updatedAt"
-      ]
+      }
     },
     "TaskLog": {
       "title": "TaskLog",
-      "description": "Immutable task completion & profit-split ledger entry under a user.",
+      "description": "Immutable reward ledger entry under user.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
-        "taskType": { "type": "string", "enum": ["PR_SOCIAL", "CAPTCHA", "QUIZ", "SCRATCH", "SPIN", "CHECK_IN"] },
-        "referenceId": { "type": "string", "description": "PR.SOCIAL orderId or generated task token" },
+        "taskType": { "type": "string" },
+        "referenceId": { "type": "string" },
         "grossCoins": { "type": "integer" },
         "ownerMarginPercent": { "type": "integer" },
         "ownerProfitCoins": { "type": "integer" },
         "userCoins": { "type": "integer" },
         "adVerified": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" }
-      },
-      "required": [
-        "userId", "taskType", "referenceId", "grossCoins", "ownerMarginPercent",
-        "ownerProfitCoins", "userCoins", "adVerified", "createdAt"
-      ]
+      }
     },
     "WithdrawRequest": {
       "title": "WithdrawRequest",
-      "description": "Payout request supporting bKash, Nagad, and USDT only (no PayPal).",
+      "description": "Dynamic coin/network payout request (bKash, Nagad, or admin-defined crypto coins & networks).",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
         "userName": { "type": "string" },
         "userEmail": { "type": "string" },
-        "method": { "type": "string", "enum": ["BKASH", "NAGAD", "USDT"] },
+        "optionId": { "type": "string" },
+        "method": { "type": "string" },
+        "network": { "type": "string" },
         "accountDetails": { "type": "string" },
         "coins": { "type": "integer" },
         "fiatAmount": { "type": "number" },
-        "currency": { "type": "string", "enum": ["BDT", "USDT"] },
+        "currency": { "type": "string" },
         "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
         "ownerNote": { "type": "string" },
         "riskFlag": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" },
         "processedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": [
-        "userId", "userName", "userEmail", "method", "accountDetails", "coins",
-        "fiatAmount", "currency", "status", "riskFlag", "createdAt", "updatedAt"
-      ]
+      }
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "Global, individual user, or owner alert notification.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "category": { "type": "string" },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Non-live support ticket between user and owner admin.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "category": { "type": "string" },
+        "subject": { "type": "string" },
+        "lastMessage": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "REPLIED", "CLOSED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "TicketMessage": {
+      "title": "TicketMessage",
+      "description": "Message inside a support ticket.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "senderRole": { "type": "string", "enum": ["USER", "ADMIN"] },
+        "senderName": { "type": "string" },
+        "body": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      }
     },
     "AuditLog": {
       "title": "AuditLog",
@@ -120,30 +158,19 @@
         "targetId": { "type": "string" },
         "details": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["actorEmail", "action", "targetId", "details", "createdAt"]
+      }
     }
   },
   "firestore": {
-    "/appConfig/{configId}": {
-      "schema": { "$ref": "#/entities/AppConfig" },
-      "description": "Public readable, owner-only writable global app configuration."
-    },
-    "/users/{userId}": {
-      "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Per-user account document (PII isolated to owner UID and app owner)."
-    },
-    "/users/{userId}/taskLogs/{logId}": {
-      "schema": { "$ref": "#/entities/TaskLog" },
-      "description": "Immutable earning & profit-split logs; PR.SOCIAL uses pr_<orderId> to block duplicates."
-    },
-    "/withdrawRequests/{reqId}": {
-      "schema": { "$ref": "#/entities/WithdrawRequest" },
-      "description": "bKash, Nagad, and USDT payout requests with terminal state locking."
-    },
-    "/auditLogs/{eventId}": {
-      "schema": { "$ref": "#/entities/AuditLog" },
-      "description": "Immutable owner administrative action log."
-    }
+    "/appConfig/{configId}": { "schema": { "$ref": "#/entities/AppConfig" }, "description": "Global config." },
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "User profiles." },
+    "/users/{userId}/taskLogs/{logId}": { "schema": { "$ref": "#/entities/TaskLog" }, "description": "Immutable task logs." },
+    "/users/{userId}/notifications/{notifId}": { "schema": { "$ref": "#/entities/NotificationItem" }, "description": "Individual user notifications." },
+    "/globalNotifications/{notifId}": { "schema": { "$ref": "#/entities/NotificationItem" }, "description": "Global broadcast notifications." },
+    "/ownerNotifications/{notifId}": { "schema": { "$ref": "#/entities/NotificationItem" }, "description": "Owner alert inbox." },
+    "/withdrawRequests/{reqId}": { "schema": { "$ref": "#/entities/WithdrawRequest" }, "description": "Withdraw requests." },
+    "/supportTickets/{ticketId}": { "schema": { "$ref": "#/entities/SupportTicket" }, "description": "Support tickets." },
+    "/supportTickets/{ticketId}/messages/{msgId}": { "schema": { "$ref": "#/entities/TicketMessage" }, "description": "Ticket messages." },
+    "/auditLogs/{eventId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Immutable owner audit logs." }
   }
 }

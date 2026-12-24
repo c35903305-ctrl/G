@@ -1,30 +1,26 @@
 package com.example.core
 
-import com.example.data.model.AppConfig
 import kotlin.math.floor
-import kotlin.math.max
-import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 data class ProfitSplit(
-    val grossCoins: Int,
-    val ownerMarginPercent: Int,
-    val ownerProfitCoins: Int,
-    val userCoins: Int,
+    val grossCoins: Long,
+    val ownerMarginPercent: Long,
+    val ownerProfitCoins: Long,
+    val userCoins: Long,
 )
 
 object ProfitCalculator {
     /**
-     * Always calculates owner profit FIRST before crediting user coins.
-     * Example: grossCoins = 25, ownerMarginPercent = 40%
-     *  -> userCoins = floor(25 * 60 / 100) = 15
-     *  -> ownerProfitCoins = 25 - 15 = 10
+     * Computes owner profit share FIRST before crediting any coins to the user.
+     * userCoins = floor(grossCoins * (100 - margin) / 100), clamped to at least 1 when gross >= 1.
      */
-    fun computeSplit(grossCoins: Int, ownerMarginPercent: Int): ProfitSplit {
-        val safeGross = max(1, grossCoins)
-        val safeMargin = ownerMarginPercent.coerceIn(0, 90)
-        val rawUser = floor(safeGross * (100 - safeMargin) / 100.0).toInt()
-        val userCoins = max(1, rawUser)
-        val ownerProfit = max(0, safeGross - userCoins)
+    fun calculate(grossCoins: Long, ownerMarginPercent: Long): ProfitSplit {
+        val safeGross = grossCoins.coerceAtLeast(1L)
+        val safeMargin = ownerMarginPercent.coerceIn(0L, 90L)
+        val rawUser = floor(safeGross * ((100L - safeMargin) / 100.0)).toLong()
+        val userCoins = rawUser.coerceIn(1L, safeGross)
+        val ownerProfit = (safeGross - userCoins).coerceAtLeast(0L)
         return ProfitSplit(
             grossCoins = safeGross,
             ownerMarginPercent = safeMargin,
@@ -33,24 +29,21 @@ object ProfitCalculator {
         )
     }
 
-    /**
-     * Converts a PR.SOCIAL order's reported payout amount (e.g. USD/RUB/unit price if provided)
-     * into gross coins using owner-configured coinsPerUsd, falling back to prSocialBaseCoins.
-     */
-    fun grossCoinsFromPrSocialPrice(priceUsd: Double?, config: AppConfig): Int {
-        if (priceUsd == null || priceUsd <= 0.0) {
-            return config.prSocialBaseCoins.coerceIn(1, 5000)
-        }
-        val converted = (priceUsd * config.coinsPerUsd).roundToInt()
-        return converted.coerceIn(1, 5000)
+    fun coinsToUsd(coins: Long, coinsPerUsd: Long): Double {
+        if (coinsPerUsd <= 0L) return 0.0
+        return coins.toDouble() / coinsPerUsd.toDouble()
     }
 
-    fun coinsToUsd(coins: Long, config: AppConfig): Double {
-        if (config.coinsPerUsd <= 0) return 0.0
-        return coins.toDouble() / config.coinsPerUsd.toDouble()
+    fun coinsToBdt(coins: Long, coinsPerUsd: Long, usdtToBdtRate: Double): Double {
+        val safeRate = if (usdtToBdtRate > 1.0) usdtToBdtRate else 120.0
+        return coinsToUsd(coins, coinsPerUsd) * safeRate
     }
 
-    fun coinsToBdt(coins: Long, config: AppConfig): Double {
-        return coinsToUsd(coins, config) * config.usdToBdtRate.toDouble()
+    fun round2(value: Double): Double {
+        return (value * 100.0).roundToLong() / 100.0
+    }
+
+    fun round4(value: Double): Double {
+        return (value * 10000.0).roundToLong() / 10000.0
     }
 }

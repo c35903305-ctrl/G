@@ -1,0 +1,76 @@
+{
+  "project_info": {
+    "project_number": "999872159725",
+    "project_id": "gen-lang-client-0371032936",
+    "storage_bucket": "gen-lang-client-0371032936.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:999872159725:android:40d896efb84b4ac00f11e4",
+        "android_client_info": {
+          "package_name": "com.aistudio.coinmint.admin"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "999872159725-t2233g6c5mrtadh5lqrpj1k9shbv1jms.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCi4RuiYRzSJ4vSJB1IrV9JRCHOD525i50"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "999872159725-t2233g6c5mrtadh5lqrpj1k9shbv1jms.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:999872159725:android:ff0c8a6298a3594d0f11e4",
+        "android_client_info": {
+          "package_name": "com.aistudio.coinmint.qxrkmz"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "999872159725-qbgeqj2rsqr0jkeg0ab206nrr4adtlns.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.coinmint.qxrkmz",
+            "certificate_hash": "d523de7f2c9890cd3945d8b528b61206092aa4e3"
+          }
+        },
+        {
+          "client_id": "999872159725-t2233g6c5mrtadh5lqrpj1k9shbv1jms.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCi4RuiYRzSJ4vSJB1IrV9JRCHOD525i50"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "999872159725-t2233g6c5mrtadh5lqrpj1k9shbv1jms.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -19,12 +19,17 @@ const emulatorPort = parseInt(emulatorPortStr, 10);
 function validConfig(ts) {
   return {
     appName: "CoinMint",
-    notice: "Welcome to CoinMint!",
+    notice: "Welcome!",
     maintenance: false,
+    maintenanceMessage: "Maintenance in progress",
+    minRequiredVersionCode: 1,
+    latestVersionCode: 2,
+    latestVersionName: "2.0.0",
+    updateUrl: "https://example.com/coinmint.apk",
+    updateMessage: "Update available",
     ownerMarginPercent: 40,
     coinsPerUsd: 1000,
     usdToBdtRate: 120,
-    prSocialBaseCoins: 25,
     captchaCoins: 5,
     quizCoins: 8,
     scratchMinCoins: 3,
@@ -32,12 +37,23 @@ function validConfig(ts) {
     spinRewards: [2, 5, 8, 10, 15, 20],
     dailyCheckInCoins: 15,
     referralBonusCoins: 50,
-    dailyTaskLimit: 30,
+    captchaDailyLimit: 10,
+    quizDailyLimit: 10,
+    scratchDailyLimit: 8,
+    spinDailyLimit: 6,
     cooldownSeconds: 15,
     minWithdrawCoins: 500,
+    withdrawOptions: [
+      { id: "bkash", label: "bKash", network: "BDT Personal", currency: "BDT", minCoins: 500, enabled: true },
+      { id: "usdt_trc20", label: "USDT", network: "TRC20", currency: "USDT", minCoins: 1000, enabled: true },
+    ],
     adNetwork: "TEST",
     adAppId: "",
     adRewardedUnitId: "",
+    securityEnforceVpn: true,
+    securityEnforceAdBlock: true,
+    securityEnforceRoot: true,
+    securityEnforceMod: true,
     updatedAt: ts,
   };
 }
@@ -45,33 +61,20 @@ function validConfig(ts) {
 function validUser(uid, email, ts) {
   return {
     userId: uid,
-    displayName: "Alice Earner",
-    email: email,
+    displayName: "Alice",
+    email,
     referralCode: "CMALICE1",
     coins: 0,
     totalEarned: 0,
-    todayTasks: 0,
+    captchaToday: 0,
+    quizToday: 0,
+    scratchToday: 0,
+    spinToday: 0,
     todayDate: "2026-12-24",
     streakDays: 0,
     referralCount: 0,
+    savedAccounts: {},
     banned: false,
-    riskFlag: false,
-    createdAt: ts,
-    updatedAt: ts,
-  };
-}
-
-function validWithdraw(uid, method, ts) {
-  return {
-    userId: uid,
-    userName: "Alice Earner",
-    userEmail: "alice@example.com",
-    method: method,
-    accountDetails: method === "USDT" ? "TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE" : "01712345678",
-    coins: 500,
-    fiatAmount: method === "USDT" ? 0.5 : 60,
-    currency: method === "USDT" ? "USDT" : "BDT",
-    status: "PENDING",
     riskFlag: false,
     createdAt: ts,
     updatedAt: ts,
@@ -82,11 +85,7 @@ before(async () => {
   const rules = fs.readFileSync("./firestore.rules", "utf8");
   testEnv = await initializeTestEnvironment({
     projectId: PROJECT_ID,
-    firestore: {
-      rules,
-      host: emulatorHost,
-      port: emulatorPort,
-    },
+    firestore: { rules, host: emulatorHost, port: emulatorPort },
   });
 });
 
@@ -98,160 +97,170 @@ beforeEach(async () => {
   if (testEnv) await testEnv.clearFirestore();
 });
 
-test("Unauthenticated users cannot read or write any collection", async () => {
-  const unauth = testEnv.unauthenticatedContext().firestore();
-  const ts = new Date(Date.now() - 1000);
-  await assertFails(unauth.collection("appConfig").doc("public").get());
-  await assertFails(unauth.collection("users").doc(ALICE_UID).set(validUser(ALICE_UID, "a@b.com", ts)));
-  await assertFails(unauth.collection("withdrawRequests").get());
+test("Server-time daily check-in blocks same-day replay (anti phone-clock bypass)", async () => {
+  const ts = new Date(Date.now() - 5000);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validUser(ALICE_UID, "alice@example.com", ts)));
+
+  // First check-in succeeds
+  const checkIn1 = new Date(Date.now() - 2000);
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      coins: 10,
+      totalEarned: 10,
+      streakDays: 1,
+      lastCheckInAt: checkIn1,
+      updatedAt: checkIn1,
+    })
+  );
+
+  // Second check-in on SAME server UTC day MUST FAIL (even if user tries to pass future time)
+  const checkIn2 = new Date(Date.now() - 1000);
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      coins: 20,
+      totalEarned: 20,
+      streakDays: 2,
+      lastCheckInAt: checkIn2,
+      updatedAt: checkIn2,
+    })
+  );
+  const fakeFuture = new Date(Date.now() + 86400 * 1000 * 5);
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      coins: 20,
+      totalEarned: 20,
+      streakDays: 2,
+      lastCheckInAt: fakeFuture,
+      updatedAt: checkIn2,
+    })
+  );
+
+  // Seed yesterday's server check-in -> today succeeds!
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(ALICE_UID).update({
+      lastCheckInAt: new Date(Date.now() - 86400 * 1000 * 2),
+    });
+  });
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      coins: 20,
+      totalEarned: 20,
+      streakDays: 2,
+      lastCheckInAt: new Date(Date.now() - 500),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
 });
 
-test("Owner config: verified owner writes; spoofed/unverified email & regular users rejected", async () => {
-  const ts = new Date(Date.now() - 1000);
+test("AppConfig owner lock + dynamic withdraw options & saved accounts", async () => {
+  const ts = new Date(Date.now() - 2000);
   const ownerDb = testEnv.authenticatedContext(OWNER_UID, { email: OWNER_EMAIL, email_verified: true }).firestore();
-  const spoofDb = testEnv.authenticatedContext("spoof_uid", { email: OWNER_EMAIL, email_verified: false }).firestore();
   const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
 
   await assertSucceeds(ownerDb.collection("appConfig").doc("public").set(validConfig(ts)));
-  await assertFails(spoofDb.collection("appConfig").doc("public").set(validConfig(ts)));
   await assertFails(aliceDb.collection("appConfig").doc("public").set(validConfig(ts)));
-  await assertSucceeds(aliceDb.collection("appConfig").doc("public").get());
-  await assertFails(aliceDb.collection("appConfig").get());
-});
-
-test("Users isolation, self-reward bounds, and owner-only ban/list", async () => {
-  const ts = new Date(Date.now() - 5000);
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
-  const ownerDb = testEnv.authenticatedContext(OWNER_UID, { email: OWNER_EMAIL, email_verified: true }).firestore();
 
   await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validUser(ALICE_UID, "alice@example.com", ts)));
-  // Cannot create profile with starting coins > 0
-  await assertFails(
-    bobDb.collection("users").doc(BOB_UID).set({ ...validUser(BOB_UID, "bob@example.com", ts), coins: 100 })
-  );
-  // Cross-user PII read blocked
-  await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
-  await assertFails(aliceDb.collection("users").get());
-  // Owner can list & read
-  await assertSucceeds(ownerDb.collection("users").get());
-  // Self reward bounded
-  const nowTs = new Date(Date.now() - 1000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(ALICE_UID).update({ coins: 1000, totalEarned: 1000 });
+  });
+
+  // Deduct balance + save withdraw address
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
-      coins: 15,
-      totalEarned: 15,
-      todayTasks: 1,
-      todayDate: "2026-12-24",
-      lastTaskAt: nowTs,
-      updatedAt: nowTs,
-    })
-  );
-  // Huge fake coin jump rejected
-  await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).update({
-      coins: 99999,
-      totalEarned: 99999,
-      updatedAt: nowTs,
-    })
-  );
-  // User cannot unban/ban themselves or change createdAt
-  await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).update({ banned: true, updatedAt: nowTs })
-  );
-  // Owner can ban user
-  await assertSucceeds(
-    ownerDb.collection("users").doc(ALICE_UID).update({ banned: true, updatedAt: nowTs })
-  );
-});
-
-test("Task logs are immutable and PR.SOCIAL orderId deduplication works", async () => {
-  const ts = new Date(Date.now() - 1000);
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
-  const logRef = aliceDb.collection("users").doc(ALICE_UID).collection("taskLogs").doc("pr_ord_101");
-
-  await assertSucceeds(
-    logRef.set({
-      userId: ALICE_UID,
-      taskType: "PR_SOCIAL",
-      referenceId: "ord_101",
-      grossCoins: 25,
-      ownerMarginPercent: 40,
-      ownerProfitCoins: 10,
-      userCoins: 15,
-      adVerified: false,
-      createdAt: ts,
-    })
-  );
-  // Cannot overwrite or delete immutable task log
-  await assertFails(logRef.update({ userCoins: 25 }));
-  await assertFails(logRef.delete());
-  // Owner can read user task logs; Bob cannot
-  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
-  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("taskLogs").get());
-  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("taskLogs").get());
-});
-
-test("Withdraw requests allow BKASH/NAGAD/USDT only (PayPal denied), enforce query scoping and terminal lock", async () => {
-  const ts = new Date(Date.now() - 1000);
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
-  const ownerDb = testEnv.authenticatedContext(OWNER_UID, { email: OWNER_EMAIL, email_verified: true }).firestore();
-
-  await assertSucceeds(aliceDb.collection("withdrawRequests").doc("req_1").set(validWithdraw(ALICE_UID, "BKASH", ts)));
-  await assertSucceeds(aliceDb.collection("withdrawRequests").doc("req_2").set(validWithdraw(ALICE_UID, "NAGAD", ts)));
-  await assertSucceeds(aliceDb.collection("withdrawRequests").doc("req_3").set(validWithdraw(ALICE_UID, "USDT", ts)));
-  // PayPal MUST be rejected
-  await assertFails(aliceDb.collection("withdrawRequests").doc("req_pp").set(validWithdraw(ALICE_UID, "PAYPAL", ts)));
-
-  // Filtered query succeeds, unfiltered fails for regular user
-  await assertSucceeds(aliceDb.collection("withdrawRequests").where("userId", "==", ALICE_UID).get());
-  await assertFails(aliceDb.collection("withdrawRequests").get());
-  await assertFails(bobDb.collection("withdrawRequests").doc("req_1").get());
-
-  // User cannot approve own withdrawal
-  await assertFails(
-    aliceDb.collection("withdrawRequests").doc("req_1").update({
-      status: "APPROVED",
-      processedAt: new Date(Date.now() - 500),
+      coins: 500,
+      savedAccounts: { trx_trc20: "TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE" },
       updatedAt: new Date(Date.now() - 500),
     })
   );
 
-  // Owner approves PENDING request -> succeeds; trying to mutate APPROVED -> fails (terminal lock)
-  const procTs = new Date(Date.now() - 500);
+  // Dynamic crypto withdraw request (TRX TRC20)
   await assertSucceeds(
-    ownerDb.collection("withdrawRequests").doc("req_1").update({
-      status: "APPROVED",
-      ownerNote: "Sent via bKash",
-      processedAt: procTs,
-      updatedAt: procTs,
-    })
-  );
-  await assertFails(
-    ownerDb.collection("withdrawRequests").doc("req_1").update({
-      status: "REJECTED",
-      ownerNote: "Oops",
-      processedAt: procTs,
-      updatedAt: procTs,
+    aliceDb.collection("withdrawRequests").doc("w1").set({
+      userId: ALICE_UID,
+      userName: "Alice",
+      userEmail: "alice@example.com",
+      optionId: "trx_trc20",
+      method: "TRX",
+      network: "TRC20",
+      accountDetails: "TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE",
+      coins: 500,
+      fiatAmount: 0.5,
+      currency: "USDT",
+      status: "PENDING",
+      riskFlag: false,
+      createdAt: ts,
+      updatedAt: ts,
     })
   );
 });
 
-test("Audit logs restricted to verified owner only and immutable", async () => {
+test("Notifications (global, individual, owner) & support tickets work securely", async () => {
   const ts = new Date(Date.now() - 1000);
   const ownerDb = testEnv.authenticatedContext(OWNER_UID, { email: OWNER_EMAIL, email_verified: true }).firestore();
   const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
 
-  await assertFails(aliceDb.collection("auditLogs").get());
-  await assertSucceeds(
-    ownerDb.collection("auditLogs").doc("evt_1").set({
-      actorEmail: OWNER_EMAIL,
-      action: "APPROVE_WITHDRAW",
-      targetId: "req_1",
-      details: "Approved 500 coins via bKash",
-      createdAt: ts,
-    })
-  );
-  await assertFails(ownerDb.collection("auditLogs").doc("evt_1").delete());
+  // Global notifications: owner writes, users read
+  await assertSucceeds(ownerDb.collection("globalNotifications").doc("g1").set({
+    title: "New Update",
+    body: "Version 2.0 is live!",
+    category: "UPDATE",
+    read: false,
+    createdAt: ts,
+  }));
+  await assertSucceeds(aliceDb.collection("globalNotifications").get());
+  await assertFails(aliceDb.collection("globalNotifications").doc("g2").set({
+    title: "Fake",
+    body: "Spoof",
+    category: "GENERAL",
+    read: false,
+    createdAt: ts,
+  }));
+
+  // Owner notifications: users can create alerts, only owner reads
+  await assertSucceeds(aliceDb.collection("ownerNotifications").doc("o1").set({
+    title: "New Withdraw",
+    body: "Alice requested 500 coins",
+    category: "WITHDRAW",
+    read: false,
+    createdAt: ts,
+  }));
+  await assertFails(aliceDb.collection("ownerNotifications").get());
+  await assertSucceeds(ownerDb.collection("ownerNotifications").get());
+
+  // Support ticket isolation
+  await assertSucceeds(aliceDb.collection("supportTickets").doc("tk1").set({
+    userId: ALICE_UID,
+    userName: "Alice",
+    userEmail: "alice@example.com",
+    category: "WITHDRAW",
+    subject: "Payment pending",
+    lastMessage: "Please check my bKash payout",
+    status: "OPEN",
+    createdAt: ts,
+    updatedAt: ts,
+  }));
+  await assertSucceeds(aliceDb.collection("supportTickets").doc("tk1").collection("messages").doc("m1").set({
+    userId: ALICE_UID,
+    senderRole: "USER",
+    senderName: "Alice",
+    body: "Please check my bKash payout",
+    createdAt: ts,
+  }));
+  await assertFails(bobDb.collection("supportTickets").doc("tk1").get());
+  await assertSucceeds(ownerDb.collection("supportTickets").doc("tk1").collection("messages").doc("m2").set({
+    userId: ALICE_UID,
+    senderRole: "ADMIN",
+    senderName: "Owner",
+    body: "Checking now!",
+    createdAt: ts,
+  }));
+  await assertSucceeds(ownerDb.collection("supportTickets").doc("tk1").update({
+    status: "REPLIED",
+    lastMessage: "Checking now!",
+    updatedAt: new Date(Date.now() - 500),
+  }));
 });

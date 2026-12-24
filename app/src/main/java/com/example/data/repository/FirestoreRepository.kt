@@ -5,663 +5,859 @@ import com.example.R
 import com.example.core.AppConstants
 import com.example.core.OperationType
 import com.example.core.ProfitCalculator
-import com.example.core.ProfitSplit
+import com.example.core.ServerTimeProvider
 import com.example.core.handleFirestoreError
 import com.example.data.model.AppConfig
 import com.example.data.model.AuditLog
+import com.example.data.model.NotificationCategory
+import com.example.data.model.NotificationItem
+import com.example.data.model.SupportTicket
 import com.example.data.model.TaskLog
 import com.example.data.model.TaskType
+import com.example.data.model.TicketCategory
+import com.example.data.model.TicketMessage
+import com.example.data.model.TicketStatus
 import com.example.data.model.UserProfile
-import com.example.data.model.WithdrawMethod
+import com.example.data.model.WithdrawOption
 import com.example.data.model.WithdrawRequest
 import com.example.data.model.WithdrawStatus
 import com.google.firebase.Firebase
-import com.google.firebase.Timestamp
-import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
-import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
-import java.util.Locale
+import java.util.UUID
 
-class FirestoreRepository(private val db: FirebaseFirestore) {
+class FirestoreRepository(context: Context) {
+    private val appContext = context.applicationContext
+    private val db: FirebaseFirestore by lazy {
+        val dbId = appContext.getString(R.string.firestore_database_id)
+        FirebaseFirestore.getInstance(dbId)
+    }
 
-    // Always resolve the provisioned named database ID (NEVER parameterless Firebase.firestore)
-    constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
-    )
+    private val auth get() = Firebase.auth
 
-    private val auth = Firebase.auth
-
-    private fun requireUserId(): String =
-        auth.currentUser?.uid
-            ?: throw IllegalStateException("Google Sign-In required before accessing Firestore.")
+    fun currentUid(): String? = auth.currentUser?.uid
+    fun currentEmail(): String? = auth.currentUser?.email
 
     fun isCurrentUserOwner(): Boolean {
         val user = auth.currentUser ?: return false
         return user.email.equals(AppConstants.OWNER_EMAIL, ignoreCase = true) && user.isEmailVerified
     }
 
-    fun observeAppConfig(): Flow<AppConfig> = flow {
-        val uid = requireUserId()
-        val ref = db.collection(AppConstants.CONFIG_COLLECTION).document(AppConstants.CONFIG_DOC_ID)
-        emitAll(
-            ref.snapshots()
-                .map { snap ->
-                    if (!snap.exists()) AppConfig()
-                    else snap.toObject(AppConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        ?: AppConfig()
-                }
-                .catch { error ->
-                    val fsErr = error.findFirestoreError()
-                    if (fsErr == null && error is CancellationException) throw error
-                    if (auth.currentUser?.uid == uid) {
-                        handleFirestoreError(fsErr ?: error, OperationType.GET, ref.path)
-                    }
-                    emit(AppConfig())
-                }
-        )
+    private fun configRef() = db.collection(AppConstants.CONFIG_COLLECTION).document(AppConstants.CONFIG_DOC_ID)
+    private fun userRef(uid: String) = db.collection(AppConstants.USERS_COLLECTION).document(uid)
+
+    fun observeAppConfig(): Flow<AppConfig> = callbackFlow {
+        val registration = configRef().addSnapshotListener { snapshot, error ->
+            if (error != null) {
+                handleFirestoreError(error, OperationType.GET, "${AppConstants.CONFIG_COLLECTION}/${AppConstants.CONFIG_DOC_ID}")
+                trySend(AppConfig())
+                return@addSnapshotListener
+            }
+            val raw = snapshot?.data
+            val config = if (raw != null) AppConfig.fromRawMap(snapshot.id, raw) else AppConfig()
+            trySend(config)
+        }
+        awaitClose { registration.remove() }
     }
 
-    fun observeCurrentUser(uid: String): Flow<UserProfile?> = flow {
-        val ref = db.collection(AppConstants.USERS_COLLECTION).document(uid)
-        emitAll(
-            ref.snapshots()
-                .map { snap ->
-                    if (!snap.exists()) null
-                    else snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                }
-                .catch { error ->
-                    val fsErr = error.findFirestoreError()
-                    if (fsErr == null && error is CancellationException) throw error
-                    if (auth.currentUser?.uid == uid) {
-                        handleFirestoreError(fsErr ?: error, OperationType.GET, ref.path)
-                    }
-                    throw error
-                }
-        )
+    suspend fun saveAppConfig(config: AppConfig): Result<Unit> = runCatchingFirestore {
+        configRef().set(config.toMap()).await()
+        writeAuditLog("CONFIG_UPDATE", AppConstants.CONFIG_DOC_ID, "Margin=${config.ownerMarginPercent}%, Maint=${config.maintenance}, MinV=${config.minRequiredVersionCode}, Options=${config.withdrawOptions.size}")
     }
 
-    fun observeMyTaskLogs(uid: String): Flow<List<TaskLog>> = flow {
-        val path = "${AppConstants.USERS_COLLECTION}/$uid/${AppConstants.TASK_LOGS_SUBCOLLECTION}"
-        val query = db.collection(AppConstants.USERS_COLLECTION)
-            .document(uid)
-            .collection(AppConstants.TASK_LOGS_SUBCOLLECTION)
+    suspend fun ensureUserProfile(): Result<UserProfile> = runCatchingFirestore {
+        val user = auth.currentUser ?: error("Not signed in")
+        val uid = user.uid
+        val ref = userRef(uid)
+        val snap = ref.get().await()
+        if (snap.exists()) {
+            val existing = snap.toObject(UserProfile::class.java) ?: error("Profile parse failed")
+            return@runCatchingFirestore existing
+        }
+        val safeName = (user.displayName?.takeIf { it.isNotBlank() }
+            ?: user.email?.substringBefore("@")
+            ?: "Player").take(80)
+        val code = "CM" + uid.take(6).uppercase()
+        val data = hashMapOf<String, Any>(
+            "userId" to uid,
+            "displayName" to safeName,
+            "email" to (user.email ?: "").take(200),
+            "referralCode" to code,
+            "coins" to 0L,
+            "totalEarned" to 0L,
+            "captchaToday" to 0L,
+            "quizToday" to 0L,
+            "scratchToday" to 0L,
+            "spinToday" to 0L,
+            "todayDate" to ServerTimeProvider.todayUtcIso(),
+            "streakDays" to 0L,
+            "referralCount" to 0L,
+            "savedAccounts" to emptyMap<String, String>(),
+            "banned" to false,
+            "riskFlag" to false,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        ref.set(data).await()
+        ref.get().await().toObject(UserProfile::class.java) ?: UserProfile(id = uid, userId = uid, displayName = safeName, email = user.email.orEmpty(), referralCode = code)
+    }
+
+    fun observeUserProfile(uid: String): Flow<UserProfile?> = callbackFlow {
+        val reg = userRef(uid).addSnapshotListener { snap, error ->
+            if (error != null) {
+                handleFirestoreError(error, OperationType.GET, "${AppConstants.USERS_COLLECTION}/$uid")
+                trySend(null)
+                return@addSnapshotListener
+            }
+            val profile = snap?.toObject(UserProfile::class.java)
+            trySend(profile)
+        }
+        awaitClose { reg.remove() }
+    }
+
+    fun observeUserTaskLogs(uid: String, limitCount: Long = 20L): Flow<List<TaskLog>> = callbackFlow {
+        val reg = userRef(uid).collection(AppConstants.TASK_LOGS_SUBCOLLECTION)
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(limitCount)
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    handleFirestoreError(error, OperationType.LIST, "${AppConstants.USERS_COLLECTION}/$uid/taskLogs")
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.mapNotNull { it.toObject(TaskLog::class.java) }.orEmpty()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    fun observeMyWithdrawRequests(uid: String): Flow<List<WithdrawRequest>> = callbackFlow {
+        val reg = db.collection(AppConstants.WITHDRAW_COLLECTION)
+            .whereEqualTo("userId", uid)
+            .limit(50)
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    handleFirestoreError(error, OperationType.LIST, AppConstants.WITHDRAW_COLLECTION)
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val items = snap?.documents?.mapNotNull { it.toObject(WithdrawRequest::class.java) }
+                    .orEmpty()
+                    .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                trySend(items)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    fun observeGlobalNotifications(): Flow<List<NotificationItem>> = callbackFlow {
+        val reg = db.collection(AppConstants.GLOBAL_NOTIF_COLLECTION)
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(30)
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    handleFirestoreError(error, OperationType.LIST, AppConstants.GLOBAL_NOTIF_COLLECTION)
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.map { doc ->
+                    doc.toNotificationItem(globalSource = true)
+                }.orEmpty()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    fun observeUserNotifications(uid: String): Flow<List<NotificationItem>> = callbackFlow {
+        val reg = userRef(uid).collection(AppConstants.NOTIFICATIONS_SUBCOLLECTION)
             .orderBy("createdAt", Query.Direction.DESCENDING)
             .limit(40)
-        emitAll(
-            query.snapshots()
-                .map { snap ->
-                    snap.toObjects(TaskLog::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    handleFirestoreError(error, OperationType.LIST, "${AppConstants.USERS_COLLECTION}/$uid/notifications")
+                    trySend(emptyList())
+                    return@addSnapshotListener
                 }
-                .catch { error ->
-                    val fsErr = error.findFirestoreError()
-                    if (fsErr == null && error is CancellationException) throw error
-                    if (auth.currentUser?.uid == uid) {
-                        handleFirestoreError(fsErr ?: error, OperationType.LIST, path)
-                    }
-                    throw error
-                }
-        )
-    }
-
-    fun observeMyWithdrawRequests(uid: String): Flow<List<WithdrawRequest>> = flow {
-        val path = AppConstants.WITHDRAW_COLLECTION
-        // Matches `allow list: if isOwner() || existing().userId == request.auth.uid`
-        val query = db.collection(AppConstants.WITHDRAW_COLLECTION)
-            .whereEqualTo("userId", uid)
-        emitAll(
-            query.snapshots()
-                .map { snap ->
-                    snap.toObjects(WithdrawRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
-                }
-                .catch { error ->
-                    val fsErr = error.findFirestoreError()
-                    if (fsErr == null && error is CancellationException) throw error
-                    if (auth.currentUser?.uid == uid) {
-                        handleFirestoreError(fsErr ?: error, OperationType.LIST, path)
-                    }
-                    throw error
-                }
-        )
-    }
-
-    suspend fun ensureUserProfileExists(user: FirebaseUser): Result<Unit> {
-        val path = "${AppConstants.USERS_COLLECTION}/${user.uid}"
-        return try {
-            val docRef = db.collection(AppConstants.USERS_COLLECTION).document(user.uid)
-            val snap = docRef.get().await()
-            if (!snap.exists()) {
-                val safeName = (user.displayName ?: user.email?.substringBefore("@") ?: "CoinMint User")
-                    .trim()
-                    .take(80)
-                    .ifBlank { "CoinMint User" }
-                val refCode = "CM${user.uid.take(6).uppercase(Locale.US)}"
-                val payload = mapOf(
-                    "userId" to user.uid,
-                    "displayName" to safeName,
-                    "email" to (user.email ?: "").take(200),
-                    "referralCode" to refCode,
-                    "coins" to 0L,
-                    "totalEarned" to 0L,
-                    "todayTasks" to 0L,
-                    "todayDate" to AppConstants.todayIso(),
-                    "streakDays" to 0L,
-                    "referralCount" to 0L,
-                    "banned" to false,
-                    "riskFlag" to false,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                )
-                docRef.set(payload).await()
+                val list = snap?.documents?.map { doc ->
+                    doc.toNotificationItem(globalSource = false)
+                }.orEmpty()
+                trySend(list)
             }
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, path)
-            Result.failure(e)
+        awaitClose { reg.remove() }
+    }
+
+    fun observeOwnerNotifications(): Flow<List<NotificationItem>> = callbackFlow {
+        val reg = db.collection(AppConstants.OWNER_NOTIF_COLLECTION)
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(50)
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    handleFirestoreError(error, OperationType.LIST, AppConstants.OWNER_NOTIF_COLLECTION)
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.map { it.toNotificationItem(globalSource = false) }.orEmpty()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    private fun DocumentSnapshot.toNotificationItem(globalSource: Boolean): NotificationItem {
+        return NotificationItem(
+            id = id,
+            title = getString("title").orEmpty(),
+            body = getString("body").orEmpty(),
+            category = getString("category") ?: NotificationCategory.GENERAL.name,
+            read = getBoolean("read") ?: false,
+            createdAt = getTimestamp("createdAt"),
+            globalSource = globalSource,
+        )
+    }
+
+    suspend fun markUserNotifRead(uid: String, notifId: String): Result<Unit> = runCatchingFirestore {
+        userRef(uid).collection(AppConstants.NOTIFICATIONS_SUBCOLLECTION)
+            .document(notifId)
+            .update("read", true)
+            .await()
+    }
+
+    suspend fun markOwnerNotifRead(notifId: String): Result<Unit> = runCatchingFirestore {
+        db.collection(AppConstants.OWNER_NOTIF_COLLECTION)
+            .document(notifId)
+            .update("read", true)
+            .await()
+    }
+
+    suspend fun sendGlobalNotification(title: String, body: String, category: NotificationCategory): Result<Unit> = runCatchingFirestore {
+        val id = "g_${System.currentTimeMillis()}"
+        val payload = hashMapOf<String, Any>(
+            "title" to title.trim().take(100),
+            "body" to body.trim().take(600),
+            "category" to category.name,
+            "read" to false,
+            "createdAt" to FieldValue.serverTimestamp(),
+        )
+        db.collection(AppConstants.GLOBAL_NOTIF_COLLECTION).document(id).set(payload).await()
+        writeAuditLog("GLOBAL_NOTIF", id, title.trim().take(100))
+    }
+
+    suspend fun sendUserNotification(targetUid: String, title: String, body: String, category: NotificationCategory): Result<Unit> = runCatchingFirestore {
+        val id = "n_${System.currentTimeMillis()}"
+        val payload = hashMapOf<String, Any>(
+            "title" to title.trim().take(100),
+            "body" to body.trim().take(600),
+            "category" to category.name,
+            "read" to false,
+            "createdAt" to FieldValue.serverTimestamp(),
+        )
+        userRef(targetUid).collection(AppConstants.NOTIFICATIONS_SUBCOLLECTION).document(id).set(payload).await()
+        writeAuditLog("USER_NOTIF", targetUid, title.trim().take(100))
+    }
+
+    private suspend fun createOwnerAlert(title: String, body: String, category: NotificationCategory) {
+        try {
+            val id = "oa_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}"
+            val payload = hashMapOf<String, Any>(
+                "title" to title.trim().take(100),
+                "body" to body.trim().take(600),
+                "category" to category.name,
+                "read" to false,
+                "createdAt" to FieldValue.serverTimestamp(),
+            )
+            db.collection(AppConstants.OWNER_NOTIF_COLLECTION).document(id).set(payload).await()
+        } catch (_: Exception) {
+            // Never fail primary user mutation if owner alert fails
         }
     }
 
-    suspend fun updateProfileDetails(
-        uid: String,
-        displayName: String,
-        socialUsername: String,
-        referralCode: String?,
-    ): Result<Unit> {
-        val path = "${AppConstants.USERS_COLLECTION}/$uid"
-        return try {
-            val cleanName = displayName.trim().take(80)
-            require(cleanName.isNotBlank()) { "নাম খালি রাখা যাবে না।" }
-            val cleanSocial = socialUsername.trim().removePrefix("@").take(60)
-            val docRef = db.collection(AppConstants.USERS_COLLECTION).document(uid)
-            val current = docRef.get().await()
-            val existingRef = current.getString("referredBy").orEmpty()
-            val updates = mutableMapOf<String, Any>(
-                "displayName" to cleanName,
-                "socialUsername" to cleanSocial,
+    suspend fun updateDisplayName(uid: String, newName: String): Result<Unit> = runCatchingFirestore {
+        userRef(uid).update(
+            mapOf(
+                "displayName" to newName.trim().take(80),
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
-            val cleanRef = referralCode?.trim()?.uppercase(Locale.US)?.take(24).orEmpty()
-            if (existingRef.isBlank() && cleanRef.isNotBlank()) {
-                val ownCode = current.getString("referralCode").orEmpty()
-                if (cleanRef.equals(ownCode, ignoreCase = true)) {
-                    return Result.failure(IllegalArgumentException("নিজের রেফার কোড ব্যবহার করা যাবে না।"))
-                }
-                updates["referredBy"] = cleanRef
-            }
-            docRef.update(updates).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(e)
-        }
+        ).await()
+    }
+
+    suspend fun applyReferralCode(uid: String, code: String): Result<Unit> = runCatchingFirestore {
+        val clean = code.trim().uppercase().take(24)
+        require(clean.length >= 4) { "Invalid referral code" }
+        userRef(uid).update(
+            mapOf(
+                "referredBy" to clean,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+        ).await()
+    }
+
+    suspend fun reportSecurityRisk(uid: String, issuesSummary: String): Result<Unit> = runCatchingFirestore {
+        userRef(uid).update(
+            mapOf(
+                "riskFlag" to true,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+        ).await()
+        createOwnerAlert(
+            title = "Security Flag: ${uid.take(6)}",
+            body = issuesSummary.take(400),
+            category = NotificationCategory.SECURITY,
+        )
     }
 
     /**
-     * Atomically computes owner profit FIRST, enforces daily limit & PR.SOCIAL orderId deduplication,
-     * credits userCoins, and appends an immutable TaskLog.
+     * Server-time protected Daily Check-In:
+     * firestore.rules strictly checks `existing().lastCheckInAt.date() < request.time.date()`.
+     * Editing the phone's clock CANNOT bypass this check.
      */
-    suspend fun claimTaskReward(
-        uid: String,
+    suspend fun claimDailyCheckIn(config: AppConfig): Result<Long> = runCatchingFirestore {
+        val uid = currentUid() ?: error("Not signed in")
+        val split = ProfitCalculator.calculate(config.dailyCheckInCoins, config.ownerMarginPercent)
+        val uRef = userRef(uid)
+        val logId = "checkin_${ServerTimeProvider.todayUtcIso()}_${UUID.randomUUID().toString().take(4)}"
+        val logRef = uRef.collection(AppConstants.TASK_LOGS_SUBCOLLECTION).document(logId)
+
+        db.runTransaction { tx ->
+            val snap = tx.get(uRef)
+            val user = snap.toObject(UserProfile::class.java) ?: error("Profile not found")
+            if (user.banned) error("Account is suspended")
+            val lastCheckInMs = user.lastCheckInAt?.toDate()?.time
+            if (lastCheckInMs != null && ServerTimeProvider.sameUtcDay(lastCheckInMs, ServerTimeProvider.nowUtcMs())) {
+                error("Already claimed today (server UTC)")
+            }
+            val nextCoins = user.coins + split.userCoins
+            val nextEarned = user.totalEarned + split.userCoins
+            val isConsecutive = lastCheckInMs != null &&
+                (ServerTimeProvider.nowUtcMs() - lastCheckInMs) in 12 * 3600_000L..48 * 3600_000L
+            val nextStreak = if (isConsecutive) user.streakDays + 1L else 1L
+
+            tx.update(
+                uRef,
+                mapOf(
+                    "coins" to nextCoins,
+                    "totalEarned" to nextEarned,
+                    "streakDays" to nextStreak,
+                    "lastCheckInAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                ),
+            )
+            tx.set(
+                logRef,
+                hashMapOf<String, Any>(
+                    "userId" to uid,
+                    "taskType" to TaskType.CHECK_IN.name,
+                    "referenceId" to logId,
+                    "grossCoins" to split.grossCoins,
+                    "ownerMarginPercent" to split.ownerMarginPercent,
+                    "ownerProfitCoins" to split.ownerProfitCoins,
+                    "userCoins" to split.userCoins,
+                    "adVerified" to true,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                ),
+            )
+        }.await()
+        split.userCoins
+    }
+
+    suspend fun claimGameReward(
         taskType: TaskType,
-        referenceId: String,
-        grossCoins: Int,
+        grossCoins: Long,
         config: AppConfig,
         adVerified: Boolean,
-    ): Result<ProfitSplit> {
-        val sanitizedRef = AppConstants.sanitizeId(referenceId)
-        val logId = if (taskType == TaskType.PR_SOCIAL) "pr_$sanitizedRef" else "t_${System.currentTimeMillis()}_${sanitizedRef.take(24)}"
-        val userRef = db.collection(AppConstants.USERS_COLLECTION).document(uid)
-        val logRef = userRef.collection(AppConstants.TASK_LOGS_SUBCOLLECTION).document(logId)
+        referenceTag: String = UUID.randomUUID().toString().take(8),
+    ): Result<Long> = runCatchingFirestore {
+        require(taskType != TaskType.CHECK_IN)
+        val uid = currentUid() ?: error("Not signed in")
+        val split = ProfitCalculator.calculate(grossCoins, config.ownerMarginPercent)
+        val uRef = userRef(uid)
+        val today = ServerTimeProvider.todayUtcIso()
+        val logId = AppConstants.sanitizeId("${taskType.name.lowercase()}_${today}_$referenceTag")
+        val logRef = uRef.collection(AppConstants.TASK_LOGS_SUBCOLLECTION).document(logId)
 
-        return try {
-            val split = ProfitCalculator.computeSplit(grossCoins, config.ownerMarginPercent)
-            val today = AppConstants.todayIso()
-            val resultSplit = db.runTransaction { txn ->
-                val userSnap = txn.get(userRef)
-                if (!userSnap.exists()) {
-                    throw IllegalStateException("প্রোফাইল পাওয়া যায়নি।")
-                }
-                val existingLog = txn.get(logRef)
-                if (existingLog.exists()) {
-                    throw FirebaseFirestoreException(
-                        "এই টাস্কটির কয়েন আগেই সংগ্রহ করা হয়েছে।",
-                        FirebaseFirestoreException.Code.ALREADY_EXISTS
-                    )
-                }
-                val banned = userSnap.getBoolean("banned") ?: false
-                if (banned) {
-                    throw IllegalStateException("আপনার অ্যাকাউন্টটি সাময়িকভাবে বন্ধ করা হয়েছে।")
-                }
+        val limit = when (taskType) {
+            TaskType.CAPTCHA -> config.captchaDailyLimit
+            TaskType.QUIZ -> config.quizDailyLimit
+            TaskType.SCRATCH -> config.scratchDailyLimit
+            TaskType.SPIN -> config.spinDailyLimit
+            TaskType.CHECK_IN -> 1L
+        }
 
-                val currentCoins = (userSnap.getLong("coins") ?: 0L)
-                val currentEarned = (userSnap.getLong("totalEarned") ?: 0L)
-                val storedDate = userSnap.getString("todayDate").orEmpty()
-                val currentTodayTasks = if (storedDate == today) (userSnap.getLong("todayTasks") ?: 0L).toInt() else 0
-                val lastCheckIn = userSnap.getString("lastCheckInDate").orEmpty()
-                val currentStreak = (userSnap.getLong("streakDays") ?: 0L).toInt()
-                var riskFlag = userSnap.getBoolean("riskFlag") ?: false
+        db.runTransaction { tx ->
+            val snap = tx.get(uRef)
+            val user = snap.toObject(UserProfile::class.java) ?: error("Profile not found")
+            if (user.banned) error("Account is suspended")
 
-                if (taskType == TaskType.CHECK_IN && lastCheckIn == today) {
-                    throw IllegalStateException("আজকের ডেইলি চেক-ইন ইতিমধ্যেই সম্পন্ন হয়েছে।")
-                }
+            val sameDay = user.todayDate == today
+            val cToday = if (sameDay) user.captchaToday else 0L
+            val qToday = if (sameDay) user.quizToday else 0L
+            val scToday = if (sameDay) user.scratchToday else 0L
+            val spToday = if (sameDay) user.spinToday else 0L
 
-                if (taskType != TaskType.CHECK_IN && taskType != TaskType.PR_SOCIAL) {
-                    if (currentTodayTasks >= config.dailyTaskLimit) {
-                        throw IllegalStateException("আজকের দৈনিক টাস্ক লিমিট (${config.dailyTaskLimit}) শেষ হয়েছে।")
-                    }
-                    val lastTs = userSnap.getTimestamp("lastTaskAt")
-                    if (lastTs != null && config.cooldownSeconds > 0) {
-                        val elapsedSec = (System.currentTimeMillis() - lastTs.toDate().time) / 1000L
-                        if (elapsedSec in 0 until config.cooldownSeconds.toLong()) {
-                            riskFlag = true
-                            val waitLeft = config.cooldownSeconds - elapsedSec
-                            throw IllegalStateException("দয়া করে আরও $waitLeft সেকেন্ড অপেক্ষা করুন।")
-                        }
-                    }
-                }
+            val currentCount = when (taskType) {
+                TaskType.CAPTCHA -> cToday
+                TaskType.QUIZ -> qToday
+                TaskType.SCRATCH -> scToday
+                TaskType.SPIN -> spToday
+                TaskType.CHECK_IN -> 0L
+            }
+            if (currentCount >= limit) {
+                error("Daily limit reached for ${taskType.name} ($limit/$limit)")
+            }
 
-                val newCoins = currentCoins + split.userCoins.toLong()
-                val newEarned = currentEarned + split.userCoins.toLong()
-                val newTodayTasks = if (taskType == TaskType.CHECK_IN) currentTodayTasks else currentTodayTasks + 1
-                val newStreak = if (taskType == TaskType.CHECK_IN) currentStreak + 1 else currentStreak
+            val nextCaptcha = if (taskType == TaskType.CAPTCHA) cToday + 1L else cToday
+            val nextQuiz = if (taskType == TaskType.QUIZ) qToday + 1L else qToday
+            val nextScratch = if (taskType == TaskType.SCRATCH) scToday + 1L else scToday
+            val nextSpin = if (taskType == TaskType.SPIN) spToday + 1L else spToday
 
-                val userUpdates = mutableMapOf<String, Any>(
-                    "coins" to newCoins,
-                    "totalEarned" to newEarned,
-                    "todayTasks" to newTodayTasks.toLong(),
+            tx.update(
+                uRef,
+                mapOf(
+                    "coins" to (user.coins + split.userCoins),
+                    "totalEarned" to (user.totalEarned + split.userCoins),
+                    "captchaToday" to nextCaptcha,
+                    "quizToday" to nextQuiz,
+                    "scratchToday" to nextScratch,
+                    "spinToday" to nextSpin,
                     "todayDate" to today,
-                    "streakDays" to newStreak.toLong(),
-                    "riskFlag" to riskFlag,
                     "lastTaskAt" to FieldValue.serverTimestamp(),
+                    "riskFlag" to user.riskFlag,
                     "updatedAt" to FieldValue.serverTimestamp(),
-                )
-                if (taskType == TaskType.CHECK_IN) {
-                    userUpdates["lastCheckInDate"] = today
-                }
-                txn.update(userRef, userUpdates)
-
-                val logPayload = mapOf(
+                ),
+            )
+            tx.set(
+                logRef,
+                hashMapOf<String, Any>(
                     "userId" to uid,
                     "taskType" to taskType.name,
-                    "referenceId" to sanitizedRef,
-                    "grossCoins" to split.grossCoins.toLong(),
-                    "ownerMarginPercent" to split.ownerMarginPercent.toLong(),
-                    "ownerProfitCoins" to split.ownerProfitCoins.toLong(),
-                    "userCoins" to split.userCoins.toLong(),
+                    "referenceId" to logId,
+                    "grossCoins" to split.grossCoins,
+                    "ownerMarginPercent" to split.ownerMarginPercent,
+                    "ownerProfitCoins" to split.ownerProfitCoins,
+                    "userCoins" to split.userCoins,
                     "adVerified" to adVerified,
                     "createdAt" to FieldValue.serverTimestamp(),
-                )
-                txn.set(logRef, logPayload)
-                split
-            }.await()
-            Result.success(resultSplit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, logRef.path)
-            Result.failure(e)
-        }
+                ),
+            )
+        }.await()
+        split.userCoins
     }
 
     suspend fun submitWithdrawRequest(
-        uid: String,
-        method: WithdrawMethod,
+        option: WithdrawOption,
         accountDetails: String,
         coins: Long,
         config: AppConfig,
-    ): Result<Unit> {
-        val cleanAccount = accountDetails.trim()
-        val reqRef = db.collection(AppConstants.WITHDRAW_COLLECTION).document()
-        val userRef = db.collection(AppConstants.USERS_COLLECTION).document(uid)
-        return try {
-            require(coins >= config.minWithdrawCoins) {
-                "সর্বনিম্ন ${config.minWithdrawCoins} কয়েন হলে উইথড্র করা যাবে।"
-            }
-            when (method) {
-                WithdrawMethod.BKASH, WithdrawMethod.NAGAD ->
-                    require(AppConstants.isValidBdPhone(cleanAccount)) {
-                        "সঠিক ১১ ডিজিটের ${method.label} নম্বর দিন (01XXXXXXXXX)।"
-                    }
-                WithdrawMethod.USDT ->
-                    require(AppConstants.isValidUsdtAddress(cleanAccount)) {
-                        "সঠিক TRC20 (T...) অথবা BEP20 (0x...) USDT অ্যাড্রেস দিন।"
-                    }
-            }
+        usdtToBdtRate: Double,
+    ): Result<Unit> = runCatchingFirestore {
+        val uid = currentUid() ?: error("Not signed in")
+        val cleanAccount = accountDetails.trim().take(140)
+        require(AppConstants.isValidWithdrawAddress(option.currency, option.network, cleanAccount)) {
+            "Invalid account/wallet address for ${option.label} (${option.network})"
+        }
+        val minAllowed = maxOf(option.minCoins, 10L)
+        require(coins >= minAllowed) { "Minimum withdraw is $minAllowed coins" }
 
-            val usdVal = ProfitCalculator.coinsToUsd(coins, config)
-            val fiatAmount = if (method == WithdrawMethod.USDT) {
-                (usdVal * 100.0).toLong() / 100.0
-            } else {
-                (ProfitCalculator.coinsToBdt(coins, config) * 100.0).toLong() / 100.0
-            }
-            require(fiatAmount > 0.0) { "কনভার্সন রেট সঠিক নয়।" }
+        val fiatAmount = if (option.currency.equals("BDT", ignoreCase = true)) {
+            ProfitCalculator.round2(ProfitCalculator.coinsToBdt(coins, config.coinsPerUsd, usdtToBdtRate))
+        } else {
+            ProfitCalculator.round4(ProfitCalculator.coinsToUsd(coins, config.coinsPerUsd))
+        }.coerceAtLeast(0.01)
 
-            db.runTransaction { txn ->
-                val userSnap = txn.get(userRef)
-                if (!userSnap.exists()) throw IllegalStateException("প্রোফাইল পাওয়া যায়নি।")
-                if (userSnap.getBoolean("banned") == true) {
-                    throw IllegalStateException("আপনার অ্যাকাউন্টটি বন্ধ আছে।")
-                }
-                val currentCoins = userSnap.getLong("coins") ?: 0L
-                if (currentCoins < coins) {
-                    throw IllegalStateException("পর্যাপ্ত কয়েন নেই। বর্তমান ব্যালেন্স: $currentCoins")
-                }
-                val newCoins = currentCoins - coins
-                txn.update(
-                    userRef,
-                    mapOf(
-                        "coins" to newCoins,
-                        "updatedAt" to FieldValue.serverTimestamp(),
-                    )
-                )
-                val reqPayload = mapOf(
+        val uRef = userRef(uid)
+        val reqId = "wd_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}"
+        val reqRef = db.collection(AppConstants.WITHDRAW_COLLECTION).document(reqId)
+
+        var userNameForAlert = ""
+        db.runTransaction { tx ->
+            val snap = tx.get(uRef)
+            val user = snap.toObject(UserProfile::class.java) ?: error("Profile not found")
+            if (user.banned) error("Account is suspended")
+            if (user.coins < coins) error("Insufficient balance")
+            userNameForAlert = user.displayName
+
+            val nextSaved = user.savedAccounts.toMutableMap().apply {
+                put(option.id, cleanAccount)
+            }.entries.take(30).associate { it.key to it.value }
+
+            tx.update(
+                uRef,
+                mapOf(
+                    "coins" to (user.coins - coins),
+                    "savedAccounts" to nextSaved,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                ),
+            )
+            tx.set(
+                reqRef,
+                hashMapOf<String, Any>(
                     "userId" to uid,
-                    "userName" to (userSnap.getString("displayName") ?: "User").take(80),
-                    "userEmail" to (userSnap.getString("email") ?: "").take(200),
-                    "method" to method.name,
-                    "accountDetails" to cleanAccount.take(120),
+                    "userName" to user.displayName.take(80).ifBlank { "Player" },
+                    "userEmail" to user.email.take(200),
+                    "optionId" to option.id.take(40),
+                    "method" to option.label.take(40),
+                    "network" to option.network.take(40),
+                    "accountDetails" to cleanAccount,
                     "coins" to coins,
                     "fiatAmount" to fiatAmount,
-                    "currency" to method.currency,
+                    "currency" to option.currency.take(12),
                     "status" to WithdrawStatus.PENDING.name,
-                    "riskFlag" to (userSnap.getBoolean("riskFlag") ?: false),
+                    "riskFlag" to user.riskFlag,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
-                )
-                txn.set(reqRef, reqPayload)
-            }.await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, reqRef.path)
-            Result.failure(e)
-        }
-    }
+                ),
+            )
+        }.await()
 
-    // -------------------- OWNER-ONLY OPERATIONS --------------------
-
-    fun observeAllUsers(): Flow<List<UserProfile>> = flow {
-        requireOwner()
-        emitAll(
-            db.collection(AppConstants.USERS_COLLECTION)
-                .snapshots()
-                .map { snap ->
-                    snap.toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedByDescending { it.coins }
-                }
-                .catch { error ->
-                    val fsErr = error.findFirestoreError()
-                    if (fsErr == null && error is CancellationException) throw error
-                    if (isCurrentUserOwner()) {
-                        handleFirestoreError(fsErr ?: error, OperationType.LIST, AppConstants.USERS_COLLECTION)
-                    }
-                    throw error
-                }
+        createOwnerAlert(
+            title = "New Withdraw: ${option.label} ($coins coins)",
+            body = "$userNameForAlert requested $fiatAmount ${option.currency} via ${option.network}.",
+            category = NotificationCategory.WITHDRAW,
         )
     }
 
-    fun observeAllWithdrawRequests(): Flow<List<WithdrawRequest>> = flow {
-        requireOwner()
-        emitAll(
-            db.collection(AppConstants.WITHDRAW_COLLECTION)
-                .snapshots()
-                .map { snap ->
-                    snap.toObjects(WithdrawRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
-                }
-                .catch { error ->
-                    val fsErr = error.findFirestoreError()
-                    if (fsErr == null && error is CancellationException) throw error
-                    if (isCurrentUserOwner()) {
-                        handleFirestoreError(fsErr ?: error, OperationType.LIST, AppConstants.WITHDRAW_COLLECTION)
-                    }
-                    throw error
-                }
+    // --- NON-LIVE Support Ticket System ---
+
+    suspend fun fetchMyTickets(uid: String): Result<List<SupportTicket>> = runCatchingFirestore {
+        val snap = db.collection(AppConstants.TICKETS_COLLECTION)
+            .whereEqualTo("userId", uid)
+            .limit(40)
+            .get()
+            .await()
+        snap.documents.mapNotNull { it.toObject(SupportTicket::class.java) }
+            .sortedByDescending { it.updatedAt?.toDate()?.time ?: it.createdAt?.toDate()?.time ?: 0L }
+    }
+
+    suspend fun fetchAllTickets(): Result<List<SupportTicket>> = runCatchingFirestore {
+        val snap = db.collection(AppConstants.TICKETS_COLLECTION)
+            .orderBy("updatedAt", Query.Direction.DESCENDING)
+            .limit(80)
+            .get()
+            .await()
+        snap.documents.mapNotNull { it.toObject(SupportTicket::class.java) }
+    }
+
+    suspend fun fetchTicketMessages(ticketId: String): Result<List<TicketMessage>> = runCatchingFirestore {
+        val snap = db.collection(AppConstants.TICKETS_COLLECTION)
+            .document(ticketId)
+            .collection(AppConstants.MESSAGES_SUBCOLLECTION)
+            .orderBy("createdAt", Query.Direction.ASCENDING)
+            .limit(100)
+            .get()
+            .await()
+        snap.documents.mapNotNull { it.toObject(TicketMessage::class.java) }
+    }
+
+    suspend fun createTicket(
+        user: UserProfile,
+        category: TicketCategory,
+        subject: String,
+        message: String,
+    ): Result<SupportTicket> = runCatchingFirestore {
+        val uid = currentUid() ?: error("Not signed in")
+        val ticketId = "tk_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}"
+        val msgId = "m_${System.currentTimeMillis()}"
+        val cleanSubject = subject.trim().take(120)
+        val cleanMsg = message.trim().take(800)
+        require(cleanSubject.length >= 2) { "Subject is too short" }
+        require(cleanMsg.isNotEmpty()) { "Message cannot be empty" }
+
+        val tRef = db.collection(AppConstants.TICKETS_COLLECTION).document(ticketId)
+        val mRef = tRef.collection(AppConstants.MESSAGES_SUBCOLLECTION).document(msgId)
+
+        val batch = db.batch()
+        batch.set(
+            tRef,
+            hashMapOf<String, Any>(
+                "userId" to uid,
+                "userName" to user.displayName.take(80).ifBlank { "Player" },
+                "userEmail" to user.email.take(200),
+                "category" to category.name,
+                "subject" to cleanSubject,
+                "lastMessage" to cleanMsg,
+                "status" to TicketStatus.OPEN.name,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            ),
+        )
+        batch.set(
+            mRef,
+            hashMapOf<String, Any>(
+                "userId" to uid,
+                "senderRole" to "USER",
+                "senderName" to user.displayName.take(80).ifBlank { "Player" },
+                "body" to cleanMsg,
+                "createdAt" to FieldValue.serverTimestamp(),
+            ),
+        )
+        batch.commit().await()
+
+        createOwnerAlert(
+            title = "New Ticket: $cleanSubject",
+            body = "${user.displayName} (${category.labelEn}): ${cleanMsg.take(140)}",
+            category = NotificationCategory.SUPPORT,
+        )
+        SupportTicket(
+            id = ticketId,
+            userId = uid,
+            userName = user.displayName,
+            userEmail = user.email,
+            category = category.name,
+            subject = cleanSubject,
+            lastMessage = cleanMsg,
+            status = TicketStatus.OPEN.name,
         )
     }
 
-    fun observeAuditLogs(): Flow<List<AuditLog>> = flow {
-        requireOwner()
-        emitAll(
-            db.collection(AppConstants.AUDIT_COLLECTION)
-                .orderBy("createdAt", Query.Direction.DESCENDING)
-                .limit(50)
-                .snapshots()
-                .map { snap ->
-                    snap.toObjects(AuditLog::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                }
-                .catch { error ->
-                    val fsErr = error.findFirestoreError()
-                    if (fsErr == null && error is CancellationException) throw error
-                    if (isCurrentUserOwner()) {
-                        handleFirestoreError(fsErr ?: error, OperationType.LIST, AppConstants.AUDIT_COLLECTION)
-                    }
-                    throw error
-                }
+    suspend fun replyTicketAsUser(ticket: SupportTicket, senderName: String, body: String): Result<Unit> = runCatchingFirestore {
+        val uid = currentUid() ?: error("Not signed in")
+        val clean = body.trim().take(800)
+        require(clean.isNotEmpty()) { "Message cannot be empty" }
+        val tRef = db.collection(AppConstants.TICKETS_COLLECTION).document(ticket.id)
+        val mRef = tRef.collection(AppConstants.MESSAGES_SUBCOLLECTION).document("m_${System.currentTimeMillis()}")
+        val batch = db.batch()
+        batch.set(
+            mRef,
+            hashMapOf<String, Any>(
+                "userId" to uid,
+                "senderRole" to "USER",
+                "senderName" to senderName.take(80).ifBlank { "Player" },
+                "body" to clean,
+                "createdAt" to FieldValue.serverTimestamp(),
+            ),
+        )
+        batch.update(
+            tRef,
+            mapOf(
+                "status" to TicketStatus.OPEN.name,
+                "lastMessage" to clean,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            ),
+        )
+        batch.commit().await()
+        createOwnerAlert(
+            title = "Ticket Reply: ${ticket.subject}",
+            body = "$senderName replied: ${clean.take(140)}",
+            category = NotificationCategory.SUPPORT,
         )
     }
 
-    suspend fun fetchUserTaskLogsForOwner(userId: String): Result<List<TaskLog>> {
-        val path = "${AppConstants.USERS_COLLECTION}/$userId/${AppConstants.TASK_LOGS_SUBCOLLECTION}"
-        return try {
-            requireOwner()
-            val snap = db.collection(AppConstants.USERS_COLLECTION)
-                .document(userId)
-                .collection(AppConstants.TASK_LOGS_SUBCOLLECTION)
-                .orderBy("createdAt", Query.Direction.DESCENDING)
-                .limit(30)
-                .get()
-                .await()
-            val logs = snap.toObjects(TaskLog::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-            Result.success(logs)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.LIST, path)
-            Result.failure(e)
-        }
+    suspend fun replyTicketAsAdmin(ticket: SupportTicket, body: String, closeAfter: Boolean = false): Result<Unit> = runCatchingFirestore {
+        val clean = body.trim().take(800)
+        require(clean.isNotEmpty()) { "Reply cannot be empty" }
+        val nextStatus = if (closeAfter) TicketStatus.CLOSED.name else TicketStatus.REPLIED.name
+        val tRef = db.collection(AppConstants.TICKETS_COLLECTION).document(ticket.id)
+        val mRef = tRef.collection(AppConstants.MESSAGES_SUBCOLLECTION).document("m_${System.currentTimeMillis()}")
+        val batch = db.batch()
+        batch.set(
+            mRef,
+            hashMapOf<String, Any>(
+                "userId" to ticket.userId, // MUST match ticket owner so owner can read admin reply
+                "senderRole" to "ADMIN",
+                "senderName" to "Admin Support",
+                "body" to clean,
+                "createdAt" to FieldValue.serverTimestamp(),
+            ),
+        )
+        batch.update(
+            tRef,
+            mapOf(
+                "status" to nextStatus,
+                "lastMessage" to clean,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            ),
+        )
+        batch.commit().await()
+
+        sendUserNotification(
+            targetUid = ticket.userId,
+            title = "Support Reply: ${ticket.subject}",
+            body = clean.take(240),
+            category = NotificationCategory.SUPPORT,
+        )
+        writeAuditLog("TICKET_REPLY", ticket.id, "Status=$nextStatus")
+    }
+
+    suspend fun closeTicketAsAdmin(ticket: SupportTicket): Result<Unit> = runCatchingFirestore {
+        db.collection(AppConstants.TICKETS_COLLECTION).document(ticket.id).update(
+            mapOf(
+                "status" to TicketStatus.CLOSED.name,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+        ).await()
+        sendUserNotification(
+            targetUid = ticket.userId,
+            title = "Ticket Closed: ${ticket.subject}",
+            body = "Your support ticket has been marked as resolved and closed.",
+            category = NotificationCategory.SUPPORT,
+        )
+    }
+
+    // --- Owner Admin Observers & Moderation ---
+
+    fun observeAllUsers(): Flow<List<UserProfile>> = callbackFlow {
+        val reg = db.collection(AppConstants.USERS_COLLECTION)
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(100)
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    handleFirestoreError(error, OperationType.LIST, AppConstants.USERS_COLLECTION)
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.mapNotNull { it.toObject(UserProfile::class.java) }.orEmpty()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    fun observeAllWithdrawRequests(): Flow<List<WithdrawRequest>> = callbackFlow {
+        val reg = db.collection(AppConstants.WITHDRAW_COLLECTION)
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(100)
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    handleFirestoreError(error, OperationType.LIST, AppConstants.WITHDRAW_COLLECTION)
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.mapNotNull { it.toObject(WithdrawRequest::class.java) }.orEmpty()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    fun observeAuditLogs(): Flow<List<AuditLog>> = callbackFlow {
+        val reg = db.collection(AppConstants.AUDIT_COLLECTION)
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(40)
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    handleFirestoreError(error, OperationType.LIST, AppConstants.AUDIT_COLLECTION)
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.mapNotNull { it.toObject(AuditLog::class.java) }.orEmpty()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    suspend fun fetchUserTaskLogsOnce(uid: String): Result<List<TaskLog>> = runCatchingFirestore {
+        val snap = userRef(uid).collection(AppConstants.TASK_LOGS_SUBCOLLECTION)
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(30)
+            .get()
+            .await()
+        snap.documents.mapNotNull { it.toObject(TaskLog::class.java) }
     }
 
     suspend fun processWithdrawRequest(
-        req: WithdrawRequest,
+        request: WithdrawRequest,
         approve: Boolean,
         ownerNote: String,
-    ): Result<Unit> {
-        val reqRef = db.collection(AppConstants.WITHDRAW_COLLECTION).document(req.id)
-        val userRef = db.collection(AppConstants.USERS_COLLECTION).document(req.userId)
-        val auditRef = db.collection(AppConstants.AUDIT_COLLECTION).document()
-        return try {
-            val ownerEmail = requireOwner()
-            val newStatus = if (approve) WithdrawStatus.APPROVED else WithdrawStatus.REJECTED
-            val cleanNote = ownerNote.trim().take(300)
+    ): Result<Unit> = runCatchingFirestore {
+        val reqRef = db.collection(AppConstants.WITHDRAW_COLLECTION).document(request.id)
+        val uRef = userRef(request.userId)
+        val nextStatus = if (approve) WithdrawStatus.APPROVED.name else WithdrawStatus.REJECTED.name
+        val cleanNote = ownerNote.trim().take(300)
 
-            db.runTransaction { txn ->
-                val reqSnap = txn.get(reqRef)
-                val status = reqSnap.getString("status")
-                if (status != WithdrawStatus.PENDING.name) {
-                    throw IllegalStateException("এই রিকোয়েস্টটি ইতিমধ্যেই প্রসেস করা হয়েছে।")
-                }
-                val userSnap = txn.get(userRef)
-                if (!approve && userSnap.exists()) {
-                    // Refund coins on rejection
-                    val currentCoins = userSnap.getLong("coins") ?: 0L
-                    txn.update(
-                        userRef,
+        db.runTransaction { tx ->
+            val reqSnap = tx.get(reqRef)
+            val current = reqSnap.toObject(WithdrawRequest::class.java) ?: error("Request not found")
+            if (current.status != WithdrawStatus.PENDING.name) error("Already processed")
+
+            tx.update(
+                reqRef,
+                mapOf(
+                    "status" to nextStatus,
+                    "ownerNote" to cleanNote,
+                    "processedAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                ),
+            )
+            if (!approve) {
+                val uSnap = tx.get(uRef)
+                val user = uSnap.toObject(UserProfile::class.java)
+                if (user != null) {
+                    tx.update(
+                        uRef,
                         mapOf(
-                            "coins" to (currentCoins + req.coins),
+                            "coins" to (user.coins + current.coins),
                             "updatedAt" to FieldValue.serverTimestamp(),
-                        )
+                        ),
                     )
                 }
-                txn.update(
-                    reqRef,
-                    mapOf(
-                        "status" to newStatus.name,
-                        "ownerNote" to cleanNote,
-                        "processedAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp(),
-                    )
-                )
-                txn.set(
-                    auditRef,
-                    mapOf(
-                        "actorEmail" to ownerEmail,
-                        "action" to if (approve) "APPROVE_WITHDRAW" else "REJECT_WITHDRAW",
-                        "targetId" to req.id,
-                        "details" to "${newStatus.name} ${req.coins} coins (${req.method}) for ${req.userEmail}".take(500),
-                        "createdAt" to FieldValue.serverTimestamp(),
-                    )
-                )
-            }.await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, reqRef.path)
-            Result.failure(e)
+            }
+        }.await()
+
+        val msg = if (approve) {
+            "Your ${request.method} (${request.network}) withdrawal of ${request.coins} coins was approved! ${cleanNote.ifBlank { "" }}"
+        } else {
+            "Your ${request.method} withdrawal of ${request.coins} coins was rejected & refunded. ${cleanNote.ifBlank { "" }}"
         }
+        sendUserNotification(
+            targetUid = request.userId,
+            title = if (approve) "Withdraw Approved" else "Withdraw Rejected & Refunded",
+            body = msg.trim(),
+            category = NotificationCategory.WITHDRAW,
+        )
+        writeAuditLog(
+            action = if (approve) "WITHDRAW_APPROVE" else "WITHDRAW_REJECT",
+            targetId = request.id,
+            details = "${request.userEmail} | ${request.coins} coins | ${request.method}/${request.network}",
+        )
     }
 
-    suspend fun setUserBanned(userId: String, banned: Boolean): Result<Unit> {
-        val userRef = db.collection(AppConstants.USERS_COLLECTION).document(userId)
-        val auditRef = db.collection(AppConstants.AUDIT_COLLECTION).document()
-        return try {
-            val ownerEmail = requireOwner()
-            db.runBatch { batch ->
-                batch.update(
-                    userRef,
-                    mapOf("banned" to banned, "updatedAt" to FieldValue.serverTimestamp())
-                )
-                batch.set(
-                    auditRef,
-                    mapOf(
-                        "actorEmail" to ownerEmail,
-                        "action" to if (banned) "BAN_USER" else "UNBAN_USER",
-                        "targetId" to userId,
-                        "details" to "Set banned=$banned on user $userId",
-                        "createdAt" to FieldValue.serverTimestamp(),
-                    )
-                )
-            }.await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, userRef.path)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun clearUserRiskFlag(userId: String): Result<Unit> {
-        val userRef = db.collection(AppConstants.USERS_COLLECTION).document(userId)
-        val auditRef = db.collection(AppConstants.AUDIT_COLLECTION).document()
-        return try {
-            val ownerEmail = requireOwner()
-            db.runBatch { batch ->
-                batch.update(
-                    userRef,
-                    mapOf("riskFlag" to false, "updatedAt" to FieldValue.serverTimestamp())
-                )
-                batch.set(
-                    auditRef,
-                    mapOf(
-                        "actorEmail" to ownerEmail,
-                        "action" to "CLEAR_RISK_FLAG",
-                        "targetId" to userId,
-                        "details" to "Cleared risk flag for user $userId",
-                        "createdAt" to FieldValue.serverTimestamp(),
-                    )
-                )
-            }.await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, userRef.path)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun saveAppConfig(config: AppConfig): Result<Unit> {
-        val cfgRef = db.collection(AppConstants.CONFIG_COLLECTION).document(AppConstants.CONFIG_DOC_ID)
-        val auditRef = db.collection(AppConstants.AUDIT_COLLECTION).document()
-        return try {
-            val ownerEmail = requireOwner()
-            val payload = mapOf(
-                "appName" to config.appName.trim().take(30).ifBlank { "CoinMint" },
-                "notice" to config.notice.trim().take(400),
-                "maintenance" to config.maintenance,
-                "ownerMarginPercent" to config.ownerMarginPercent.coerceIn(0, 90).toLong(),
-                "coinsPerUsd" to config.coinsPerUsd.coerceIn(10, 100000).toLong(),
-                "usdToBdtRate" to config.usdToBdtRate.coerceIn(10, 500).toLong(),
-                "prSocialBaseCoins" to config.prSocialBaseCoins.coerceIn(1, 5000).toLong(),
-                "captchaCoins" to config.captchaCoins.coerceIn(1, 500).toLong(),
-                "quizCoins" to config.quizCoins.coerceIn(1, 500).toLong(),
-                "scratchMinCoins" to config.scratchMinCoins.coerceIn(1, 500).toLong(),
-                "scratchMaxCoins" to config.scratchMaxCoins.coerceIn(config.scratchMinCoins.coerceIn(1, 500), 2000).toLong(),
-                "spinRewards" to config.spinRewards.take(12).ifEmpty { listOf(2L, 5L, 8L, 10L, 15L, 20L) },
-                "dailyCheckInCoins" to config.dailyCheckInCoins.coerceIn(1, 500).toLong(),
-                "referralBonusCoins" to config.referralBonusCoins.coerceIn(1, 5000).toLong(),
-                "dailyTaskLimit" to config.dailyTaskLimit.coerceIn(1, 500).toLong(),
-                "cooldownSeconds" to config.cooldownSeconds.coerceIn(0, 3600).toLong(),
-                "minWithdrawCoins" to config.minWithdrawCoins.coerceIn(10, 1000000).toLong(),
-                "adNetwork" to config.resolvedAdNetwork().name,
-                "adAppId" to config.adAppId.trim().take(200),
-                "adRewardedUnitId" to config.adRewardedUnitId.trim().take(200),
+    suspend fun toggleUserBan(user: UserProfile, ban: Boolean): Result<Unit> = runCatchingFirestore {
+        userRef(user.id).update(
+            mapOf(
+                "banned" to ban,
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
-            db.runBatch { batch ->
-                batch.set(cfgRef, payload)
-                batch.set(
-                    auditRef,
-                    mapOf(
-                        "actorEmail" to ownerEmail,
-                        "action" to "UPDATE_CONFIG",
-                        "targetId" to AppConstants.CONFIG_DOC_ID,
-                        "details" to "Margin=${payload["ownerMarginPercent"]}%, AdNet=${payload["adNetwork"]}, MinW=${payload["minWithdrawCoins"]}",
-                        "createdAt" to FieldValue.serverTimestamp(),
-                    )
+        ).await()
+        writeAuditLog(if (ban) "USER_BAN" else "USER_UNBAN", user.id, user.email)
+    }
+
+    suspend fun setUserRiskFlag(user: UserProfile, flagged: Boolean): Result<Unit> = runCatchingFirestore {
+        userRef(user.id).update(
+            mapOf(
+                "riskFlag" to flagged,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+        ).await()
+        writeAuditLog("USER_RISK", user.id, "riskFlag=$flagged")
+    }
+
+    private suspend fun writeAuditLog(action: String, targetId: String, details: String) {
+        try {
+            val email = currentEmail() ?: return
+            val id = "ev_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}"
+            db.collection(AppConstants.AUDIT_COLLECTION).document(id).set(
+                hashMapOf<String, Any>(
+                    "actorEmail" to email,
+                    "action" to action.take(60),
+                    "targetId" to targetId.take(128),
+                    "details" to details.take(500),
+                    "createdAt" to FieldValue.serverTimestamp(),
                 )
-            }.await()
-            Result.success(Unit)
+            ).await()
+        } catch (_: Exception) {
+        }
+    }
+
+    private suspend fun <T> runCatchingFirestore(block: suspend () -> T): Result<T> {
+        return try {
+            Result.success(block())
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, cfgRef.path)
             Result.failure(e)
         }
     }
-
-    private fun requireOwner(): String {
-        val user = auth.currentUser
-            ?: throw SecurityException("Owner authentication required.")
-        if (!user.email.equals(AppConstants.OWNER_EMAIL, ignoreCase = true) || !user.isEmailVerified) {
-            throw SecurityException("Access denied: Owner only.")
-        }
-        return user.email!!
-    }
-
-    private fun Throwable.findFirestoreError(): FirebaseFirestoreException? =
-        generateSequence(this) { it.cause }
-            .filterIsInstance<FirebaseFirestoreException>()
-            .firstOrNull()
 }

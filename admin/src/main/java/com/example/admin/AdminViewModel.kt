@@ -1,0 +1,303 @@
+package com.example.admin
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.MainActivity
+import com.example.core.AppPreferences
+import com.example.core.NotificationHelper
+import com.example.core.ThemeMode
+import com.example.core.toUserFriendlyMessage
+import com.example.data.model.AppConfig
+import com.example.data.model.AuditLog
+import com.example.data.model.NotificationCategory
+import com.example.data.model.NotificationItem
+import com.example.data.model.SupportTicket
+import com.example.data.model.TaskLog
+import com.example.data.model.TicketMessage
+import com.example.data.model.UserProfile
+import com.example.data.model.WithdrawRequest
+import com.example.data.remote.ExchangeRateRepository
+import com.example.data.repository.FirestoreRepository
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+data class AdminUiState(
+    val authorized: Boolean = false,
+    val ownerEmail: String = "",
+    val themeMode: ThemeMode = ThemeMode.LIGHT,
+    val config: AppConfig = AppConfig(),
+    val users: List<UserProfile> = emptyList(),
+    val withdraws: List<WithdrawRequest> = emptyList(),
+    val tickets: List<SupportTicket> = emptyList(),
+    val activeTicketMessages: List<TicketMessage> = emptyList(),
+    val ownerNotifications: List<NotificationItem> = emptyList(),
+    val unreadAlertsCount: Int = 0,
+    val auditLogs: List<AuditLog> = emptyList(),
+    val inspectedUserLogs: List<TaskLog> = emptyList(),
+    val usdtToBdtRate: Double = 120.0,
+    val rateSource: String = "Default",
+    val isBusy: Boolean = false,
+    val isLoadingTickets: Boolean = false,
+    val isLoadingMessages: Boolean = false,
+    val bannerMessage: String? = null,
+    val errorMessage: String? = null,
+)
+
+class AdminViewModel(application: Application) : AndroidViewModel(application) {
+    private val prefs = AppPreferences(application)
+    private val repository = FirestoreRepository(application)
+    private val rateRepository = ExchangeRateRepository()
+
+    private val _uiState = MutableStateFlow(
+        AdminUiState(
+            authorized = repository.isCurrentUserOwner(),
+            ownerEmail = repository.currentEmail().orEmpty(),
+            themeMode = prefs.getThemeMode(),
+        )
+    )
+    val uiState: StateFlow<AdminUiState> = _uiState.asStateFlow()
+
+    private var jobs: MutableList<Job> = mutableListOf()
+    private var alertsBaselineSeeded = false
+
+    init {
+        NotificationHelper.ensureChannels(application)
+        if (_uiState.value.authorized) {
+            bindOwnerSession()
+        }
+    }
+
+    fun isAuthorizedOwner(): Boolean = repository.isCurrentUserOwner()
+
+    fun bindOwnerSession() {
+        if (!repository.isCurrentUserOwner()) return
+        if (jobs.any { it.isActive }) return
+        alertsBaselineSeeded = false
+        _uiState.update {
+            it.copy(
+                authorized = true,
+                ownerEmail = repository.currentEmail().orEmpty(),
+            )
+        }
+        startObservers()
+        startRatePolling()
+        refreshTickets()
+    }
+
+    fun clearSession() {
+        jobs.forEach { it.cancel() }
+        jobs.clear()
+        alertsBaselineSeeded = false
+        _uiState.update {
+            AdminUiState(themeMode = prefs.getThemeMode())
+        }
+    }
+
+    fun toggleTheme() {
+        val next = if (_uiState.value.themeMode == ThemeMode.DARK) ThemeMode.LIGHT else ThemeMode.DARK
+        prefs.setThemeMode(next)
+        _uiState.update { it.copy(themeMode = next) }
+    }
+
+    fun clearMessages() {
+        _uiState.update { it.copy(bannerMessage = null, errorMessage = null) }
+    }
+
+    private fun startObservers() {
+        jobs.forEach { it.cancel() }
+        jobs.clear()
+
+        jobs += viewModelScope.launch {
+            repository.observeAppConfig().catch { }.collect { cfg ->
+                _uiState.update { it.copy(config = cfg) }
+            }
+        }
+        jobs += viewModelScope.launch {
+            repository.observeAllUsers().catch { }.collect { list ->
+                _uiState.update { it.copy(users = list) }
+            }
+        }
+        jobs += viewModelScope.launch {
+            repository.observeAllWithdrawRequests().catch { }.collect { list ->
+                _uiState.update { it.copy(withdraws = list) }
+            }
+        }
+        jobs += viewModelScope.launch {
+            repository.observeOwnerNotifications().catch { }.collect { list ->
+                _uiState.update {
+                    it.copy(ownerNotifications = list, unreadAlertsCount = list.count { n -> !n.read })
+                }
+                dispatchOwnerPushAlerts(list)
+            }
+        }
+        jobs += viewModelScope.launch {
+            repository.observeAuditLogs().catch { }.collect { list ->
+                _uiState.update { it.copy(auditLogs = list) }
+            }
+        }
+    }
+
+    private fun dispatchOwnerPushAlerts(list: List<NotificationItem>) {
+        if (list.isEmpty()) return
+        val shown = prefs.getShownPushIds()
+        val allKeys = list.map { "oa_${it.id}" }
+        if (!alertsBaselineSeeded && shown.isEmpty()) {
+            prefs.addShownPushIds(allKeys)
+            alertsBaselineSeeded = true
+            return
+        }
+        alertsBaselineSeeded = true
+        val brandNew = list.filter { !it.read && !shown.contains("oa_${it.id}") }
+        if (brandNew.isNotEmpty()) {
+            prefs.addShownPushIds(brandNew.map { "oa_${it.id}" })
+            brandNew.take(3).forEach { alert ->
+                NotificationHelper.showPushNotification(
+                    context = getApplication(),
+                    notificationKey = "oa_${alert.id}",
+                    title = alert.title,
+                    body = alert.body,
+                    targetActivityClass = MainActivity::class.java,
+                    important = true,
+                )
+            }
+        }
+    }
+
+    private fun startRatePolling() {
+        jobs += viewModelScope.launch {
+            while (isActive) {
+                val fallback = _uiState.value.config.usdToBdtRate.toDouble().coerceAtLeast(10.0)
+                val res = rateRepository.fetchUsdtToBdt(fallback)
+                _uiState.update { it.copy(usdtToBdtRate = res.usdtToBdt, rateSource = res.source) }
+                delay(60_000L)
+            }
+        }
+    }
+
+    fun saveConfig(config: AppConfig) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            repository.saveAppConfig(config)
+                .onSuccess { _uiState.update { it.copy(isBusy = false, bannerMessage = "Settings saved live!") } }
+                .onFailure { err -> _uiState.update { it.copy(isBusy = false, errorMessage = err.toUserFriendlyMessage()) } }
+        }
+    }
+
+    fun processWithdraw(request: WithdrawRequest, approve: Boolean, note: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            repository.processWithdrawRequest(request, approve, note)
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(isBusy = false, bannerMessage = if (approve) "Withdraw Approved" else "Withdraw Rejected & Refunded")
+                    }
+                }
+                .onFailure { err -> _uiState.update { it.copy(isBusy = false, errorMessage = err.toUserFriendlyMessage()) } }
+        }
+    }
+
+    fun inspectUserLogs(uid: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(inspectedUserLogs = emptyList()) }
+            repository.fetchUserTaskLogsOnce(uid)
+                .onSuccess { logs -> _uiState.update { it.copy(inspectedUserLogs = logs) } }
+                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.toUserFriendlyMessage()) } }
+        }
+    }
+
+    fun toggleUserBan(user: UserProfile, ban: Boolean) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            repository.toggleUserBan(user, ban)
+                .onSuccess { _uiState.update { it.copy(isBusy = false, bannerMessage = if (ban) "User banned" else "User unbanned") } }
+                .onFailure { err -> _uiState.update { it.copy(isBusy = false, errorMessage = err.toUserFriendlyMessage()) } }
+        }
+    }
+
+    fun clearRiskFlag(user: UserProfile) {
+        viewModelScope.launch {
+            repository.setUserRiskFlag(user, false)
+                .onSuccess { _uiState.update { it.copy(bannerMessage = "Risk flag cleared") } }
+                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.toUserFriendlyMessage()) } }
+        }
+    }
+
+    fun sendGlobalNotification(title: String, body: String, category: NotificationCategory, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            repository.sendGlobalNotification(title, body, category)
+                .onSuccess {
+                    _uiState.update { it.copy(isBusy = false, bannerMessage = "Global notification sent!") }
+                    onDone()
+                }
+                .onFailure { err -> _uiState.update { it.copy(isBusy = false, errorMessage = err.toUserFriendlyMessage()) } }
+        }
+    }
+
+    fun sendUserNotification(targetUid: String, title: String, body: String, category: NotificationCategory, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            repository.sendUserNotification(targetUid, title, body, category)
+                .onSuccess {
+                    _uiState.update { it.copy(isBusy = false, bannerMessage = "User notification sent!") }
+                    onDone()
+                }
+                .onFailure { err -> _uiState.update { it.copy(isBusy = false, errorMessage = err.toUserFriendlyMessage()) } }
+        }
+    }
+
+    fun markOwnerAlertRead(item: NotificationItem) {
+        if (item.read) return
+        viewModelScope.launch { repository.markOwnerNotifRead(item.id) }
+    }
+
+    fun markAllOwnerAlertsRead() {
+        val unread = _uiState.value.ownerNotifications.filter { !it.read }
+        viewModelScope.launch { unread.forEach { repository.markOwnerNotifRead(it.id) } }
+    }
+
+    fun refreshTickets() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingTickets = true) }
+            repository.fetchAllTickets()
+                .onSuccess { list -> _uiState.update { it.copy(tickets = list, isLoadingTickets = false) } }
+                .onFailure { err -> _uiState.update { it.copy(isLoadingTickets = false, errorMessage = err.toUserFriendlyMessage()) } }
+        }
+    }
+
+    fun loadTicketMessages(ticketId: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingMessages = true, activeTicketMessages = emptyList()) }
+            repository.fetchTicketMessages(ticketId)
+                .onSuccess { msgs -> _uiState.update { it.copy(activeTicketMessages = msgs, isLoadingMessages = false) } }
+                .onFailure { err -> _uiState.update { it.copy(isLoadingMessages = false, errorMessage = err.toUserFriendlyMessage()) } }
+        }
+    }
+
+    fun replyTicket(ticket: SupportTicket, body: String, closeAfter: Boolean, onSent: () -> Unit) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            repository.replyTicketAsAdmin(ticket, body, closeAfter)
+                .onSuccess {
+                    _uiState.update { it.copy(isBusy = false, bannerMessage = "Reply sent & user notified!") }
+                    loadTicketMessages(ticket.id)
+                    refreshTickets()
+                    onSent()
+                }
+                .onFailure { err -> _uiState.update { it.copy(isBusy = false, errorMessage = err.toUserFriendlyMessage()) } }
+        }
+    }
+
+    override fun onCleared() {
+        jobs.forEach { it.cancel() }
+        super.onCleared()
+    }
+}
