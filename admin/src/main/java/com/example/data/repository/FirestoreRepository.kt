@@ -243,26 +243,32 @@ class FirestoreRepository(context: Context) {
 
     suspend fun sendGlobalNotification(title: String, body: String, category: NotificationCategory): Result<Unit> = runCatchingFirestore {
         val id = "g_${System.currentTimeMillis()}"
+        val cleanTitle = title.trim().take(100)
+        val cleanBody = body.trim().take(600)
         val payload = hashMapOf<String, Any>(
-            "title" to title.trim().take(100),
-            "body" to body.trim().take(600),
+            "title" to cleanTitle,
+            "body" to cleanBody,
             "category" to category.name,
             "read" to false,
             "createdAt" to FieldValue.serverTimestamp(),
         )
         db.collection(AppConstants.GLOBAL_NOTIF_COLLECTION).document(id).set(payload).await()
+        com.example.data.remote.BackendApiClient.notifyGlobal(cleanTitle, cleanBody, category.name, id)
     }
 
     suspend fun sendUserNotification(targetUid: String, title: String, body: String, category: NotificationCategory): Result<Unit> = runCatchingFirestore {
         val id = "n_${System.currentTimeMillis()}"
+        val cleanTitle = title.trim().take(100)
+        val cleanBody = body.trim().take(600)
         val payload = hashMapOf<String, Any>(
-            "title" to title.trim().take(100),
-            "body" to body.trim().take(600),
+            "title" to cleanTitle,
+            "body" to cleanBody,
             "category" to category.name,
             "read" to false,
             "createdAt" to FieldValue.serverTimestamp(),
         )
         userRef(targetUid).collection(AppConstants.NOTIFICATIONS_SUBCOLLECTION).document(id).set(payload).await()
+        com.example.data.remote.BackendApiClient.notifyUser(targetUid, cleanTitle, cleanBody, category.name, id)
     }
 
     private suspend fun createOwnerAlert(title: String, body: String, category: NotificationCategory) {
@@ -764,7 +770,22 @@ class FirestoreRepository(context: Context) {
                     "updatedAt" to FieldValue.serverTimestamp(),
                 ),
             )
-            if (!approve) {
+            if (approve) {
+                val payoutRef = db.collection(AppConstants.RECENT_PAYOUTS_COLLECTION).document(request.id)
+                tx.set(
+                    payoutRef,
+                    hashMapOf<String, Any>(
+                        "maskedName" to AppConstants.maskName(current.userName),
+                        "coins" to current.coins,
+                        "fiatAmount" to current.fiatAmount,
+                        "currency" to current.currency,
+                        "method" to current.method,
+                        "network" to current.network,
+                        "paidDate" to ServerTimeProvider.todayUtcIso(),
+                        "paidAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
+            } else {
                 val uSnap = tx.get(uRef)
                 val user = uSnap.toObject(UserProfile::class.java)
                 if (user != null) {

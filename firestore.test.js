@@ -682,4 +682,140 @@ test("Referral directory, signup bonus, commission rewards, and admin commission
   }));
 });
 
+test("Daily withdraw limit, fcmToken sync, and privacy-safe recentPayouts work strictly", async () => {
+  const ts = new Date(Date.now() - 5000);
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID, { email: OWNER_EMAIL, email_verified: true }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+
+  // Seed appConfig with maxWithdrawPerDay = 2 and Alice with 5000 coins
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("appConfig").doc("public").set({
+      appName: "CoinMint",
+      notice: "Hi",
+      maintenance: false,
+      maintenanceMessage: "Down",
+      minRequiredVersionCode: 1,
+      latestVersionCode: 1,
+      latestVersionName: "2.0",
+      updateUrl: "",
+      updateMessage: "",
+      ownerMarginPercent: 30,
+      coinsPerUsd: 1000,
+      usdToBdtRate: 120,
+      captchaCoins: 10,
+      quizCoins: 12,
+      scratchMinCoins: 5,
+      scratchMaxCoins: 25,
+      spinRewards: [5, 10],
+      dailyCheckInCoins: 20,
+      referralBonusCoins: 100,
+      referralCommissionPercent: 10,
+      captchaDailyLimit: 15,
+      quizDailyLimit: 15,
+      scratchDailyLimit: 10,
+      spinDailyLimit: 10,
+      cooldownSeconds: 20,
+      minWithdrawCoins: 1000,
+      maxWithdrawPerDay: 2,
+      withdrawOptions: [{ id: "bkash_bdt", label: "bKash", network: "Mobile Banking", currency: "BDT", minCoins: 1000, enabled: true }],
+      adNetwork: "TEST",
+      adAppId: "",
+      adRewardedUnitId: "",
+      securityEnforceVpn: true,
+      securityEnforceAdBlock: true,
+      securityEnforceRoot: true,
+      securityEnforceMod: true,
+      updatedAt: ts,
+    });
+    await ctx.firestore().collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice Rahman",
+      email: "alice@example.com",
+      referralCode: "CMALICE9",
+      coins: 5000,
+      totalEarned: 5000,
+      captchaToday: 0,
+      quizToday: 0,
+      scratchToday: 0,
+      spinToday: 0,
+      todayDate: "2026-12-25",
+      streakDays: 1,
+      referralCount: 0,
+      savedAccounts: {},
+      banned: false,
+      riskFlag: false,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  // 1) User saves FCM token via Tier 2h
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).update({
+    fcmToken: "fcm_sample_token_123456",
+    updatedAt: new Date(Date.now() - 4000),
+  }));
+
+  // 2) Withdraw #1 (limit = 2) succeeds
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).update({
+    coins: 4000,
+    savedAccounts: { bkash_bdt: "01712345678" },
+    withdrawToday: 1,
+    withdrawTodayDate: "2026-12-25",
+    updatedAt: new Date(Date.now() - 3000),
+  }));
+
+  // 3) Withdraw #2 (limit = 2) succeeds
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).update({
+    coins: 3000,
+    savedAccounts: { bkash_bdt: "01712345678" },
+    withdrawToday: 2,
+    withdrawTodayDate: "2026-12-25",
+    updatedAt: new Date(Date.now() - 2000),
+  }));
+
+  // 4) Withdraw #3 same day MUST fail (exceeds maxWithdrawPerDay = 2)
+  await assertFails(aliceDb.collection("users").doc(ALICE_UID).update({
+    coins: 2000,
+    savedAccounts: { bkash_bdt: "01712345678" },
+    withdrawToday: 3,
+    withdrawTodayDate: "2026-12-25",
+    updatedAt: new Date(Date.now() - 1000),
+  }));
+
+  // 5) Privacy-safe recentPayouts: owner can write, user can read, user cannot write, owner cannot leak email
+  await assertSucceeds(ownerDb.collection("recentPayouts").doc("wd_1").set({
+    maskedName: "Al***an",
+    coins: 1000,
+    fiatAmount: 120,
+    currency: "BDT",
+    method: "bKash",
+    network: "Mobile Banking",
+    paidDate: "2026-12-25",
+    paidAt: new Date(Date.now() - 1000),
+  }));
+  await assertSucceeds(aliceDb.collection("recentPayouts").get());
+  await assertFails(aliceDb.collection("recentPayouts").doc("wd_fake").set({
+    maskedName: "Ha***er",
+    coins: 9999,
+    fiatAmount: 500,
+    currency: "BDT",
+    method: "bKash",
+    network: "Mobile Banking",
+    paidDate: "2026-12-25",
+    paidAt: new Date(Date.now() - 500),
+  }));
+  await assertFails(ownerDb.collection("recentPayouts").doc("wd_leak").set({
+    maskedName: "Al***an",
+    userEmail: "alice@example.com",
+    coins: 1000,
+    fiatAmount: 120,
+    currency: "BDT",
+    method: "bKash",
+    network: "Mobile Banking",
+    paidDate: "2026-12-25",
+    paidAt: new Date(Date.now() - 500),
+  }));
+});
+
+
 

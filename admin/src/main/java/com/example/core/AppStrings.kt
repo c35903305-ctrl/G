@@ -132,7 +132,7 @@ data class AppStrings(
 
 val BnStrings = AppStrings(
     isBengali = true,
-    appName = "CoinMint",
+    appName = "Leaf Rewards",
     loginSubtitle = "খেলুন, কয়েন আয় করুন ও নিরাপদে উইথড্র করুন",
     signInGoogle = "Google দিয়ে সাইন-ইন করুন",
     signingIn = "সাইন-ইন হচ্ছে...",
@@ -250,7 +250,7 @@ val BnStrings = AppStrings(
 
 val EnStrings = AppStrings(
     isBengali = false,
-    appName = "CoinMint",
+    appName = "Leaf Rewards",
     loginSubtitle = "Play, earn coins & withdraw securely",
     signInGoogle = "Sign in with Google",
     signingIn = "Signing in...",

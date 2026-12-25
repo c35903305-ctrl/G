@@ -11,6 +11,7 @@ import com.example.data.model.AppConfig
 import com.example.data.model.LeaderboardEntry
 import com.example.data.model.NotificationCategory
 import com.example.data.model.NotificationItem
+import com.example.data.model.RecentPayout
 import com.example.data.model.SupportTicket
 import com.example.data.model.TaskLog
 import com.example.data.model.TaskType
@@ -312,6 +313,12 @@ class FirestoreRepository(context: Context) {
                 "createdAt" to FieldValue.serverTimestamp(),
             )
             db.collection(AppConstants.OWNER_NOTIF_COLLECTION).document(id).set(payload).await()
+            com.example.data.remote.BackendApiClient.notifyAdmin(
+                title = title.trim().take(100),
+                body = body.trim().take(600),
+                category = category.name,
+                notifId = id,
+            )
         } catch (_: Exception) {
             // Never fail primary user mutation if owner alert fails
         }
@@ -329,6 +336,14 @@ class FirestoreRepository(context: Context) {
     suspend fun applyReferralCode(uid: String, code: String, config: AppConfig): Result<Unit> = runCatchingFirestore {
         val clean = code.trim().uppercase().take(24)
         require(clean.length >= 4) { "Invalid referral code" }
+
+        if (com.example.data.remote.BackendApiClient.isConfigured()) {
+            com.example.data.remote.BackendApiClient.post(
+                "/api/actions/apply-referral",
+                org.json.JSONObject().put("code", clean),
+            ).getOrThrow()
+            return@runCatchingFirestore
+        }
 
         val snap = userRef(uid).get().await()
         val ownCode = snap.getString("referralCode").orEmpty().trim().uppercase()
@@ -509,6 +524,13 @@ class FirestoreRepository(context: Context) {
      * Editing the phone's clock CANNOT bypass this check.
      */
     suspend fun claimDailyCheckIn(config: AppConfig): Result<Long> = runCatchingFirestore {
+        if (com.example.data.remote.BackendApiClient.isConfigured()) {
+            val res = com.example.data.remote.BackendApiClient.post(
+                "/api/actions/checkin",
+                org.json.JSONObject(),
+            ).getOrThrow()
+            return@runCatchingFirestore res.optLong("earnedCoins", 1L).coerceAtLeast(1L)
+        }
         val uid = currentUid() ?: error("Not signed in")
         val split = ProfitCalculator.calculate(config.dailyCheckInCoins, config.ownerMarginPercent)
         val uRef = userRef(uid)
@@ -596,6 +618,15 @@ class FirestoreRepository(context: Context) {
         referenceTag: String = UUID.randomUUID().toString().take(8),
     ): Result<Long> = runCatchingFirestore {
         require(taskType != TaskType.CHECK_IN)
+        if (com.example.data.remote.BackendApiClient.isConfigured() &&
+            (taskType == TaskType.CAPTCHA || taskType == TaskType.QUIZ || taskType == TaskType.SCRATCH)
+        ) {
+            val res = com.example.data.remote.BackendApiClient.post(
+                "/api/actions/game-reward",
+                org.json.JSONObject().put("taskType", taskType.name),
+            ).getOrThrow()
+            return@runCatchingFirestore res.optLong("earnedCoins", 1L).coerceAtLeast(1L)
+        }
         val uid = currentUid() ?: error("Not signed in")
         val split = ProfitCalculator.calculate(grossCoins, config.ownerMarginPercent)
         val uRef = userRef(uid)
@@ -720,6 +751,37 @@ class FirestoreRepository(context: Context) {
         awaitClose { reg.remove() }
     }
 
+    fun observeRecentPayouts(limitCount: Long = 15L): Flow<List<RecentPayout>> = callbackFlow {
+        val reg = db.collection(AppConstants.RECENT_PAYOUTS_COLLECTION)
+            .orderBy("paidAt", Query.Direction.DESCENDING)
+            .limit(limitCount)
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    handleFirestoreError(error, OperationType.LIST, AppConstants.RECENT_PAYOUTS_COLLECTION)
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.mapNotNull { it.toObject(RecentPayout::class.java) }.orEmpty()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    suspend fun saveFcmToken(uid: String, token: String) {
+        val clean = token.trim().take(512)
+        if (uid.isBlank() || clean.isBlank()) return
+        try {
+            userRef(uid).update(
+                mapOf(
+                    "fcmToken" to clean,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+        } catch (_: Exception) {
+            // Non-blocking: token will sync on next app launch
+        }
+    }
+
     suspend fun submitWithdrawRequest(
         option: WithdrawOption,
         accountDetails: String,
@@ -735,6 +797,18 @@ class FirestoreRepository(context: Context) {
         val minAllowed = maxOf(option.minCoins, 10L)
         require(coins >= minAllowed) { "Minimum withdraw is $minAllowed coins" }
 
+        if (com.example.data.remote.BackendApiClient.isConfigured()) {
+            com.example.data.remote.BackendApiClient.post(
+                "/api/actions/withdraw",
+                org.json.JSONObject()
+                    .put("optionId", option.id)
+                    .put("accountDetails", cleanAccount)
+                    .put("coins", coins)
+                    .put("usdtToBdtRate", usdtToBdtRate),
+            ).getOrThrow()
+            return@runCatchingFirestore
+        }
+
         val fiatAmount = if (option.currency.equals("BDT", ignoreCase = true)) {
             ProfitCalculator.round2(ProfitCalculator.coinsToBdt(coins, config.coinsPerUsd, usdtToBdtRate))
         } else {
@@ -742,6 +816,8 @@ class FirestoreRepository(context: Context) {
         }.coerceAtLeast(0.01)
 
         val uRef = userRef(uid)
+        val today = ServerTimeProvider.todayUtcIso()
+        val maxPerDay = config.maxWithdrawPerDay.coerceIn(1L, 20L)
         val reqId = "wd_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}"
         val reqRef = db.collection(AppConstants.WITHDRAW_COLLECTION).document(reqId)
 
@@ -751,6 +827,11 @@ class FirestoreRepository(context: Context) {
             val user = snap.toObject(UserProfile::class.java) ?: error("Profile not found")
             if (user.banned) error("Account is suspended")
             if (user.coins < coins) error("Insufficient balance")
+            val usedToday = user.withdrawsUsedToday(today)
+            if (usedToday >= maxPerDay) {
+                error("Daily withdraw limit reached ($usedToday/$maxPerDay). Try again tomorrow.")
+            }
+            val nextWithdrawToday = if (user.withdrawTodayDate == today) usedToday + 1L else 1L
             userNameForAlert = user.displayName
 
             val nextSaved = user.savedAccounts.toMutableMap().apply {
@@ -762,6 +843,8 @@ class FirestoreRepository(context: Context) {
                 mapOf(
                     "coins" to (user.coins - coins),
                     "savedAccounts" to nextSaved,
+                    "withdrawToday" to nextWithdrawToday,
+                    "withdrawTodayDate" to today,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 ),
             )

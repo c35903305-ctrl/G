@@ -117,6 +117,7 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
 
         jobs += viewModelScope.launch {
             repository.observeAppConfig().catch { }.collect { cfg ->
+                com.example.data.remote.BackendApiClient.workerUrl = cfg.workerUrl
                 _uiState.update { it.copy(config = cfg) }
             }
         }

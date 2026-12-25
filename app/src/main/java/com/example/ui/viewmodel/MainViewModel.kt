@@ -15,6 +15,7 @@ import com.example.core.toUserFriendlyMessage
 import com.example.data.model.AppConfig
 import com.example.data.model.LeaderboardEntry
 import com.example.data.model.NotificationItem
+import com.example.data.model.RecentPayout
 import com.example.data.model.SupportTicket
 import com.example.data.model.TaskLog
 import com.example.data.model.TaskType
@@ -40,6 +41,7 @@ data class MainUiState(
     val user: UserProfile? = null,
     val taskLogs: List<TaskLog> = emptyList(),
     val withdraws: List<WithdrawRequest> = emptyList(),
+    val recentPayouts: List<RecentPayout> = emptyList(),
     val notifications: List<NotificationItem> = emptyList(),
     val unreadNotifCount: Int = 0,
     val themeMode: ThemeMode = ThemeMode.LIGHT,
@@ -89,6 +91,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var globalNotifJob: Job? = null
     private var userNotifJob: Job? = null
     private var leaderboardJob: Job? = null
+    private var recentPayoutsJob: Job? = null
     private var referralRewardsJob: Job? = null
     private var ratePollJob: Job? = null
     private var tickerJob: Job? = null
@@ -147,6 +150,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.observeAppConfig()
                 .catch { /* defaults kept */ }
                 .collect { cfg ->
+                    com.example.data.remote.BackendApiClient.workerUrl = cfg.workerUrl
                     _uiState.update { it.copy(config = cfg) }
                     refreshSecurityCheck()
                 }
@@ -209,6 +213,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
         }
 
+        recentPayoutsJob?.cancel()
+        recentPayoutsJob = viewModelScope.launch {
+            repository.observeRecentPayouts()
+                .catch { }
+                .collect { payouts ->
+                    _uiState.update { it.copy(recentPayouts = payouts) }
+                }
+        }
+
         referralRewardsJob?.cancel()
         referralRewardsJob = viewModelScope.launch {
             repository.observeUnclaimedReferralRewards(uid)
@@ -234,6 +247,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         globalNotifJob?.cancel()
         userNotifJob?.cancel()
         leaderboardJob?.cancel()
+        recentPayoutsJob?.cancel()
         referralRewardsJob?.cancel()
         cachedGlobalNotifs = emptyList()
         cachedUserNotifs = emptyList()
@@ -593,6 +607,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .onFailure { err ->
                     _uiState.update { it.copy(isBusy = false, errorMessage = err.toUserFriendlyMessage()) }
                 }
+        }
+    }
+
+    fun registerFcmToken(token: String) {
+        val uid = currentUid ?: return
+        viewModelScope.launch {
+            repository.saveFcmToken(uid, token)
         }
     }
 }

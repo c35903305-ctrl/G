@@ -1,0 +1,8 @@
+name = "leaf-rewards-backend"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+FIREBASE_PROJECT_ID = "gen-lang-client-0371032936"
+FIRESTORE_DATABASE_ID = "ai-studio-android-f8fa6e9a-95f9-4e68-865a-f10a84b3b702"
+OWNER_EMAIL = "animeordinary98@gmail.com"

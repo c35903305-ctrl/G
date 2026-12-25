@@ -33,7 +33,7 @@ object NotificationHelper {
                 "Announcements",
                 NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
-                description = "General CoinMint updates and announcements"
+                description = "General Leaf Rewards updates and announcements"
             }
             nm.createNotificationChannel(important)
             nm.createNotificationChannel(general)
@@ -76,7 +76,7 @@ object NotificationHelper {
         val channelId = if (important) CHANNEL_IMPORTANT else CHANNEL_GENERAL
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(title.ifBlank { "CoinMint" })
+            .setContentTitle(title.ifBlank { "Leaf Rewards" })
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(if (important) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)

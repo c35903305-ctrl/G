@@ -97,7 +97,7 @@ data class WithdrawOption(
 @IgnoreExtraProperties
 data class AppConfig(
     @DocumentId val id: String = "public",
-    val appName: String = "CoinMint",
+    val appName: String = "Leaf Rewards",
     val notice: String = "Play daily games fairly. Complete rewarded ads to earn coins!",
     val maintenance: Boolean = false,
     val maintenanceMessage: String = "We are upgrading our servers. Please check back soon.",
@@ -105,7 +105,7 @@ data class AppConfig(
     val latestVersionCode: Long = 1L,
     val latestVersionName: String = "2.0",
     val updateUrl: String = "",
-    val updateMessage: String = "A newer version of CoinMint is available with fixes and improvements.",
+    val updateMessage: String = "A newer version of Leaf Rewards is available with fixes and improvements.",
     val ownerMarginPercent: Long = 35L,
     val coinsPerUsd: Long = 1000L,
     val usdToBdtRate: Long = 120L,
@@ -123,6 +123,7 @@ data class AppConfig(
     val spinDailyLimit: Long = 10L,
     val cooldownSeconds: Long = 25L,
     val minWithdrawCoins: Long = 1000L,
+    val maxWithdrawPerDay: Long = 3L,
     val withdrawOptions: List<WithdrawOption> = WithdrawOption.defaults(),
     val adNetwork: String = AdNetworkType.TEST.name,
     val adAppId: String = "",
@@ -131,10 +132,11 @@ data class AppConfig(
     val securityEnforceAdBlock: Boolean = true,
     val securityEnforceRoot: Boolean = true,
     val securityEnforceMod: Boolean = true,
+    val workerUrl: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
     fun toMap(): Map<String, Any> = mapOf(
-        "appName" to appName.trim().take(30).ifBlank { "CoinMint" },
+        "appName" to appName.trim().take(30).ifBlank { "Leaf Rewards" },
         "notice" to notice.trim().take(400),
         "maintenance" to maintenance,
         "maintenanceMessage" to maintenanceMessage.trim().take(400),
@@ -160,6 +162,7 @@ data class AppConfig(
         "spinDailyLimit" to spinDailyLimit.coerceIn(1L, 500L),
         "cooldownSeconds" to cooldownSeconds.coerceIn(0L, 3600L),
         "minWithdrawCoins" to minWithdrawCoins.coerceIn(10L, 1000000L),
+        "maxWithdrawPerDay" to maxWithdrawPerDay.coerceIn(1L, 20L),
         "withdrawOptions" to withdrawOptions.ifEmpty { WithdrawOption.defaults() }.take(20).map { it.toMap() },
         "adNetwork" to (AdNetworkType.entries.firstOrNull { it.name == adNetwork }?.name ?: AdNetworkType.TEST.name),
         "adAppId" to adAppId.trim().take(200),
@@ -168,6 +171,7 @@ data class AppConfig(
         "securityEnforceAdBlock" to securityEnforceAdBlock,
         "securityEnforceRoot" to securityEnforceRoot,
         "securityEnforceMod" to securityEnforceMod,
+        "workerUrl" to workerUrl.trim().take(200),
         "updatedAt" to FieldValue.serverTimestamp(),
     )
 
@@ -185,7 +189,7 @@ data class AppConfig(
                 ?: listOf(5L, 10L, 15L, 20L, 30L, 50L)
             return AppConfig(
                 id = docId,
-                appName = raw["appName"] as? String ?: "CoinMint",
+                appName = raw["appName"] as? String ?: "Leaf Rewards",
                 notice = raw["notice"] as? String ?: "",
                 maintenance = raw["maintenance"] as? Boolean ?: false,
                 maintenanceMessage = raw["maintenanceMessage"] as? String ?: "Under maintenance. Please try again later.",
@@ -211,6 +215,7 @@ data class AppConfig(
                 spinDailyLimit = (raw["spinDailyLimit"] as? Number)?.toLong() ?: 10L,
                 cooldownSeconds = (raw["cooldownSeconds"] as? Number)?.toLong() ?: 25L,
                 minWithdrawCoins = (raw["minWithdrawCoins"] as? Number)?.toLong() ?: 1000L,
+                maxWithdrawPerDay = ((raw["maxWithdrawPerDay"] as? Number)?.toLong() ?: 3L).coerceIn(1L, 20L),
                 withdrawOptions = parsedOpts,
                 adNetwork = raw["adNetwork"] as? String ?: AdNetworkType.TEST.name,
                 adAppId = raw["adAppId"] as? String ?: "",
@@ -219,6 +224,7 @@ data class AppConfig(
                 securityEnforceAdBlock = raw["securityEnforceAdBlock"] as? Boolean ?: true,
                 securityEnforceRoot = raw["securityEnforceRoot"] as? Boolean ?: true,
                 securityEnforceMod = raw["securityEnforceMod"] as? Boolean ?: true,
+                workerUrl = (raw["workerUrl"] as? String).orEmpty().trim(),
                 updatedAt = raw["updatedAt"] as? Timestamp,
             )
         }
@@ -248,6 +254,9 @@ data class UserProfile(
     val referralIncome: Long = 0L,
     val monthlyEarned: Long = 0L,
     val earnedMonth: String = "",
+    val withdrawToday: Long = 0L,
+    val withdrawTodayDate: String = "",
+    val fcmToken: String = "",
     val savedAccounts: Map<String, String> = emptyMap(),
     val banned: Boolean = false,
     val riskFlag: Boolean = false,
@@ -265,7 +274,25 @@ data class UserProfile(
             TaskType.CHECK_IN -> 0L
         }
     }
+
+    fun withdrawsUsedToday(utcToday: String): Long {
+        return if (withdrawTodayDate == utcToday) withdrawToday.coerceAtLeast(0L) else 0L
+    }
 }
+
+@Keep
+@IgnoreExtraProperties
+data class RecentPayout(
+    @DocumentId val id: String = "",
+    val maskedName: String = "",
+    val coins: Long = 0L,
+    val fiatAmount: Double = 0.0,
+    val currency: String = "BDT",
+    val method: String = "",
+    val network: String = "",
+    val paidDate: String = "",
+    @ServerTimestamp val paidAt: Timestamp? = null,
+)
 
 @Keep
 @IgnoreExtraProperties

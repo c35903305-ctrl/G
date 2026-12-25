@@ -245,7 +245,7 @@ fun ProfileScreen(
                 OutlinedButton(
                     onClick = {
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cm.setPrimaryClip(ClipData.newPlainText("CoinMint Code", ownCode))
+                        cm.setPrimaryClip(ClipData.newPlainText("Leaf Rewards Code", ownCode))
                     },
                     modifier = Modifier.height(48.dp),
                 ) {
@@ -257,7 +257,7 @@ fun ProfileScreen(
                     onClick = {
                         val sendIntent = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, "Join CoinMint with my referral code: $ownCode")
+                            putExtra(Intent.EXTRA_TEXT, "Join Leaf Rewards with my referral code: $ownCode")
                         }
                         context.startActivity(Intent.createChooser(sendIntent, strings.shareCode))
                     },

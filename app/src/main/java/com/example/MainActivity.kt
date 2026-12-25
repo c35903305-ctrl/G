@@ -143,6 +143,13 @@ private fun CoinMintRoot() {
             vm.bindUserSession(it)
             NotificationSyncWorker.schedule(context)
             requestNotifPermissionIfNeeded()
+            runCatching {
+                val messaging = com.google.firebase.messaging.FirebaseMessaging.getInstance()
+                messaging.subscribeToTopic(com.example.core.AppConstants.FCM_TOPIC_GLOBAL)
+                messaging.token.addOnSuccessListener { token ->
+                    if (!token.isNullOrBlank()) vm.registerFcmToken(token)
+                }
+            }
         }
     }
 

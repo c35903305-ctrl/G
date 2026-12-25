@@ -60,6 +60,7 @@ service cloud.firestore {
         && data.spinDailyLimit is number && data.spinDailyLimit >= 1 && data.spinDailyLimit <= 500
         && data.cooldownSeconds is number && data.cooldownSeconds >= 0 && data.cooldownSeconds <= 3600
         && data.minWithdrawCoins is number && data.minWithdrawCoins >= 10 && data.minWithdrawCoins <= 1000000
+        && (!('maxWithdrawPerDay' in data) || (data.maxWithdrawPerDay is number && data.maxWithdrawPerDay >= 1 && data.maxWithdrawPerDay <= 20))
         && data.withdrawOptions is list && data.withdrawOptions.size() >= 1 && data.withdrawOptions.size() <= 20
         && data.adNetwork in ['TEST', 'ADMOB', 'UNITY', 'APPLOVIN', 'STARTIO']
         && data.adAppId is string && data.adAppId.size() <= 200
@@ -68,6 +69,7 @@ service cloud.firestore {
         && data.securityEnforceAdBlock is bool
         && data.securityEnforceRoot is bool
         && data.securityEnforceMod is bool
+        && (!('workerUrl' in data) || (data.workerUrl is string && data.workerUrl.size() <= 200))
         && isValidTimestamp(data.updatedAt);
     }
 
@@ -82,8 +84,8 @@ service cloud.firestore {
           'userId', 'displayName', 'email', 'referralCode', 'referredBy', 'referrerUid',
           'coins', 'totalEarned', 'captchaToday', 'quizToday', 'scratchToday', 'spinToday',
           'todayDate', 'streakDays', 'lastCheckInAt', 'referralCount', 'referralIncome',
-          'monthlyEarned', 'earnedMonth', 'savedAccounts',
-          'banned', 'riskFlag', 'createdAt', 'updatedAt', 'lastTaskAt'
+          'monthlyEarned', 'earnedMonth', 'withdrawToday', 'withdrawTodayDate', 'fcmToken',
+          'savedAccounts', 'banned', 'riskFlag', 'createdAt', 'updatedAt', 'lastTaskAt'
         ])
         && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
@@ -104,6 +106,9 @@ service cloud.firestore {
         && (!('referralIncome' in data) || data.referralIncome == null || (data.referralIncome is number && data.referralIncome >= 0 && data.referralIncome <= 100000000))
         && (!('monthlyEarned' in data) || data.monthlyEarned == null || (data.monthlyEarned is number && data.monthlyEarned >= 0 && data.monthlyEarned <= 100000000))
         && (!('earnedMonth' in data) || data.earnedMonth == null || (data.earnedMonth is string && data.earnedMonth.size() <= 10))
+        && (!('withdrawToday' in data) || data.withdrawToday == null || (data.withdrawToday is number && data.withdrawToday >= 0 && data.withdrawToday <= 100))
+        && (!('withdrawTodayDate' in data) || data.withdrawTodayDate == null || (data.withdrawTodayDate is string && data.withdrawTodayDate.size() <= 16))
+        && (!('fcmToken' in data) || data.fcmToken == null || (data.fcmToken is string && data.fcmToken.size() <= 512))
         && data.savedAccounts is map && data.savedAccounts.size() <= 30
         && data.banned is bool
         && data.riskFlag is bool
@@ -226,12 +231,27 @@ service cloud.firestore {
       let notBanned = prev.get('banned', false) == false;
       let delta = data.coins - prev.coins;
       return (
+        // Tier 2h: Save device FCM push token (fast path)
+        changed.hasOnly(['fcmToken', 'updatedAt']) ||
+        // Tier 2e: Flag suspicious activity detected locally
+        (changed.hasOnly(['riskFlag', 'updatedAt']) && data.riskFlag == true) ||
         // Tier 2a: Profile & referral update (strictly blocks self-referral!)
         (notBanned
           && changed.hasOnly(['displayName', 'referredBy', 'referrerUid', 'updatedAt'])
           && (prev.get('referredBy', '') == '' || data.referredBy == prev.referredBy)
-          && (!('referredBy' in data) || data.referredBy == null || data.referredBy == '' || data.referredBy.upper() != prev.referralCode.upper())
-          && (!('referrerUid' in data) || data.referrerUid == null || data.referrerUid == '' || data.referrerUid != request.auth.uid)) ||
+          && data.get('referredBy', '').upper() != prev.referralCode.upper()
+          && data.get('referrerUid', '') != request.auth.uid) ||
+        // Tier 2d: Withdraw deduction + daily withdraw counter + auto-save withdraw address
+        (notBanned
+          && changed.hasOnly(['coins', 'savedAccounts', 'withdrawToday', 'withdrawTodayDate', 'updatedAt'])
+          && data.coins >= 0 && data.coins < prev.coins
+          && (!('withdrawToday' in data) || (
+            data.withdrawToday >= 1
+            && (data.withdrawTodayDate != prev.get('withdrawTodayDate', '')
+              ? data.withdrawToday == 1
+              : data.withdrawToday == prev.get('withdrawToday', 0) + 1)
+            && data.withdrawToday <= get(/databases/$(database)/documents/appConfig/public).data.get('maxWithdrawPerDay', 3)
+          ))) ||
         // Tier 2b: SERVER-TIME PROTECTED Daily Check-In (null-safe, phone clock bypass impossible!)
         (notBanned
           && changed.hasOnly([
@@ -239,7 +259,7 @@ service cloud.firestore {
           ])
           && delta >= 0 && delta <= 500
           && (data.totalEarned - prev.totalEarned) == delta
-          && data.lastCheckInAt is timestamp && data.lastCheckInAt <= request.time
+          && isValidTimestamp(data.lastCheckInAt)
           && (prev.get('lastCheckInAt', null) == null || prev.lastCheckInAt.date() < request.time.date())) ||
         // Tier 2c: Game reward credit with per-game counters & monthly leaderboard tracking
         (notBanned
@@ -250,20 +270,6 @@ service cloud.firestore {
           ])
           && delta >= 0 && delta <= 2000
           && (data.totalEarned - prev.totalEarned) == delta) ||
-        // Tier 2d: Withdraw deduction + auto-save withdraw address
-        (notBanned
-          && changed.hasOnly(['coins', 'savedAccounts', 'updatedAt'])
-          && data.coins >= 0 && data.coins < prev.coins) ||
-        // Tier 2e: Flag suspicious activity detected locally
-        (changed.hasOnly(['riskFlag', 'updatedAt']) && data.riskFlag == true) ||
-        // Tier 2f: One-time safe v1 -> v2 schema migration
-        (data.coins == prev.get('coins', 0)
-          && data.totalEarned == prev.get('totalEarned', 0)
-          && data.banned == prev.get('banned', false)
-          && changed.hasOnly([
-            'captchaToday', 'quizToday', 'scratchToday', 'spinToday', 'savedAccounts',
-            'todayDate', 'socialUsername', 'todayTasks', 'lastCheckInDate', 'updatedAt'
-          ])) ||
         // Tier 2g: Claim pending referral signup bonuses & commissions owed to this user
         (notBanned
           && changed.hasOnly(['coins', 'totalEarned', 'referralIncome', 'referralCount', 'updatedAt'])
@@ -271,7 +277,15 @@ service cloud.firestore {
           && (data.totalEarned - prev.totalEarned) == delta
           && (data.get('referralIncome', 0) - prev.get('referralIncome', 0)) == delta
           && data.referralCount >= prev.get('referralCount', 0)
-          && (data.referralCount - prev.get('referralCount', 0)) <= 20)
+          && (data.referralCount - prev.get('referralCount', 0)) <= 20) ||
+        // Tier 2f: One-time safe v1 -> v2 schema migration
+        (data.coins == prev.get('coins', 0)
+          && data.totalEarned == prev.get('totalEarned', 0)
+          && data.banned == prev.get('banned', false)
+          && changed.hasOnly([
+            'captchaToday', 'quizToday', 'scratchToday', 'spinToday', 'savedAccounts',
+            'todayDate', 'socialUsername', 'todayTasks', 'lastCheckInDate', 'updatedAt'
+          ]))
       );
     }
 
@@ -509,7 +523,29 @@ service cloud.firestore {
       allow delete: if isOwner();
     }
 
-    // 8. Audit logs (legacy/optional)
+    // 8. Privacy-safe Daily Paid Notice (masked name, amount, method & network ONLY — zero email/UID/account)
+    match /recentPayouts/{payoutId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isOwner()
+        && isValidId(payoutId)
+        && incoming().keys().hasAll([
+          'maskedName', 'coins', 'fiatAmount', 'currency', 'method', 'network', 'paidDate', 'paidAt'
+        ])
+        && incoming().keys().hasOnly([
+          'maskedName', 'coins', 'fiatAmount', 'currency', 'method', 'network', 'paidDate', 'paidAt'
+        ])
+        && incoming().maskedName is string && incoming().maskedName.size() >= 1 && incoming().maskedName.size() <= 40
+        && incoming().coins is number && incoming().coins >= 10 && incoming().coins <= 100000000
+        && incoming().fiatAmount is number && incoming().fiatAmount > 0 && incoming().fiatAmount <= 10000000
+        && incoming().currency is string && incoming().currency.size() >= 2 && incoming().currency.size() <= 12
+        && incoming().method is string && incoming().method.size() >= 1 && incoming().method.size() <= 40
+        && incoming().network is string && incoming().network.size() >= 1 && incoming().network.size() <= 40
+        && incoming().paidDate is string && incoming().paidDate.size() <= 16
+        && isValidTimestamp(incoming().paidAt);
+      allow delete: if isOwner();
+    }
+
+    // 9. Audit logs (legacy/optional)
     match /auditLogs/{eventId} {
       allow get, list: if isOwner();
       allow create: if isOwner()

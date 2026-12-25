@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.CardGiftcard
@@ -66,6 +67,7 @@ import com.example.core.AppStrings
 import com.example.core.LocalStrings
 import com.example.core.ProfitCalculator
 import com.example.core.ServerTimeProvider
+import com.example.data.model.RecentPayout
 import com.example.data.model.TaskLog
 import com.example.data.model.TaskType
 import com.example.ui.components.CoinPill
@@ -238,50 +240,18 @@ fun HomeScreen(
                         }
                     }
                     Spacer(Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = AppConstants.formatCoins(coins),
-                                style = MaterialTheme.typography.displaySmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                            )
-                            Text(
-                                text = "${strings.approxValue}: ৳$bdtApprox  •  $$usdApprox",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = Color.White.copy(alpha = 0.9f),
-                            )
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        Button(
-                            onClick = { onNavigateToGames(-1) },
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFFF3D9A4),
-                                contentColor = Color(0xFF103A2A),
-                            ),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("home_earn_more_btn"),
-                        ) {
-                            Text(
-                                text = strings.earnMoreBtn,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = strings.earnMoreBtn,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = AppConstants.formatCoins(coins),
+                            style = MaterialTheme.typography.displaySmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                        )
+                        Text(
+                            text = "${strings.approxValue}: ৳$bdtApprox  •  $$usdApprox",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.9f),
+                        )
                     }
                     Spacer(Modifier.height(16.dp))
                     Row(
@@ -454,6 +424,23 @@ fun HomeScreen(
             }
         }
 
+        // Daily Paid Notice (privacy-safe masked names, amount & method/network)
+        item {
+            SectionHeader(
+                title = strings.dailyPaidNoticeTitle,
+                subtitle = strings.dailyPaidNoticeSubtitle,
+            )
+        }
+        if (state.recentPayouts.isEmpty()) {
+            item {
+                EmptyStateCard(Icons.Filled.AccountBalanceWallet, strings.noPaidToday)
+            }
+        } else {
+            items(state.recentPayouts.take(6), key = { "payout_${it.id}" }) { payout ->
+                DailyPaidNoticeRow(payout = payout, paidBadge = strings.paidBadge)
+            }
+        }
+
         // Recent Earnings (clean top 5 rows)
         item {
             SectionHeader(title = strings.recentEarnings)
@@ -556,5 +543,83 @@ private fun HeroMiniStat(
         Spacer(Modifier.height(2.dp))
         Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
         Text(label, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.8f), maxLines = 1)
+    }
+}
+
+@Composable
+private fun DailyPaidNoticeRow(payout: RecentPayout, paidBadge: String) {
+    val dark = isAppDarkTheme()
+    val amountText = if (payout.currency.equals("BDT", ignoreCase = true)) {
+        "৳${String.format(Locale.US, "%.2f", payout.fiatAmount)}"
+    } else {
+        "${String.format(Locale.US, "%.2f", payout.fiatAmount)} ${payout.currency}"
+    }
+    GlassCard(
+        cornerRadius = 18.dp,
+        elevation = 5.dp,
+        accentBorder = ElectricEmerald,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+        modifier = Modifier.testTag("home_paid_notice_row"),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ElectricEmerald.copy(alpha = if (dark) 0.24f else 0.14f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CheckCircle,
+                        contentDescription = paidBadge,
+                        tint = if (dark) Color(0xFF7FE0B6) else ElectricEmerald,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = payout.maskedName.ifBlank { "Pl***r" },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        StatusChip(text = paidBadge, color = if (dark) Color(0xFF7FE0B6) else ElectricEmerald)
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "${payout.method} • ${payout.network} • ${AppConstants.formatDateTime(payout.paidAt?.toDate())}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = amountText,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (dark) Color(0xFF7FE0B6) else ElectricEmerald,
+                    maxLines = 1,
+                )
+                Text(
+                    text = "${AppConstants.formatCoins(payout.coins)} c",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+        }
     }
 }

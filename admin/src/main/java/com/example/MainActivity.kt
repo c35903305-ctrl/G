@@ -109,6 +109,10 @@ private fun AdminRoot() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !NotificationHelper.hasPermission(context)) {
                 notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
+            runCatching {
+                com.google.firebase.messaging.FirebaseMessaging.getInstance()
+                    .subscribeToTopic(AppConstants.FCM_TOPIC_ADMIN)
+            }
         }
     }
 
@@ -160,7 +164,7 @@ private fun AdminRoot() {
                             Text("Owner Access Only", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.height(8.dp))
                             Text(
-                                text = "Signed in as $signedInEmail.\nOnly ${AppConstants.OWNER_EMAIL} can access CoinMint Admin.",
+                                text = "Signed in as $signedInEmail.\nOnly ${AppConstants.OWNER_EMAIL} can access Leaf Rewards Admin.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
@@ -223,7 +227,7 @@ private fun AdminSignInScreen(
                     Icon(Icons.Filled.AdminPanelSettings, contentDescription = null, tint = Color.White, modifier = Modifier.size(38.dp))
                 }
                 Spacer(Modifier.height(16.dp))
-                Text("CoinMint Admin", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+                Text("Leaf Rewards Admin", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = "Standalone Owner Console",

@@ -1,0 +1,32 @@
+package com.example.core
+
+import com.example.MainActivity
+import com.google.firebase.messaging.FirebaseMessagingService
+import com.google.firebase.messaging.RemoteMessage
+
+/**
+ * Receives instant high-priority FCM push notifications for CoinMint Admin.
+ * SECURITY / risk alerts are intentionally filtered out.
+ */
+class CoinMintMessagingService : FirebaseMessagingService() {
+
+    override fun onMessageReceived(message: RemoteMessage) {
+        super.onMessageReceived(message)
+        val category = message.data["category"].orEmpty().uppercase()
+        if (category == "SECURITY") return
+
+        val title = message.notification?.title ?: message.data["title"].orEmpty()
+        val body = message.notification?.body ?: message.data["body"].orEmpty()
+        if (title.isBlank() && body.isBlank()) return
+
+        val key = message.data["notifId"] ?: message.messageId ?: System.currentTimeMillis().toString()
+        NotificationHelper.showPushNotification(
+            context = applicationContext,
+            notificationKey = "admin_fcm_$key",
+            title = title.ifBlank { "Leaf Rewards Admin" },
+            body = body,
+            targetActivityClass = MainActivity::class.java,
+            important = true,
+        )
+    }
+}

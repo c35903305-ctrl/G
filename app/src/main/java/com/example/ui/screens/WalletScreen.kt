@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import com.example.core.AppConstants
 import com.example.core.LocalStrings
 import com.example.core.ProfitCalculator
+import com.example.core.ServerTimeProvider
 import com.example.data.model.WithdrawOption
 import com.example.ui.components.CoinPill
 import com.example.ui.components.EmptyStateCard
@@ -123,7 +124,10 @@ fun WalletScreen(
     val isValidAcc = AppConstants.isValidWithdrawAddress(selectedOption.currency, selectedOption.network, accountInput)
     val hasSaved = getSavedAccount(selectedOption.id).isNotBlank()
     val balance = state.user?.coins ?: 0L
-    val canSubmit = !state.isBusy && isValidAcc && coinsLong >= selectedOption.minCoins && coinsLong <= balance
+    val maxPerDay = cfg.maxWithdrawPerDay.coerceIn(1L, 20L)
+    val usedToday = state.user?.withdrawsUsedToday(ServerTimeProvider.todayUtcIso()) ?: 0L
+    val dailyLimitReached = usedToday >= maxPerDay
+    val canSubmit = !state.isBusy && !dailyLimitReached && isValidAcc && coinsLong >= selectedOption.minCoins && coinsLong <= balance
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -169,6 +173,11 @@ fun WalletScreen(
                     )
                     StatusChip(text = state.rateSource, color = CyberCyan)
                 }
+                Spacer(Modifier.height(8.dp))
+                StatusChip(
+                    text = "${strings.withdrawLimitToday} $usedToday / $maxPerDay",
+                    color = if (dailyLimitReached) MaterialTheme.colorScheme.error else ElectricEmerald,
+                )
             }
         }
 
@@ -283,6 +292,15 @@ fun WalletScreen(
                     Text(estReceive, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                 }
                 Spacer(Modifier.height(14.dp))
+                if (dailyLimitReached) {
+                    Text(
+                        text = strings.withdrawLimitReached,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
                 Button(
                     onClick = { onSubmitWithdraw(selectedOption, accountInput.trim(), coinsLong) },
                     enabled = canSubmit,

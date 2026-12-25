@@ -24,7 +24,9 @@ object AppConstants {
     const val ENTRIES_SUBCOLLECTION = "entries"
     const val REFERRAL_CODES_COLLECTION = "referralCodes"
     const val REFERRAL_REWARDS_COLLECTION = "referralRewards"
+    const val RECENT_PAYOUTS_COLLECTION = "recentPayouts"
     const val AUDIT_COLLECTION = "auditLogs"
+    const val FCM_TOPIC_ADMIN = "coinmint_admin"
 
     // Live exchange rate endpoints (keyless public APIs)
     const val COINGECKO_BASE_URL = "https://api.coingecko.com/"

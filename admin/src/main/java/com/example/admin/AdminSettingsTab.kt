@@ -88,11 +88,13 @@ fun AdminSettingsTab(
     var cooldownSec by remember(config.cooldownSeconds) { mutableStateOf(config.cooldownSeconds.toString()) }
     var refBonusCoins by remember(config.referralBonusCoins) { mutableStateOf(config.referralBonusCoins.toString()) }
     var refCommissionPct by remember(config.referralCommissionPercent) { mutableStateOf(config.referralCommissionPercent.toFloat()) }
+    var maxWithdrawPerDay by remember(config.maxWithdrawPerDay) { mutableStateOf(config.maxWithdrawPerDay.toString()) }
 
     var enforceVpn by remember(config.securityEnforceVpn) { mutableStateOf(config.securityEnforceVpn) }
     var enforceAdBlock by remember(config.securityEnforceAdBlock) { mutableStateOf(config.securityEnforceAdBlock) }
     var enforceRoot by remember(config.securityEnforceRoot) { mutableStateOf(config.securityEnforceRoot) }
     var enforceMod by remember(config.securityEnforceMod) { mutableStateOf(config.securityEnforceMod) }
+    var workerUrl by remember(config.workerUrl) { mutableStateOf(config.workerUrl) }
 
     val withdrawList = remember(config.withdrawOptions) {
         mutableStateListOf<WithdrawOption>().apply { addAll(config.withdrawOptions) }
@@ -187,8 +189,19 @@ fun AdminSettingsTab(
 
         item {
             GlassCard(elevation = 7.dp) {
-                SectionHeader(title = "Withdraw Coins & Networks", subtitle = "Add or toggle payout options")
+                SectionHeader(title = "Withdraw Coins & Networks", subtitle = "Control daily limit & payout options")
                 Spacer(Modifier.height(10.dp))
+                SoftTextField(
+                    value = maxWithdrawPerDay,
+                    onValueChange = { maxWithdrawPerDay = it.filter(Char::isDigit).take(2) },
+                    label = "Max Withdraws / Day (1–20)",
+                    placeholder = "3",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    testTag = "admin_max_withdraw_per_day_input",
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(12.dp))
                 withdrawList.forEachIndexed { idx, opt ->
                     Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -288,6 +301,25 @@ fun AdminSettingsTab(
         }
 
         item {
+            GlassCard(accentBorder = MaterialTheme.colorScheme.primary, elevation = 7.dp) {
+                SectionHeader(
+                    title = "Instant Push & Free Server (No Blaze)",
+                    subtitle = "Paste your free Cloudflare Worker URL to activate instant FCM push & server-only checks",
+                )
+                Spacer(Modifier.height(10.dp))
+                SoftTextField(
+                    value = workerUrl,
+                    onValueChange = { workerUrl = it.take(200) },
+                    label = "Cloudflare Worker URL",
+                    placeholder = "https://leaf-rewards-backend.yourname.workers.dev",
+                    singleLine = true,
+                    testTag = "admin_worker_url_input",
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+
+        item {
             Button(
                 onClick = {
                     val sMin = (scratchMin.toLongOrNull() ?: 5L).coerceAtLeast(1L)
@@ -316,6 +348,7 @@ fun AdminSettingsTab(
                             referralBonusCoins = (refBonusCoins.toLongOrNull() ?: 100L).coerceIn(1L, 5000L),
                             referralCommissionPercent = refCommissionPct.roundToLong().coerceIn(0L, 50L),
                             cooldownSeconds = (cooldownSec.toLongOrNull() ?: 25L).coerceIn(0L, 3600L),
+                            maxWithdrawPerDay = (maxWithdrawPerDay.toLongOrNull() ?: 3L).coerceIn(1L, 20L),
                             withdrawOptions = withdrawList.toList().ifEmpty { WithdrawOption.defaults() },
                             adNetwork = adNetwork,
                             adAppId = adAppId.trim(),
@@ -324,6 +357,7 @@ fun AdminSettingsTab(
                             securityEnforceAdBlock = enforceAdBlock,
                             securityEnforceRoot = enforceRoot,
                             securityEnforceMod = enforceMod,
+                            workerUrl = workerUrl.trim().trimEnd('/'),
                         )
                     )
                 },

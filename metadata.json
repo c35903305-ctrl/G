@@ -1,6 +1,6 @@
 {
-  "name": "CoinMint",
-  "description": "Single-owner earning app with daily check-in, captcha, math quiz, scratch card, spin wheel, live USDT/BDT rates, dynamic bKash/Nagad/crypto payouts, support tickets, notifications, security checks, and an isolated AdminActivity console.",
+  "name": "Leaf Rewards",
+  "description": "Leaf Rewards earning app with daily check-in, captcha, math quiz, scratch card, leaderboard, live USDT/BDT rates, daily paid notice, dynamic payouts, support tickets, instant notifications, and a separate Admin app.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
