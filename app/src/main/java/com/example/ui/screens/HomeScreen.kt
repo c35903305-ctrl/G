@@ -140,15 +140,28 @@ fun HomeScreen(
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = onOpenNews,
-                        modifier = Modifier.testTag("home_news_btn"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Article,
-                            contentDescription = strings.navNews,
-                            tint = MaterialTheme.colorScheme.onBackground,
-                        )
+                    Box {
+                        IconButton(
+                            onClick = onOpenNews,
+                            modifier = Modifier.testTag("home_news_btn"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Article,
+                                contentDescription = strings.navNews,
+                                tint = MaterialTheme.colorScheme.onBackground,
+                            )
+                        }
+                        if (state.unreadNewsCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .offset(x = (-10).dp, y = 10.dp)
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(RoseError)
+                                    .testTag("home_news_unread_dot"),
+                            )
+                        }
                     }
                     IconButton(
                         onClick = onToggleTheme,
@@ -233,7 +246,8 @@ fun HomeScreen(
                     alpha = 0.14f,
                     modifier = Modifier.matchParentSize(),
                 )
-                Column(modifier = Modifier.padding(18.dp)) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 14.dp)) {
                     // Balance Header + Live Rate pill
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -366,16 +380,19 @@ fun HomeScreen(
                         }
                     }
 
-                    Spacer(Modifier.height(12.dp))
+                    // Close top padded section so chart sweeps full width edge-to-edge
+                    }
 
-                    // App-themed Embedded Toggleable Earnings Chart INSIDE Dashboard
+                    // App-themed Full-Bleed Toggleable Earnings Chart INSIDE Dashboard
                     EmbeddedEarningsChart(
                         taskLogs = state.taskLogs,
+                        referralRewards = state.referralRewards,
                         coinsPerUsd = cfg.coinsPerUsd,
                         isBengali = strings.isBengali,
+                        fullBleed = true,
                     )
 
-                    Spacer(Modifier.height(12.dp))
+                    Column(modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 18.dp)) {
 
                     // Mini Stats Strip
                     Row(
@@ -453,107 +470,11 @@ fun HomeScreen(
                             )
                         }
                     }
-                }
-            }
-        }
-
-        // Leafboard Promo Card
-        item {
-            GlassCard(
-                elevation = 7.dp,
-                accentBorder = AmberGold,
-                contentPadding = PaddingValues(14.dp),
-                onClick = onOpenLeaderboard,
-                modifier = Modifier.testTag("home_leaderboard_card"),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(AmberGold.copy(alpha = 0.18f)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.EmojiEvents,
-                                contentDescription = strings.leaderboardTitle,
-                                tint = AmberGold,
-                                modifier = Modifier.size(24.dp),
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                text = strings.leaderboardTitle,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = strings.leaderboardSubtitle,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-
-        // Announcement Banner
-        if (cfg.notice.isNotBlank()) {
-            item {
-                GlassCard(
-                    accentBorder = CyberCyan,
-                    elevation = 5.dp,
-                    contentPadding = PaddingValues(14.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.Top) {
-                        Icon(Icons.Filled.Campaign, contentDescription = null, tint = CyberCyan, modifier = Modifier.size(22.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Column {
-                            Text(strings.noticeTitle, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = CyberCyan)
-                            Spacer(Modifier.height(2.dp))
-                            Text(cfg.notice, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
                     }
                 }
             }
         }
 
-        // Daily Paid Notice Carousel
-        item {
-            SectionHeader(
-                title = strings.dailyPaidNoticeTitle,
-                subtitle = strings.dailyPaidNoticeSubtitle,
-            )
-        }
-        if (state.recentPayouts.isEmpty()) {
-            item {
-                EmptyStateCard(Icons.Filled.AccountBalanceWallet, strings.noPaidToday)
-            }
-        } else {
-            item(key = "daily_paid_notice_carousel") {
-                DailyPaidNoticeCarousel(
-                    payouts = state.recentPayouts.take(10),
-                    paidBadge = strings.paidBadge,
-                )
-            }
-        }
         item { Spacer(Modifier.height(12.dp)) }
     }
 }

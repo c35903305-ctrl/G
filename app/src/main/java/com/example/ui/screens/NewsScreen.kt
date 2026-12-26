@@ -18,15 +18,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Article
 import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -46,6 +50,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.core.AppConstants
 import com.example.core.LocalStrings
 import com.example.data.model.NewsItem
@@ -57,17 +63,20 @@ import com.example.ui.components.isAppDarkTheme
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.ElectricEmerald
+import com.example.ui.theme.RoseError
 import com.example.ui.theme.RoyalIndigo
 import com.example.ui.viewmodel.MainUiState
 
 @Composable
 fun NewsScreen(
     state: MainUiState,
+    onMarkNewsRead: (String) -> Unit,
     onBack: () -> Unit,
 ) {
     BackHandler { onBack() }
     val strings = LocalStrings.current
     var selectedTag by remember { mutableStateOf<NewsTag?>(null) }
+    var openedItem by remember { mutableStateOf<NewsItem?>(null) }
 
     val filtered = remember(state.newsItems, selectedTag) {
         if (selectedTag == null) state.newsItems
@@ -155,24 +164,51 @@ fun NewsScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 items(filtered, key = { it.id }) { item ->
-                    NewsArticleCard(item = item, isBengali = strings.isBengali)
+                    val isUnread = !state.readNewsIds.contains(item.id)
+                    NewsPreviewCard(
+                        item = item,
+                        isUnread = isUnread,
+                        isBengali = strings.isBengali,
+                        onClick = {
+                            openedItem = item
+                            onMarkNewsRead(item.id)
+                        },
+                    )
                 }
                 item { Spacer(Modifier.height(14.dp)) }
             }
         }
     }
+
+    openedItem?.let { item ->
+        NewsDetailDialog(
+            item = item,
+            isBengali = strings.isBengali,
+            onDismiss = { openedItem = null },
+        )
+    }
 }
 
 @Composable
-private fun NewsArticleCard(item: NewsItem, isBengali: Boolean) {
+private fun NewsPreviewCard(
+    item: NewsItem,
+    isUnread: Boolean,
+    isBengali: Boolean,
+    onClick: () -> Unit,
+) {
     val dark = isAppDarkTheme()
     val tag = NewsTag.entries.firstOrNull { it.name.equals(item.tag, ignoreCase = true) } ?: NewsTag.ANNOUNCEMENT
     val (tint, icon) = newsTagStyle(tag)
 
     GlassCard(
         cornerRadius = 20.dp,
-        elevation = if (item.pinned) 9.dp else 6.dp,
-        accentBorder = if (item.pinned) AmberGold else tint.copy(alpha = 0.65f),
+        elevation = if (item.pinned || isUnread) 9.dp else 6.dp,
+        accentBorder = when {
+            isUnread -> RoseError.copy(alpha = 0.72f)
+            item.pinned -> AmberGold
+            else -> tint.copy(alpha = 0.55f)
+        },
+        onClick = onClick,
         modifier = Modifier.testTag("news_card_${item.id}"),
     ) {
         Row(
@@ -203,21 +239,20 @@ private fun NewsArticleCard(item: NewsItem, isBengali: Boolean) {
                     color = tint,
                 )
                 if (item.pinned) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Filled.PushPin,
-                            contentDescription = "Pinned",
-                            tint = AmberGold,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Spacer(Modifier.width(2.dp))
-                        Text(
-                            text = if (isBengali) "পিনড" else "Pinned",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = AmberGold,
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Filled.PushPin,
+                        contentDescription = "Pinned",
+                        tint = AmberGold,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+                if (isUnread) {
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(RoseError),
+                    )
                 }
             }
             Text(
@@ -233,13 +268,122 @@ private fun NewsArticleCard(item: NewsItem, isBengali: Boolean) {
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
         Text(
             text = item.body,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
         )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = if (isBengali) "বিস্তারিত পড়তে ট্যাপ করুন →" else "Tap to read full details →",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary,
+        )
+    }
+}
+
+@Composable
+private fun NewsDetailDialog(
+    item: NewsItem,
+    isBengali: Boolean,
+    onDismiss: () -> Unit,
+) {
+    val strings = LocalStrings.current
+    val tag = NewsTag.entries.firstOrNull { it.name.equals(item.tag, ignoreCase = true) } ?: NewsTag.ANNOUNCEMENT
+    val (tint, _) = newsTagStyle(tag)
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+        ) {
+            GlassCard(
+                cornerRadius = 24.dp,
+                accentBorder = if (item.pinned) AmberGold else tint,
+                contentPadding = PaddingValues(18.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        StatusChip(
+                            text = if (isBengali) tag.labelBn else tag.labelEn,
+                            color = tint,
+                        )
+                        if (item.pinned) {
+                            Icon(
+                                imageVector = Icons.Filled.PushPin,
+                                contentDescription = "Pinned",
+                                tint = AmberGold,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("news_detail_close_btn"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = strings.close,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = AppConstants.formatDateTime(item.createdAt?.toDate()),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Text(
+                        text = item.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = item.body,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
+                Button(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("news_detail_ok_btn"),
+                ) {
+                    Text(strings.close)
+                }
+            }
+        }
     }
 }
 

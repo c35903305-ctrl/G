@@ -172,12 +172,12 @@ fun GamesScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         if (currentGame == null) {
-            SectionHeader(title = strings.gamesTitle, subtitle = strings.gamesSubtitle)
+            SectionHeader(title = strings.gamesTitle, subtitle = null)
 
             // Prominent Daily Check-In Card moved from Home to Earn page
             val lastCheckInMs = user?.lastCheckInAt?.toDate()?.time
             val checkedInToday = lastCheckInMs != null && ServerTimeProvider.sameUtcDay(lastCheckInMs, ServerTimeProvider.nowUtcMs())
-            val checkInUserCoins = ProfitCalculator.calculate(cfg.dailyCheckInCoins, cfg.ownerMarginPercent).userCoins
+            val checkInUserCoins = cfg.dailyCheckInCoins.coerceAtLeast(1L)
 
             GlassCard(
                 accentBorder = if (checkedInToday) ElectricEmerald else AmberGold,
@@ -250,10 +250,10 @@ fun GamesScreen(
                 }
             }
 
-            val captchaNet = ProfitCalculator.calculate(cfg.captchaCoins, cfg.ownerMarginPercent).userCoins
-            val quizNet = ProfitCalculator.calculate(cfg.quizCoins, cfg.ownerMarginPercent).userCoins
-            val scratchMinNet = ProfitCalculator.calculate(cfg.scratchMinCoins, cfg.ownerMarginPercent).userCoins
-            val scratchMaxNet = ProfitCalculator.calculate(cfg.scratchMaxCoins, cfg.ownerMarginPercent).userCoins
+            val captchaNet = cfg.captchaCoins.coerceAtLeast(1L)
+            val quizNet = cfg.quizCoins.coerceAtLeast(1L)
+            val scratchMinNet = cfg.scratchMinCoins.coerceAtLeast(1L)
+            val scratchMaxNet = cfg.scratchMaxCoins.coerceAtLeast(scratchMinNet)
 
             GameSelectionCard(
                 title = strings.gameCaptcha,
@@ -364,27 +364,26 @@ fun GamesScreen(
             when (currentGame) {
                 TaskType.CAPTCHA -> CaptchaGameCard(
                     canPlay = canPlay,
-                    rewardCoins = ProfitCalculator.calculate(cfg.captchaCoins, cfg.ownerMarginPercent).userCoins,
+                    rewardCoins = cfg.captchaCoins.coerceAtLeast(1L),
                     onSolved = {
-                        val net = ProfitCalculator.calculate(cfg.captchaCoins, cfg.ownerMarginPercent).userCoins
-                        pendingReward = PendingReward(TaskType.CAPTCHA, cfg.captchaCoins, net)
+                        val exact = cfg.captchaCoins.coerceAtLeast(1L)
+                        pendingReward = PendingReward(TaskType.CAPTCHA, exact, exact)
                     },
                 )
                 TaskType.QUIZ -> MathQuizCard(
                     canPlay = canPlay,
-                    rewardCoins = ProfitCalculator.calculate(cfg.quizCoins, cfg.ownerMarginPercent).userCoins,
+                    rewardCoins = cfg.quizCoins.coerceAtLeast(1L),
                     onSolved = {
-                        val net = ProfitCalculator.calculate(cfg.quizCoins, cfg.ownerMarginPercent).userCoins
-                        pendingReward = PendingReward(TaskType.QUIZ, cfg.quizCoins, net)
+                        val exact = cfg.quizCoins.coerceAtLeast(1L)
+                        pendingReward = PendingReward(TaskType.QUIZ, exact, exact)
                     },
                 )
                 else -> ScratchGameCard(
                     canPlay = canPlay,
                     minGross = cfg.scratchMinCoins,
                     maxGross = cfg.scratchMaxCoins,
-                    margin = cfg.ownerMarginPercent,
-                    onRevealClaim = { gross, net ->
-                        pendingReward = PendingReward(TaskType.SCRATCH, gross, net)
+                    onRevealClaim = { exact ->
+                        pendingReward = PendingReward(TaskType.SCRATCH, exact, exact)
                     },
                 )
             }
@@ -729,12 +728,15 @@ private fun MathQuizCard(canPlay: Boolean, rewardCoins: Long, onSolved: () -> Un
             )
         }
         Spacer(Modifier.height(10.dp))
-        Text(
-            text = strings.answerHint,
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (wrongShake) RoseError else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(10.dp))
+        if (wrongShake) {
+            Text(
+                text = if (strings.isBengali) "ভুল উত্তর! নতুন প্রশ্ন দেওয়া হয়েছে।" else "Wrong answer! New question loaded.",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = RoseError,
+            )
+            Spacer(Modifier.height(10.dp))
+        }
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             question.options.chunked(2).forEach { rowOpts ->
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -752,7 +754,9 @@ private fun MathQuizCard(canPlay: Boolean, rewardCoins: Long, onSolved: () -> Un
                                         question = randomMathQuestion()
                                         onSolved()
                                     } else {
+                                        // Only 1 attempt allowed per question: immediately load a new question (no timer)
                                         wrongShake = true
+                                        question = randomMathQuestion()
                                     }
                                 }
                                 .testTag("quiz_opt_$opt"),
@@ -778,8 +782,7 @@ private fun ScratchGameCard(
     canPlay: Boolean,
     minGross: Long,
     maxGross: Long,
-    margin: Long,
-    onRevealClaim: (Long, Long) -> Unit,
+    onRevealClaim: (Long) -> Unit,
 ) {
     val strings = LocalStrings.current
     val haptic = LocalHapticFeedback.current
@@ -795,7 +798,7 @@ private fun ScratchGameCard(
     var hapticMilestone by remember { mutableIntStateOf(0) }
 
     val revealed = scratchedRatio >= 0.78f
-    val netPreview = ProfitCalculator.calculate(currentGross, margin).userCoins
+    val netPreview = currentGross
 
     fun markCoverage(pos: Offset) {
         if (cardSize.width <= 0 || cardSize.height <= 0) return
@@ -822,7 +825,7 @@ private fun ScratchGameCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(strings.gameScratch, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            CoinPill("+${ProfitCalculator.calculate(safeMin, margin).userCoins}–${ProfitCalculator.calculate(safeMax, margin).userCoins}")
+            CoinPill("+$safeMin–$safeMax")
         }
         Spacer(Modifier.height(6.dp))
         Text(
@@ -1003,8 +1006,7 @@ private fun ScratchGameCard(
         Spacer(Modifier.height(14.dp))
         Button(
             onClick = {
-                val wonGross = currentGross
-                val wonNet = ProfitCalculator.calculate(wonGross, margin).userCoins
+                val wonExact = currentGross
                 erasePath.reset()
                 touchPoints.clear()
                 coveredCells.clear()
@@ -1012,7 +1014,7 @@ private fun ScratchGameCard(
                 hapticMilestone = 0
                 pathVersion = 0
                 currentGross = Random.nextLong(safeMin, safeMax + 1L)
-                onRevealClaim(wonGross, wonNet)
+                onRevealClaim(wonExact)
             },
             enabled = canPlay && revealed,
             shape = RoundedCornerShape(14.dp),

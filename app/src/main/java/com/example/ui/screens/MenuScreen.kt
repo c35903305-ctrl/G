@@ -176,11 +176,16 @@ fun MenuScreen(
 
         MenuLinkCard(
             icon = Icons.Filled.Article,
-            tint = ElectricEmerald,
+            tint = if (state.unreadNewsCount > 0) RoseError else ElectricEmerald,
             title = if (strings.isBengali) "নিউজ ও ঘোষণা" else "News & Announcements",
-            subtitle = if (strings.isBengali) "নতুন আপডেট, কনটেস্ট ও ঘোষণা" else "Latest updates, contests & announcements",
-            badgeText = if (state.newsItems.isNotEmpty()) "${state.newsItems.size}" else null,
-            badgeColor = ElectricEmerald,
+            subtitle = if (state.unreadNewsCount > 0) {
+                if (strings.isBengali) "${state.unreadNewsCount}টি নতুন ঘোষণা" else "${state.unreadNewsCount} unread announcements"
+            } else {
+                if (strings.isBengali) "নতুন আপডেট, কনটেস্ট ও ঘোষণা" else "Latest updates, contests & announcements"
+            },
+            badgeText = if (state.unreadNewsCount > 0) "${state.unreadNewsCount}" else null,
+            badgeColor = RoseError,
+            showRedDot = state.unreadNewsCount > 0,
             onClick = onOpenNews,
             testTag = "menu_item_news",
         )
@@ -346,6 +351,7 @@ private fun MenuLinkCard(
     subtitle: String,
     badgeText: String? = null,
     badgeColor: Color = ElectricEmerald,
+    showRedDot: Boolean = false,
     onClick: () -> Unit,
     testTag: String,
 ) {
@@ -361,19 +367,30 @@ private fun MenuLinkCard(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(tint.copy(alpha = if (dark) 0.22f else 0.14f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = title,
-                    tint = tint,
-                    modifier = Modifier.size(22.dp),
-                )
+            Box(modifier = Modifier.size(44.dp)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(tint.copy(alpha = if (dark) 0.22f else 0.14f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = title,
+                        tint = tint,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                if (showRedDot) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(RoseError),
+                    )
+                }
             }
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {

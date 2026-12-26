@@ -55,6 +55,17 @@ class AppPreferences(context: Context) {
         prefs.edit().putStringSet(KEY_READ_GLOBAL_NOTIFS, next.take(200).toSet()).apply()
     }
 
+    fun getReadNewsIds(): Set<String> {
+        return prefs.getStringSet(KEY_READ_NEWS_IDS, emptySet())?.toSet() ?: emptySet()
+    }
+
+    fun markNewsRead(id: String) {
+        if (id.isBlank()) return
+        val next = getReadNewsIds().toMutableSet()
+        next.add(id)
+        prefs.edit().putStringSet(KEY_READ_NEWS_IDS, next.take(200).toSet()).apply()
+    }
+
     /**
      * Stores monotonic timestamp (SystemClock.elapsedRealtime) of the last completed Rewarded Ad,
      * plus wall-clock fallback across process restart, preventing phone clock rollback from clearing cooldown.
@@ -141,6 +152,7 @@ class AppPreferences(context: Context) {
         private const val KEY_THEME = "theme_mode"
         private const val KEY_LANG = "app_language"
         private const val KEY_READ_GLOBAL_NOTIFS = "read_global_notifs"
+        private const val KEY_READ_NEWS_IDS = "read_news_ids"
         private const val KEY_LAST_AD_ELAPSED_MS = "last_ad_elapsed_ms"
         private const val KEY_LAST_AD_UTC_MS = "last_ad_utc_ms"
         private const val KEY_GAME_AD_ELAPSED_PREFIX = "game_ad_elapsed_"

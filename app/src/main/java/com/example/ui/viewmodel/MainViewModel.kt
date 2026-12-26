@@ -73,6 +73,8 @@ data class MainUiState(
     val verifiedActiveReferrals: Long = 0L,
     val contentSubmissions: List<ContentSubmission> = emptyList(),
     val newsItems: List<NewsItem> = emptyList(),
+    val readNewsIds: Set<String> = emptySet(),
+    val unreadNewsCount: Int = 0,
     val currentMonthIso: String = ServerTimeProvider.currentMonthIso(),
     val isLoadingLeaderboard: Boolean = false,
     val isLoadingNews: Boolean = false,
@@ -102,6 +104,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             themeMode = prefs.getThemeMode(),
             language = prefs.getLanguage(),
             pushEnabled = prefs.isPushEnabled(),
+            readNewsIds = prefs.getReadNewsIds(),
         )
     )
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -152,6 +155,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setPushEnabled(enabled: Boolean) {
         prefs.setPushEnabled(enabled)
         _uiState.update { it.copy(pushEnabled = enabled) }
+    }
+
+    fun markNewsRead(newsId: String) {
+        if (newsId.isBlank()) return
+        prefs.markNewsRead(newsId)
+        val updatedRead = prefs.getReadNewsIds()
+        _uiState.update { st ->
+            st.copy(
+                readNewsIds = updatedRead,
+                unreadNewsCount = st.newsItems.count { !updatedRead.contains(it.id) },
+            )
+        }
     }
 
     fun dismissOptionalUpdate() {
@@ -205,8 +220,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update { it.copy(isLoadingProfile = false, errorMessage = err.toUserFriendlyMessage()) }
                 }
                 .collect { profile ->
+                    val prevTotal = _uiState.value.user?.totalEarned ?: -1L
                     _uiState.update { it.copy(user = profile, isLoadingProfile = false) }
                     updateCountdowns()
+                    if (profile != null && profile.totalEarned > 0L && profile.totalEarned != prevTotal) {
+                        val monthIso = _uiState.value.currentMonthIso
+                        viewModelScope.launch {
+                            repository.syncMyLeaderboardEntry(profile, monthIso)
+                        }
+                    }
                 }
         }
 
@@ -296,7 +318,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.observeNews()
                 .catch { _uiState.update { it.copy(isLoadingNews = false) } }
                 .collect { items ->
-                    _uiState.update { it.copy(newsItems = items, isLoadingNews = false) }
+                    val readIds = prefs.getReadNewsIds()
+                    _uiState.update {
+                        it.copy(
+                            newsItems = items,
+                            readNewsIds = readIds,
+                            unreadNewsCount = items.count { n -> !readIds.contains(n.id) },
+                            isLoadingNews = false,
+                        )
+                    }
                 }
         }
 
@@ -350,6 +380,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 themeMode = prefs.getThemeMode(),
                 language = prefs.getLanguage(),
                 pushEnabled = prefs.isPushEnabled(),
+                readNewsIds = prefs.getReadNewsIds(),
                 usdtToBdtRate = it.usdtToBdtRate,
                 rateSource = it.rateSource,
                 isLoadingProfile = false,
@@ -492,6 +523,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(verifiedActiveReferrals = active) }
             val uid = currentUid ?: return@launch
             val state = _uiState.value
+            repository.syncMyLeaderboardEntry(user, state.currentMonthIso)
             if (state.leaderboard.none { it.userId == uid }) {
                 val pct = repository.fetchLeaderboardPercentile(state.currentMonthIso, user.monthlyEarned)
                 _uiState.update { it.copy(leaderboardPercentile = pct) }

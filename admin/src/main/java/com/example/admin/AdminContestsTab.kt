@@ -518,12 +518,14 @@ private fun ContestRulesSection(
     onSaveConfig: (AppConfig) -> Unit,
 ) {
     var lbMinLevel by remember(config.contestLeaderboardMinLevel) { mutableIntStateOf(config.contestLeaderboardMinLevel.toInt().coerceIn(1, 10)) }
+    var lbMinParticipants by remember(config.contestLeaderboardMinParticipants) { mutableStateOf(config.contestLeaderboardMinParticipants.toString()) }
     var lbPrize1 by remember(config.contestLbPrize1Usd) { mutableStateOf(config.contestLbPrize1Usd.toString()) }
     var lbPrize2 by remember(config.contestLbPrize2Usd) { mutableStateOf(config.contestLbPrize2Usd.toString()) }
     var lbPrize3 by remember(config.contestLbPrize3Usd) { mutableStateOf(config.contestLbPrize3Usd.toString()) }
 
     var refMinActive by remember(config.contestReferralMinActive) { mutableStateOf(config.contestReferralMinActive.toString()) }
     var refMinIncome by remember(config.contestReferralMinIncome) { mutableStateOf(config.contestReferralMinIncome.toString()) }
+    var refMinParticipants by remember(config.contestReferralMinParticipants) { mutableStateOf(config.contestReferralMinParticipants.toString()) }
     var activeRefMinEarned by remember(config.contestActiveRefMinEarned) { mutableStateOf(config.contestActiveRefMinEarned.toString()) }
     var refPrize1 by remember(config.contestRefPrize1Usd) { mutableStateOf(config.contestRefPrize1Usd.toString()) }
     var refPrize2 by remember(config.contestRefPrize2Usd) { mutableStateOf(config.contestRefPrize2Usd.toString()) }
@@ -560,6 +562,14 @@ private fun ContestRulesSection(
                     itemLabel = { "Lv ${it.level} — ${it.nameEn} (${it.nameBn})" },
                     onSelect = { lbMinLevel = it.level },
                     testTag = "admin_contest_lb_level_dropdown",
+                )
+                Spacer(Modifier.height(8.dp))
+                SoftTextField(
+                    value = lbMinParticipants,
+                    onValueChange = { lbMinParticipants = it.filter(Char::isDigit).take(5) },
+                    label = "Min Participants to Activate Contest",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    testTag = "admin_contest_lb_min_participants",
                 )
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -620,6 +630,14 @@ private fun ContestRulesSection(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     testTag = "admin_contest_active_ref_threshold",
                 )
+                Spacer(Modifier.height(8.dp))
+                SoftTextField(
+                    value = refMinParticipants,
+                    onValueChange = { refMinParticipants = it.filter(Char::isDigit).take(5) },
+                    label = "Min Participants to Activate Contest",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    testTag = "admin_contest_ref_min_participants",
+                )
                 Spacer(Modifier.height(10.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Spacer(Modifier.height(10.dp))
@@ -673,6 +691,12 @@ private fun ContestRulesSection(
                         testTag = "admin_contest_content_max_subs",
                     )
                 }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Rule: Top 2 performing videos are selected out of up to $contentMaxSubs submitted videos.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
         item {
@@ -680,11 +704,13 @@ private fun ContestRulesSection(
                 onClick = {
                     val updated = config.copy(
                         contestLeaderboardMinLevel = lbMinLevel.toLong().coerceIn(1L, 10L),
+                        contestLeaderboardMinParticipants = (lbMinParticipants.toLongOrNull() ?: config.contestLeaderboardMinParticipants).coerceIn(1L, 10000L),
                         contestLbPrize1Usd = (lbPrize1.toLongOrNull() ?: config.contestLbPrize1Usd).coerceIn(0L, 100000L),
                         contestLbPrize2Usd = (lbPrize2.toLongOrNull() ?: config.contestLbPrize2Usd).coerceIn(0L, 100000L),
                         contestLbPrize3Usd = (lbPrize3.toLongOrNull() ?: config.contestLbPrize3Usd).coerceIn(0L, 100000L),
                         contestReferralMinActive = (refMinActive.toLongOrNull() ?: config.contestReferralMinActive).coerceIn(1L, 10000L),
                         contestReferralMinIncome = (refMinIncome.toLongOrNull() ?: config.contestReferralMinIncome).coerceIn(0L, 1000000L),
+                        contestReferralMinParticipants = (refMinParticipants.toLongOrNull() ?: config.contestReferralMinParticipants).coerceIn(1L, 10000L),
                         contestActiveRefMinEarned = (activeRefMinEarned.toLongOrNull() ?: config.contestActiveRefMinEarned).coerceIn(1L, 100000L),
                         contestRefPrize1Usd = (refPrize1.toLongOrNull() ?: config.contestRefPrize1Usd).coerceIn(0L, 100000L),
                         contestRefPrize2Usd = (refPrize2.toLongOrNull() ?: config.contestRefPrize2Usd).coerceIn(0L, 100000L),

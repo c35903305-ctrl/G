@@ -224,6 +224,7 @@ fun LeaderboardScreen(
                     coinsPerUsd = state.config.coinsPerUsd,
                     usdtToBdtRate = state.usdtToBdtRate,
                     myUid = myUid,
+                    myTotalEarned = state.user?.totalEarned ?: 0L,
                 )
             }
 
@@ -231,9 +232,12 @@ fun LeaderboardScreen(
             itemsIndexed(entries, key = { _, item -> item.userId }) { idx, entry ->
                 val rank = idx + 1
                 val isMe = entry.userId == myUid
-                val entryLevel = LeafLevels.resolve(
+                val effectiveEarned = if (isMe) {
+                    maxOf(entry.totalEarned, state.user?.totalEarned ?: 0L)
+                } else {
                     if (entry.totalEarned > 0L) entry.totalEarned else entry.monthlyCoins
-                ).current
+                }
+                val entryLevel = LeafLevels.resolve(effectiveEarned).current
                 val bdtVal = ProfitCalculator.round2(
                     ProfitCalculator.coinsToBdt(entry.monthlyCoins, state.config.coinsPerUsd, state.usdtToBdtRate)
                 )
@@ -327,6 +331,7 @@ private fun TopPodiumRow(
     coinsPerUsd: Long,
     usdtToBdtRate: Double,
     myUid: String,
+    myTotalEarned: Long,
 ) {
     val first = topThree.getOrNull(0)
     val second = topThree.getOrNull(1)
@@ -348,6 +353,7 @@ private fun TopPodiumRow(
                 coinsPerUsd = coinsPerUsd,
                 usdtToBdtRate = usdtToBdtRate,
                 isMe = second.userId == myUid,
+                myTotalEarned = myTotalEarned,
                 modifier = Modifier.weight(1f),
             )
         } else {
@@ -362,6 +368,7 @@ private fun TopPodiumRow(
                 coinsPerUsd = coinsPerUsd,
                 usdtToBdtRate = usdtToBdtRate,
                 isMe = first.userId == myUid,
+                myTotalEarned = myTotalEarned,
                 modifier = Modifier.weight(1.12f),
             )
         }
@@ -374,6 +381,7 @@ private fun TopPodiumRow(
                 coinsPerUsd = coinsPerUsd,
                 usdtToBdtRate = usdtToBdtRate,
                 isMe = third.userId == myUid,
+                myTotalEarned = myTotalEarned,
                 modifier = Modifier.weight(1f),
             )
         } else {
@@ -391,11 +399,15 @@ private fun PodiumCard(
     coinsPerUsd: Long,
     usdtToBdtRate: Double,
     isMe: Boolean,
+    myTotalEarned: Long,
     modifier: Modifier = Modifier,
 ) {
-    val entryLevel = LeafLevels.resolve(
+    val effectiveEarned = if (isMe) {
+        maxOf(entry.totalEarned, myTotalEarned)
+    } else {
         if (entry.totalEarned > 0L) entry.totalEarned else entry.monthlyCoins
-    ).current
+    }
+    val entryLevel = LeafLevels.resolve(effectiveEarned).current
     val bdt = ProfitCalculator.round2(
         ProfitCalculator.coinsToBdt(entry.monthlyCoins, coinsPerUsd, usdtToBdtRate)
     )

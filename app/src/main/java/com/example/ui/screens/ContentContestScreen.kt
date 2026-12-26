@@ -158,9 +158,9 @@ fun ContentContestScreen(
                         }
                         Text(
                             text = if (strings.isBengali) {
-                                "• প্রাইজ পুল সেরা পারফর্মারদের মধ্যে ভাগ করে দেওয়া হবে (একজনকে নয়)।\n• প্রতিটি ভিডিও ৭ দিন পর্যবেক্ষণে থাকবে (সাড়া কম হলে ৩০ দিন পর্যন্ত)।\n• একজন ইউজার সর্বোচ্চ $maxSubs টি ভিডিও সাবমিট করতে পারবেন (সার্বিক পারফরম্যান্স বিচার করা হবে)।"
+                                "• প্রাইজ পুল সেরা পারফর্মারদের মধ্যে ভাগ করে দেওয়া হবে (একজনকে নয়)।\n• প্রতিটি ভিডিও ৭ দিন পর্যবেক্ষণে থাকবে (সাড়া কম হলে ৩০ দিন পর্যন্ত)।\n• সর্বোচ্চ $maxSubs টি ভিডিও সাবমিট করা যাবে — এর মধ্যে সেরা ২ টি ভিডিওর পারফরম্যান্স সিলেক্ট হবে।"
                             } else {
-                                "• Shared among top performers — not awarded to a single winner.\n• Each video is observed for 7 days (extended to 30 days if response is low).\n• Up to $maxSubs submissions per user — overall performance counts."
+                                "• Shared among top performers — not awarded to a single winner.\n• Each video is observed for 7 days (extended to 30 days if response is low).\n• Submit up to $maxSubs videos — the top 2 performing videos will be selected."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.White.copy(alpha = 0.90f),

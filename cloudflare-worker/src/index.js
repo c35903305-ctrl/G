@@ -64,12 +64,9 @@ function maskName(rawName) {
   return `${clean.slice(0, 2)}***${clean.slice(-2)}`;
 }
 
-function splitProfit(grossCoins, marginPercent) {
+function splitProfit(grossCoins, _marginPercent) {
   const gross = Math.max(1, Math.floor(Number(grossCoins) || 0));
-  const margin = Math.min(90, Math.max(0, Math.floor(Number(marginPercent) || 0)));
-  const ownerProfitCoins = Math.floor((gross * margin) / 100);
-  const userCoins = Math.max(1, gross - ownerProfitCoins);
-  return { grossCoins: gross, ownerMarginPercent: margin, ownerProfitCoins, userCoins };
+  return { grossCoins: gross, ownerMarginPercent: 0, ownerProfitCoins: 0, userCoins: gross };
 }
 
 function round(val, decimals) {
@@ -372,13 +369,31 @@ async function addReferralCommissionWrite(cfg, accessToken, writes, {
   const refDoc = await fsGet(cfg, accessToken, `users/${referrerUid}`);
   if (!refDoc) return;
   const r = refDoc.data;
+  const now = new Date();
+  const currentMonth = monthUtcIso(now);
+  const nextTotalEarned = (r.totalEarned || 0) + rewardCoins;
+  const nextMonthly = r.earnedMonth === currentMonth
+    ? (r.monthlyEarned || 0) + rewardCoins
+    : rewardCoins;
   writes.push(
     fsUpdateWrite(cfg, `users/${referrerUid}`, {
       coins: (r.coins || 0) + rewardCoins,
-      totalEarned: (r.totalEarned || 0) + rewardCoins,
+      totalEarned: nextTotalEarned,
+      monthlyEarned: nextMonthly,
+      earnedMonth: currentMonth,
       referralIncome: (r.referralIncome || 0) + rewardCoins,
-      updatedAt: new Date(),
+      updatedAt: now,
     }, refDoc.updateTime)
+  );
+  writes.push(
+    fsSetWrite(cfg, `leaderboard/${currentMonth}/entries/${referrerUid}`, {
+      userId: referrerUid,
+      maskedName: maskName(r.displayName),
+      monthlyCoins: nextMonthly,
+      totalEarned: nextTotalEarned,
+      month: currentMonth,
+      updatedAt: now,
+    })
   );
   const rewardId = `ref_comm_${fromUid.slice(0, 6)}_${Date.now()}`;
   writes.push(
@@ -392,7 +407,7 @@ async function addReferralCommissionWrite(cfg, accessToken, writes, {
       commissionPercent: safePct,
       rewardCoins,
       claimed: true,
-      createdAt: new Date(),
+      createdAt: now,
     })
   );
 }
@@ -508,7 +523,7 @@ export default {
         const lastMs = lastIso ? new Date(lastIso).getTime() : 0;
         const diffHrs = (now.getTime() - lastMs) / 3600000;
         const nextStreak = lastMs > 0 && diffHrs >= 12 && diffHrs <= 48 ? (user.streakDays || 0) + 1 : 1;
-        const split = splitProfit(appCfg.dailyCheckInCoins ?? 20, appCfg.ownerMarginPercent ?? 35);
+        const split = splitProfit(appCfg.dailyCheckInCoins ?? 20, 0);
         const nextMonthly = user.earnedMonth === currentMonth
           ? (user.monthlyEarned || 0) + split.userCoins
           : split.userCoins;
@@ -587,7 +602,12 @@ export default {
         } else {
           const sMin = Math.max(1, Number(appCfg.scratchMinCoins ?? 5));
           const sMax = Math.max(sMin, Number(appCfg.scratchMaxCoins ?? 25));
-          grossCoins = sMin + Math.floor(Math.random() * (sMax - sMin + 1));
+          const reqCoins = Number(body.requestedCoins);
+          if (Number.isFinite(reqCoins) && reqCoins >= sMin && reqCoins <= sMax) {
+            grossCoins = Math.floor(reqCoins);
+          } else {
+            grossCoins = sMin + Math.floor(Math.random() * (sMax - sMin + 1));
+          }
           limit = Number(appCfg.scratchDailyLimit ?? 10);
           counterKey = "scratchToday";
         }
@@ -605,7 +625,7 @@ export default {
           return jsonResponse({ error: `Daily limit reached (${limit}/${limit})` }, 429);
         }
 
-        const split = splitProfit(grossCoins, appCfg.ownerMarginPercent ?? 35);
+        const split = splitProfit(grossCoins, 0);
         const nextMonthly = user.earnedMonth === currentMonth
           ? (user.monthlyEarned || 0) + split.userCoins
           : split.userCoins;
@@ -686,7 +706,12 @@ export default {
 
         const bonusCoins = Math.min(5000, Math.max(1, Number(appCfgDoc?.data?.referralBonusCoins ?? 100)));
         const now = new Date();
+        const currentMonth = monthUtcIso(now);
         const r = refDoc.data;
+        const nextTotalEarned = (r.totalEarned || 0) + bonusCoins;
+        const nextMonthly = r.earnedMonth === currentMonth
+          ? (r.monthlyEarned || 0) + bonusCoins
+          : bonusCoins;
 
         await fsCommit(cfg, accessToken, [
           fsUpdateWrite(cfg, `users/${auth.uid}`, {
@@ -696,11 +721,21 @@ export default {
           }, userDoc.updateTime),
           fsUpdateWrite(cfg, `users/${referrerUid}`, {
             coins: (r.coins || 0) + bonusCoins,
-            totalEarned: (r.totalEarned || 0) + bonusCoins,
+            totalEarned: nextTotalEarned,
+            monthlyEarned: nextMonthly,
+            earnedMonth: currentMonth,
             referralCount: (r.referralCount || 0) + 1,
             referralIncome: (r.referralIncome || 0) + bonusCoins,
             updatedAt: now,
           }, refDoc.updateTime),
+          fsSetWrite(cfg, `leaderboard/${currentMonth}/entries/${referrerUid}`, {
+            userId: referrerUid,
+            maskedName: maskName(r.displayName),
+            monthlyCoins: nextMonthly,
+            totalEarned: nextTotalEarned,
+            month: currentMonth,
+            updatedAt: now,
+          }),
           fsSetWrite(cfg, `referralRewards/ref_signup_${auth.uid}`, {
             referrerUid,
             fromUid: auth.uid,

@@ -446,7 +446,7 @@ fun AdminPanelScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(friendlyTaskName(log.taskType), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                                         Text(
-                                            text = "${AppConstants.formatDateTime(log.createdAt?.toDate())} • Profit: +${log.ownerProfitCoins}",
+                                            text = AppConstants.formatDateTime(log.createdAt?.toDate()),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
@@ -496,7 +496,6 @@ private fun AdminOverviewTab(state: AdminUiState) {
                 Text("Live System Summary", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                 Spacer(Modifier.height(10.dp))
                 SummaryRow("USDT → BDT Rate", "৳${String.format(Locale.US, "%.2f", state.usdtToBdtRate)} (${state.rateSource})")
-                SummaryRow("Owner Margin", "${state.config.ownerMarginPercent}%")
                 SummaryRow("Ad Network", adNetworkLabel)
                 SummaryRow("Pending Leaves Total", "${AppConstants.formatCoins(pendingCoins)} leaves")
                 SummaryRow("App Version Gate", "Min v${state.config.minRequiredVersionCode} • Latest v${state.config.latestVersionName}")

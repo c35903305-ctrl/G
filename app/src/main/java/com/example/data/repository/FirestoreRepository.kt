@@ -489,17 +489,37 @@ class FirestoreRepository(context: Context) {
         if (totalCoins <= 0L || batchDocs.isEmpty()) return@runCatchingFirestore 0L
 
         val uRef = userRef(uid)
+        val currentMonth = ServerTimeProvider.currentMonthIso()
+        val lbRef = db.collection(AppConstants.LEADERBOARD_COLLECTION)
+            .document(currentMonth)
+            .collection(AppConstants.ENTRIES_SUBCOLLECTION)
+            .document(uid)
         db.runTransaction { tx ->
             val uSnap = tx.get(uRef)
             val user = uSnap.toObject(UserProfile::class.java) ?: error("Profile not found")
             if (user.banned) return@runTransaction
+            val nextTotalEarned = user.totalEarned + totalCoins
+            val nextMonthly = if (user.earnedMonth == currentMonth) user.monthlyEarned + totalCoins else totalCoins
             tx.update(
                 uRef,
                 mapOf(
                     "coins" to (user.coins + totalCoins),
-                    "totalEarned" to (user.totalEarned + totalCoins),
+                    "totalEarned" to nextTotalEarned,
+                    "monthlyEarned" to nextMonthly,
+                    "earnedMonth" to currentMonth,
                     "referralIncome" to (user.referralIncome + totalCoins),
                     "referralCount" to (user.referralCount + signupCount),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                ),
+            )
+            tx.set(
+                lbRef,
+                hashMapOf<String, Any>(
+                    "userId" to uid,
+                    "maskedName" to AppConstants.maskName(user.displayName),
+                    "monthlyCoins" to nextMonthly,
+                    "totalEarned" to nextTotalEarned,
+                    "month" to currentMonth,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 ),
             )
@@ -683,9 +703,13 @@ class FirestoreRepository(context: Context) {
         if (com.example.data.remote.BackendApiClient.isConfigured() &&
             (taskType == TaskType.CAPTCHA || taskType == TaskType.QUIZ || taskType == TaskType.SCRATCH)
         ) {
+            val payload = org.json.JSONObject().put("taskType", taskType.name)
+            if (taskType == TaskType.SCRATCH) {
+                payload.put("requestedCoins", grossCoins)
+            }
             val res = com.example.data.remote.BackendApiClient.post(
                 "/api/actions/game-reward",
-                org.json.JSONObject().put("taskType", taskType.name),
+                payload,
             ).getOrThrow()
             return@runCatchingFirestore res.optLong("earnedCoins", 1L).coerceAtLeast(1L)
         }
@@ -932,6 +956,30 @@ class FirestoreRepository(context: Context) {
             activeCount
         } catch (_: Exception) {
             user.activeReferralCount
+        }
+    }
+
+    /** Backfills totalEarned & monthly score onto the current user's Leafboard row so their Leaf level stays accurate. */
+    suspend fun syncMyLeaderboardEntry(user: UserProfile, monthIso: String) {
+        val uid = user.id.ifBlank { user.userId }
+        if (uid.isBlank() || user.totalEarned <= 0L) return
+        val monthlyForMonth = if (user.earnedMonth == monthIso) user.monthlyEarned.coerceAtLeast(0L) else 0L
+        if (monthlyForMonth <= 0L && user.totalEarned <= 0L) return
+        runCatching {
+            db.collection(AppConstants.LEADERBOARD_COLLECTION)
+                .document(monthIso)
+                .collection(AppConstants.ENTRIES_SUBCOLLECTION)
+                .document(uid)
+                .set(
+                    hashMapOf<String, Any>(
+                        "userId" to uid,
+                        "maskedName" to AppConstants.maskName(user.displayName),
+                        "monthlyCoins" to monthlyForMonth,
+                        "totalEarned" to user.totalEarned.coerceAtLeast(0L),
+                        "month" to monthIso,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
         }
     }
 

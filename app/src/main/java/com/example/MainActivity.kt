@@ -516,6 +516,7 @@ private fun UserAppShell(
                     when (overlayPage) {
                         OverlayPage.NEWS -> NewsScreen(
                             state = state,
+                            onMarkNewsRead = vm::markNewsRead,
                             onBack = { overlayPage = OverlayPage.NONE },
                         )
                         OverlayPage.LEAFBOARD -> {

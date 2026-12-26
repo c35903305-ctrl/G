@@ -15,16 +15,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
@@ -33,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -45,6 +50,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.core.AppConstants
 import com.example.core.LeafLevels
 import com.example.core.LocalStrings
@@ -67,6 +74,8 @@ fun ContestsScreen(
 ) {
     val strings = LocalStrings.current
     var selectedTab by remember { mutableIntStateOf(0) }
+    var infoDialogData by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
+
     val tabs = if (strings.isBengali) {
         listOf("লিফবোর্ড", "ভিডিও", "রেফারেল")
     } else {
@@ -75,14 +84,7 @@ fun ContestsScreen(
 
     Column(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-            SectionHeader(
-                title = strings.navContests,
-                subtitle = if (strings.isBengali) {
-                    "শর্ত পূরণ করলেই অটোমেটিক জয়েন হবে — কোনো জয়েন বাটন নেই!"
-                } else {
-                    "Auto-enrolled once requirements are met — no Join button needed!"
-                },
-            )
+            SectionHeader(title = strings.navContests, subtitle = null)
         }
 
         PrimaryTabRow(
@@ -107,10 +109,29 @@ fun ContestsScreen(
         }
 
         when (selectedTab) {
-            0 -> LeafboardContestTab(state = state, onOpenFullLeafboard = onOpenFullLeafboard)
-            1 -> ContentContestPreviewTab(state = state, onOpenContentContest = onOpenContentContest)
-            else -> ReferralContestTab(state = state)
+            0 -> LeafboardContestTab(
+                state = state,
+                onOpenFullLeafboard = onOpenFullLeafboard,
+                onShowInfo = { title, rules -> infoDialogData = title to rules },
+            )
+            1 -> ContentContestPreviewTab(
+                state = state,
+                onOpenContentContest = onOpenContentContest,
+                onShowInfo = { title, rules -> infoDialogData = title to rules },
+            )
+            else -> ReferralContestTab(
+                state = state,
+                onShowInfo = { title, rules -> infoDialogData = title to rules },
+            )
         }
+    }
+
+    infoDialogData?.let { (title, bullets) ->
+        ContestInfoDialog(
+            title = title,
+            bullets = bullets,
+            onDismiss = { infoDialogData = null },
+        )
     }
 }
 
@@ -118,62 +139,85 @@ fun ContestsScreen(
 private fun LeafboardContestTab(
     state: MainUiState,
     onOpenFullLeafboard: () -> Unit,
+    onShowInfo: (String, List<String>) -> Unit,
 ) {
     val strings = LocalStrings.current
     val cfg = state.config
+    val myUid = state.user?.userId.orEmpty()
+    val myTotalEarned = state.user?.totalEarned ?: 0L
     val minLevel = cfg.contestLeaderboardMinLevel.coerceIn(1L, 10L).toInt()
+    val minParticipants = cfg.contestLeaderboardMinParticipants.coerceAtLeast(1L)
     val reqLevelDef = LeafLevels.ALL.firstOrNull { it.level == minLevel } ?: LeafLevels.ALL.last()
-    val myProgress = LeafLevels.resolve(state.user?.totalEarned ?: 0L)
+    val myProgress = LeafLevels.resolve(myTotalEarned)
     val enrolled = myProgress.current.level >= minLevel
     val progressFrac = (myProgress.current.level.toFloat() / minLevel.toFloat()).coerceIn(0f, 1f)
     val top10 = state.leaderboard.take(10)
+
+    val infoTitle = if (strings.isBengali) "লিফবোর্ড কনটেস্ট নিয়মাবলি" else "Leafboard Contest Policy"
+    val infoBullets = if (strings.isBengali) {
+        listOf(
+            "এই কনটেস্ট কার্যকর হতে কমপক্ষে $minParticipants জন পার্টিসিপেন্ট থাকতে হবে।",
+            "যোগ্যতা: মোট আয় (Total Earned) থেকে লেভেল গণনা করে Lv $minLevel (${reqLevelDef.displayName(true)}) পৌঁছাতে হবে।",
+            "মাসিক লিফবোর্ডে শীর্ষ ৩ জন যথাক্রমে $${cfg.contestLbPrize1Usd}, $${cfg.contestLbPrize2Usd}, $${cfg.contestLbPrize3Usd} প্রাইজ পাবেন।",
+            "রেফারেল বোনাস ও কমিশনও মোট আয় এবং লিফবোর্ডে যুক্ত হয়।",
+            "কোনো প্রতারণা বা মাল্টিপল অ্যাকাউন্ট ব্যবহার করলে অযোগ্য ঘোষণা করা হবে।",
+        )
+    } else {
+        listOf(
+            "At least $minParticipants participants are required for this contest to be active.",
+            "Requirement: Reach Lv $minLevel (${reqLevelDef.displayName(false)}) based on Total Earned leaves.",
+            "Top 3 on the monthly Leafboard win $${cfg.contestLbPrize1Usd}, $${cfg.contestLbPrize2Usd}, and $${cfg.contestLbPrize3Usd}.",
+            "Referral bonuses and commissions count toward Total Earned and Leafboard.",
+            "Fraud or multiple accounts result in immediate disqualification.",
+        )
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Prize Pool Card
         item {
             TopThreePrizesCard(
-                title = if (strings.isBengali) "লিফবোর্ড কনটেস্ট প্রাইজ" else "Leafboard Contest Prizes",
+                title = if (strings.isBengali) "লিফবোর্ড কনটেস্ট" else "Leafboard Contest",
+                subtitle = if (strings.isBengali) "কমপক্ষে $minParticipants জন অংশগ্রহণকারী প্রয়োজন" else "Min $minParticipants participants required",
                 prize1 = cfg.contestLbPrize1Usd,
                 prize2 = cfg.contestLbPrize2Usd,
                 prize3 = cfg.contestLbPrize3Usd,
                 isBengali = strings.isBengali,
+                infoTestTag = "contest_lb_info_btn",
+                onInfoClick = { onShowInfo(infoTitle, infoBullets) },
             )
         }
 
-        // Auto-enrollment Eligibility Card (NO manual join button)
+        // Compact Auto-enrollment Eligibility Card
         item {
-            GlassCard(accentBorder = if (enrolled) ElectricEmerald else AmberGold, elevation = 7.dp) {
+            GlassCard(accentBorder = if (enrolled) ElectricEmerald else AmberGold, elevation = 6.dp) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        LeafLevelBadge(level = myProgress.current, size = 42.dp, showLevelPill = true)
+                        LeafLevelBadge(level = myProgress.current, size = 40.dp, showLevelPill = true)
                         Spacer(Modifier.width(12.dp))
                         Column {
                             Text(
                                 text = if (enrolled) {
-                                    if (strings.isBengali) "আপনি কনটেস্টে আছেন!" else "Auto-Enrolled!"
+                                    if (strings.isBengali) "যোগ্যতা পূর্ণ" else "Eligible"
                                 } else {
-                                    if (strings.isBengali) "যোগ্যতা বাকি আছে" else "Requirement Pending"
+                                    if (strings.isBengali) "প্রয়োজন: Lv $minLevel" else "Need Lv $minLevel"
                                 },
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = if (enrolled) ElectricEmerald else MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text = if (strings.isBengali) {
-                                    "প্রয়োজন: Lv $minLevel (${reqLevelDef.displayName(true)})"
-                                } else {
-                                    "Required: Lv $minLevel (${reqLevelDef.displayName(false)})"
-                                },
-                                style = MaterialTheme.typography.labelMedium,
+                                text = "Lv ${myProgress.current.level} / $minLevel • ${reqLevelDef.displayName(strings.isBengali)}",
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -181,10 +225,10 @@ private fun LeafboardContestTab(
                         imageVector = if (enrolled) Icons.Filled.CheckCircle else Icons.Filled.Lock,
                         contentDescription = null,
                         tint = if (enrolled) ElectricEmerald else AmberGold,
-                        modifier = Modifier.size(26.dp),
+                        modifier = Modifier.size(24.dp),
                     )
                 }
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
                 LinearProgressIndicator(
                     progress = { progressFrac },
                     color = if (enrolled) ElectricEmerald else AmberGold,
@@ -192,18 +236,8 @@ private fun LeafboardContestTab(
                     strokeCap = StrokeCap.Round,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(7.dp)
+                        .height(6.dp)
                         .clip(CircleShape),
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = if (strings.isBengali) {
-                        "আপনার লেভেল: Lv ${myProgress.current.level} / Lv $minLevel"
-                    } else {
-                        "Your Level: Lv ${myProgress.current.level} / Lv $minLevel"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -246,7 +280,12 @@ private fun LeafboardContestTab(
         } else {
             itemsIndexed(top10, key = { _, e -> e.userId }) { idx, entry ->
                 val rank = idx + 1
-                val level = LeafLevels.resolve(if (entry.totalEarned > 0L) entry.totalEarned else entry.monthlyCoins).current
+                val effectiveEarned = if (entry.userId == myUid) {
+                    maxOf(entry.totalEarned, myTotalEarned)
+                } else {
+                    if (entry.totalEarned > 0L) entry.totalEarned else entry.monthlyCoins
+                }
+                val level = LeafLevels.resolve(effectiveEarned).current
                 val rankColor = when (rank) {
                     1 -> Color(0xFFD4A03E)
                     2 -> Color(0xFF94A3B8)
@@ -300,12 +339,32 @@ private fun LeafboardContestTab(
 private fun ContentContestPreviewTab(
     state: MainUiState,
     onOpenContentContest: () -> Unit,
+    onShowInfo: (String, List<String>) -> Unit,
 ) {
     val strings = LocalStrings.current
     val cfg = state.config
     val poolUsd = cfg.contestContentPoolUsd.coerceAtLeast(0L)
     val maxSubs = cfg.contestContentMaxSubmissions.coerceIn(1L, 20L).toInt()
     val used = state.contentSubmissions.size
+
+    val infoTitle = if (strings.isBengali) "কনটেন্ট ক্রিয়েশন নিয়মাবলি" else "Content Contest Policy"
+    val infoBullets = if (strings.isBengali) {
+        listOf(
+            "YouTube, TikTok, Instagram, Facebook বা X-এ অ্যাপ সম্পর্কিত আসল ভিডিও বানিয়ে সাবমিট করুন।",
+            "একজন ইউজার সর্বোচ্চ $maxSubs টি ভিডিও সাবমিট করতে পারবেন।",
+            "সাবমিট করা $maxSubs টি ভিডিওর মধ্যে সেরা ২ টি ভিডিওর পারফরম্যান্স সিলেক্ট করা হবে।",
+            "প্রতিটি ভিডিও ৭ দিন পর্যবেক্ষণে থাকবে (প্রয়োজনে ৩০ দিন পর্যন্ত)।",
+            "মোট $$poolUsd প্রাইজ পুল সেরা পারফর্মারদের মধ্যে ভাগ করা হবে।",
+        )
+    } else {
+        listOf(
+            "Create original videos about the app on YouTube, TikTok, Instagram, Facebook, or X.",
+            "Each user may submit up to $maxSubs videos.",
+            "Out of your $maxSubs submitted videos, the top 2 performing videos will be selected.",
+            "Each video has a 7-day observation window (up to 30 days if needed).",
+            "The $$poolUsd prize pool is shared among top performers.",
+        )
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -316,36 +375,58 @@ private fun ContentContestPreviewTab(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
+                    .clip(RoundedCornerShape(22.dp))
                     .background(Brush.linearGradient(listOf(Color(0xFF10543C), Color(0xFF176B4D), Color(0xFF1B2B25))))
-                    .padding(20.dp),
+                    .padding(18.dp),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Filled.VideoLibrary, contentDescription = null, tint = Color(0xFFFFD166), modifier = Modifier.size(28.dp))
-                        Text(
-                            text = if (strings.isBengali) "কনটেন্ট ক্রিয়েশন কনটেস্ট" else "Content Creation Contest",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White,
-                        )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Filled.VideoLibrary, contentDescription = null, tint = Color(0xFFFFD166), modifier = Modifier.size(24.dp))
+                            Text(
+                                text = if (strings.isBengali) "কনটেন্ট ক্রিয়েশন" else "Content Creation",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(
+                            onClick = { onShowInfo(infoTitle, infoBullets) },
+                            modifier = Modifier.testTag("contest_content_info_btn"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Info,
+                                contentDescription = infoTitle,
+                                tint = Color.White.copy(alpha = 0.92f),
+                            )
+                        }
                     }
                     Text(
-                        text = if (strings.isBengali) "মোট প্রাইজ পুল: $$poolUsd" else "Total Prize Pool: $$poolUsd",
+                        text = if (strings.isBengali) "প্রাইজ পুল: $$poolUsd" else "Prize Pool: $$poolUsd",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.ExtraBold,
                         color = Color(0xFF7FE0B6),
                     )
                     Text(
                         text = if (strings.isBengali) {
-                            "YouTube, TikTok, Instagram, Facebook বা X-এ ভিডিও বানিয়ে সাবমিট করুন। যে কেউ জয়েন করতে পারবেন!\n\n• ৭ দিন পর্যবেক্ষণ (প্রয়োজনে ৩০ দিন)\n• প্রাইজ পুল সেরা পারফর্মারদের মধ্যে ভাগ করা হবে\n• সর্বোচ্চ $maxSubs টি ভিডিও সাবমিট করা যাবে"
+                            "সর্বোচ্চ $maxSubs টি ভিডিও • সেরা ২ টি সিলেক্ট হবে"
                         } else {
-                            "Create a video on YouTube, TikTok, Instagram, Facebook, or X and submit it. Open to everyone!\n\n• 7-day observation (up to 30 days if needed)\n• Shared prize pool for top performers\n• Up to $maxSubs video submissions per user"
+                            "Up to $maxSubs videos • Top 2 selected"
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color.White.copy(alpha = 0.88f),
                     )
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(4.dp))
                     Button(
                         onClick = onOpenContentContest,
                         shape = RoundedCornerShape(14.dp),
@@ -355,7 +436,7 @@ private fun ContentContestPreviewTab(
                             .testTag("contest_open_content_page_btn"),
                     ) {
                         Text(
-                            text = if (strings.isBengali) "ভিডিও সাবমিট পেজ খুলুন ($used/$maxSubs)" else "Open Submission Page ($used/$maxSubs)",
+                            text = if (strings.isBengali) "সাবমিট পেজ খুলুন ($used/$maxSubs)" else "Open Submit Page ($used/$maxSubs)",
                             fontWeight = FontWeight.Bold,
                         )
                     }
@@ -369,18 +450,11 @@ private fun ContentContestPreviewTab(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column {
-                        Text(
-                            text = if (strings.isBengali) "আপনার সাবমিশন" else "Your Submissions",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            text = if (strings.isBengali) "পর্যবেক্ষণ ও রিভিউ স্ট্যাটাস দেখতে পেজটি খুলুন" else "Open the page to track status & admin notes",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    Text(
+                        text = if (strings.isBengali) "আপনার সাবমিশন" else "Your Submissions",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
                     StatusChip(text = "$used / $maxSubs", color = CyberCyan)
                 }
             }
@@ -389,12 +463,18 @@ private fun ContentContestPreviewTab(
 }
 
 @Composable
-private fun ReferralContestTab(state: MainUiState) {
+private fun ReferralContestTab(
+    state: MainUiState,
+    onShowInfo: (String, List<String>) -> Unit,
+) {
     val strings = LocalStrings.current
     val cfg = state.config
+    val myUid = state.user?.userId.orEmpty()
+    val myTotalEarned = state.user?.totalEarned ?: 0L
     val minActive = cfg.contestReferralMinActive.coerceAtLeast(1L)
     val minIncome = cfg.contestReferralMinIncome.coerceAtLeast(0L)
     val activeRefThreshold = cfg.contestActiveRefMinEarned.coerceAtLeast(1L)
+    val minParticipants = cfg.contestReferralMinParticipants.coerceAtLeast(1L)
 
     val myActive = maxOf(state.verifiedActiveReferrals, state.user?.activeReferralCount ?: 0L)
     val myRefIncome = state.user?.referralIncome ?: 0L
@@ -404,6 +484,25 @@ private fun ReferralContestTab(state: MainUiState) {
 
     val top10 = state.referralContest.take(10)
 
+    val infoTitle = if (strings.isBengali) "রেফারেল কনটেস্ট নিয়মাবলি" else "Referral Contest Policy"
+    val infoBullets = if (strings.isBengali) {
+        listOf(
+            "এই কনটেস্ট কার্যকর হতে কমপক্ষে $minParticipants জন পার্টিসিপেন্ট থাকতে হবে।",
+            "যোগ্যতা: কমপক্ষে $minActive জন অ্যাক্টিভ রেফারেল ও $minIncome পাতা রেফারেল আয়।",
+            "অ্যাক্টিভ রেফারেল: আপনার রেফারে জয়েন করা বন্ধু ডেইলি চেক-ইন ছাড়া কমপক্ষে $activeRefThreshold পাতা আয় করলে গণ্য হবে।",
+            "শীর্ষ ৩ জন রেফারার যথাক্রমে $${cfg.contestRefPrize1Usd}, $${cfg.contestRefPrize2Usd}, $${cfg.contestRefPrize3Usd} প্রাইজ পাবেন।",
+            "ভুয়া বা নিজের অ্যাকাউন্ট দিয়ে রেফার করলে কনটেস্ট থেকে বাদ দেওয়া হবে।",
+        )
+    } else {
+        listOf(
+            "At least $minParticipants participants are required for this contest to be active.",
+            "Requirement: At least $minActive active referrals and $minIncome leaves in referral income.",
+            "Active referral = referred friend earns at least $activeRefThreshold leaves excluding daily check-in.",
+            "Top 3 referrers win $${cfg.contestRefPrize1Usd}, $${cfg.contestRefPrize2Usd}, and $${cfg.contestRefPrize3Usd}.",
+            "Fake or self-referrals lead to immediate disqualification.",
+        )
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
@@ -411,17 +510,20 @@ private fun ReferralContestTab(state: MainUiState) {
     ) {
         item {
             TopThreePrizesCard(
-                title = if (strings.isBengali) "রেফারেল কনটেস্ট প্রাইজ" else "Referral Contest Prizes",
+                title = if (strings.isBengali) "রেফারেল কনটেস্ট" else "Referral Contest",
+                subtitle = if (strings.isBengali) "কমপক্ষে $minParticipants জন অংশগ্রহণকারী প্রয়োজন" else "Min $minParticipants participants required",
                 prize1 = cfg.contestRefPrize1Usd,
                 prize2 = cfg.contestRefPrize2Usd,
                 prize3 = cfg.contestRefPrize3Usd,
                 isBengali = strings.isBengali,
+                infoTestTag = "contest_ref_info_btn",
+                onInfoClick = { onShowInfo(infoTitle, infoBullets) },
             )
         }
 
-        // Auto-enrollment status + Live requirements progress bars
+        // Compact Auto-enrollment progress card
         item {
-            GlassCard(accentBorder = if (enrolled) ElectricEmerald else CyberCyan, elevation = 7.dp) {
+            GlassCard(accentBorder = if (enrolled) ElectricEmerald else CyberCyan, elevation = 6.dp) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -429,9 +531,9 @@ private fun ReferralContestTab(state: MainUiState) {
                 ) {
                     Text(
                         text = if (enrolled) {
-                            if (strings.isBengali) "আপনি রেফারেল কনটেস্টে আছেন!" else "Auto-Enrolled in Contest!"
+                            if (strings.isBengali) "যোগ্যতা পূর্ণ" else "Eligible"
                         } else {
-                            if (strings.isBengali) "অংশগ্রহণের শর্তাবলি" else "Auto-Entry Requirements"
+                            if (strings.isBengali) "অগ্রগতি" else "Progress"
                         },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
@@ -444,29 +546,18 @@ private fun ReferralContestTab(state: MainUiState) {
                     )
                 }
                 Spacer(Modifier.height(10.dp))
-
                 RequirementBar(
                     label = if (strings.isBengali) "অ্যাক্টিভ রেফারেল" else "Active Referrals",
                     current = myActive,
                     target = minActive,
                     met = activeMet,
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
                 RequirementBar(
                     label = if (strings.isBengali) "রেফারেল আয় (পাতা)" else "Referral Income (leaves)",
                     current = myRefIncome,
                     target = minIncome,
                     met = incomeMet,
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = if (strings.isBengali) {
-                        "* অ্যাক্টিভ রেফারেল = যাকে রেফার করেছেন তিনি ডেইলি চেক-ইন ছাড়া কমপক্ষে $activeRefThreshold পাতা আয় করলে।"
-                    } else {
-                        "* Active referral = referred user earns at least $activeRefThreshold leaves excluding daily check-in."
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -491,7 +582,8 @@ private fun ReferralContestTab(state: MainUiState) {
             itemsIndexed(top10, key = { _, e -> e.userId }) { idx, entry ->
                 val rank = idx + 1
                 val qualified = entry.activeReferrals >= minActive && entry.referralIncome >= minIncome
-                val level = LeafLevels.resolve(entry.totalEarned).current
+                val effectiveEarned = if (entry.userId == myUid) maxOf(entry.totalEarned, myTotalEarned) else entry.totalEarned
+                val level = LeafLevels.resolve(effectiveEarned).current
                 val rankColor = when (rank) {
                     1 -> Color(0xFFD4A03E)
                     2 -> Color(0xFF94A3B8)
@@ -547,6 +639,79 @@ private fun ReferralContestTab(state: MainUiState) {
 }
 
 @Composable
+private fun ContestInfoDialog(
+    title: String,
+    bullets: List<String>,
+    onDismiss: () -> Unit,
+) {
+    val strings = LocalStrings.current
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+        ) {
+            GlassCard(
+                cornerRadius = 24.dp,
+                accentBorder = ElectricEmerald,
+                contentPadding = PaddingValues(18.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(Icons.Filled.Info, contentDescription = null, tint = ElectricEmerald, modifier = Modifier.size(22.dp))
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    bullets.forEach { line ->
+                        Row(verticalAlignment = Alignment.Top) {
+                            Text(
+                                text = "•  ",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = ElectricEmerald,
+                            )
+                            Text(
+                                text = line,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Button(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("contest_info_ok_btn"),
+                ) {
+                    Text(strings.ok)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun RequirementBar(
     label: String,
     current: Long,
@@ -575,7 +740,7 @@ private fun RequirementBar(
             strokeCap = StrokeCap.Round,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(7.dp)
+                .height(6.dp)
                 .clip(CircleShape),
         )
     }
@@ -584,27 +749,59 @@ private fun RequirementBar(
 @Composable
 private fun TopThreePrizesCard(
     title: String,
+    subtitle: String,
     prize1: Long,
     prize2: Long,
     prize3: Long,
     isBengali: Boolean,
+    infoTestTag: String,
+    onInfoClick: () -> Unit,
 ) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(22.dp))
             .background(Brush.linearGradient(listOf(Color(0xFF10543C), Color(0xFF176B4D), Color(0xFF1D2822))))
-            .padding(16.dp),
+            .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 16.dp),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-            )
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF9EE8C8),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                IconButton(
+                    onClick = onInfoClick,
+                    modifier = Modifier.testTag(infoTestTag),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Info,
+                        contentDescription = title,
+                        tint = Color.White.copy(alpha = 0.92f),
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 PrizeBadge(place = if (isBengali) "১ম" else "1st", amount = "$$prize1", color = Color(0xFFFFD166), modifier = Modifier.weight(1f))

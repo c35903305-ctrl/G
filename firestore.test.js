@@ -670,6 +670,8 @@ test("Referral directory, signup bonus, commission rewards, and admin commission
   await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).update({
     coins: 62,
     totalEarned: 62,
+    monthlyEarned: 62,
+    earnedMonth: "2026-12",
     referralIncome: 62,
     referralCount: 1,
     updatedAt: new Date(Date.now() - 1000),
@@ -997,7 +999,11 @@ test("Contests, active referrals, nonCheckInEarned, contentSubmissions, and news
   cfg.contestRefPrize3Usd = 5;
   cfg.contestContentPoolUsd = 1000;
   cfg.contestContentMaxSubmissions = 5;
+  cfg.contestLeaderboardMinParticipants = 10;
+  cfg.contestReferralMinParticipants = 10;
   await assertSucceeds(ownerDb.collection("appConfig").doc("public").set(cfg));
+  await assertFails(ownerDb.collection("appConfig").doc("public").set(Object.assign({}, cfg, { contestLeaderboardMinParticipants: 0 })));
+  await assertFails(ownerDb.collection("appConfig").doc("public").set(Object.assign({}, cfg, { contestReferralMinParticipants: 0 })));
 
   // Seed Alice & Bob profiles
   await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validUser(ALICE_UID, "alice@example.com", ts)));

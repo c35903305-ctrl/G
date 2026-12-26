@@ -69,7 +69,6 @@ fun AdminSettingsTab(
     var updateUrl by remember(config.updateUrl) { mutableStateOf(config.updateUrl) }
     var updateMsg by remember(config.updateMessage) { mutableStateOf(config.updateMessage) }
 
-    var marginPct by remember(config.ownerMarginPercent) { mutableStateOf(config.ownerMarginPercent.toFloat()) }
     var coinsPerUsd by remember(config.coinsPerUsd) { mutableStateOf(config.coinsPerUsd.toString()) }
     var fallbackBdt by remember(config.usdToBdtRate) { mutableStateOf(config.usdToBdtRate.toString()) }
 
@@ -105,7 +104,6 @@ fun AdminSettingsTab(
     var newCurrency by remember { mutableStateOf("USDT") }
     var newMinCoins by remember { mutableStateOf("2000") }
 
-    val previewSplit = ProfitCalculator.calculate(100L, marginPct.roundToLong())
     val selectedAdEnum = AdNetworkType.entries.firstOrNull { it.name == adNetwork } ?: AdNetworkType.TEST
 
     LazyColumn(
@@ -147,12 +145,7 @@ fun AdminSettingsTab(
 
         item {
             GlassCard(accentBorder = AmberGold, elevation = 7.dp) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Owner Profit Margin", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    StatusChip(text = "${marginPct.roundToLong()}%", color = AmberGold)
-                }
-                Slider(value = marginPct, onValueChange = { marginPct = it }, valueRange = 0f..90f)
-                Text("100 gross leaves → Owner keeps ${previewSplit.ownerProfitCoins}, User gets ${previewSplit.userCoins}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                SectionHeader(title = "Exchange Rate & Valuation", subtitle = "Rewards credit 100% of the manual amounts set below")
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = coinsPerUsd, onValueChange = { coinsPerUsd = it.filter(Char::isDigit) }, label = { Text("Leaves / $1 USDT") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
@@ -339,7 +332,7 @@ fun AdminSettingsTab(
                             latestVersionName = latestVerName.trim().ifBlank { "2.0" },
                             updateUrl = updateUrl.trim(),
                             updateMessage = updateMsg.trim(),
-                            ownerMarginPercent = marginPct.roundToLong().coerceIn(0L, 90L),
+                            ownerMarginPercent = 0L,
                             coinsPerUsd = (coinsPerUsd.toLongOrNull() ?: 1000L).coerceAtLeast(10L),
                             usdToBdtRate = (fallbackBdt.toLongOrNull() ?: 120L).coerceIn(10L, 500L),
                             captchaCoins = (captchaCoins.toLongOrNull() ?: 10L).coerceAtLeast(1L),

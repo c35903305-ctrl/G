@@ -12,20 +12,15 @@ data class ProfitSplit(
 
 object ProfitCalculator {
     /**
-     * Computes owner profit share FIRST before crediting any coins to the user.
-     * userCoins = floor(grossCoins * (100 - margin) / 100), clamped to at least 1 when gross >= 1.
+     * Manual reward mode: credits 100% of the configured leaf amount to the user (0% margin).
      */
-    fun calculate(grossCoins: Long, ownerMarginPercent: Long): ProfitSplit {
+    fun calculate(grossCoins: Long, @Suppress("UNUSED_PARAMETER") ownerMarginPercent: Long = 0L): ProfitSplit {
         val safeGross = grossCoins.coerceAtLeast(1L)
-        val safeMargin = ownerMarginPercent.coerceIn(0L, 90L)
-        val rawUser = floor(safeGross * ((100L - safeMargin) / 100.0)).toLong()
-        val userCoins = rawUser.coerceIn(1L, safeGross)
-        val ownerProfit = (safeGross - userCoins).coerceAtLeast(0L)
         return ProfitSplit(
             grossCoins = safeGross,
-            ownerMarginPercent = safeMargin,
-            ownerProfitCoins = ownerProfit,
-            userCoins = userCoins,
+            ownerMarginPercent = 0L,
+            ownerProfitCoins = 0L,
+            userCoins = safeGross,
         )
     }
 

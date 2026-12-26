@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.AppConstants
 import com.example.core.ProfitCalculator
+import com.example.data.model.ReferralReward
 import com.example.data.model.TaskLog
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -66,15 +67,17 @@ private data class DailyBucket(
 @Composable
 fun EmbeddedEarningsChart(
     taskLogs: List<TaskLog>,
+    referralRewards: List<ReferralReward> = emptyList(),
     coinsPerUsd: Long,
     isBengali: Boolean,
+    fullBleed: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     var selectedRange by remember { mutableIntStateOf(7) } // Default 7d, toggleable to 30d
     var inspectedIndex by remember(selectedRange) { mutableStateOf<Int?>(null) }
 
-    val buckets = remember(taskLogs, selectedRange) {
-        buildDailyBuckets(taskLogs, selectedRange)
+    val buckets = remember(taskLogs, referralRewards, selectedRange) {
+        buildDailyBuckets(taskLogs, referralRewards, selectedRange)
     }
 
     val totalLeaves = remember(buckets) { buckets.sumOf { it.leaves } }
@@ -99,20 +102,29 @@ fun EmbeddedEarningsChart(
 
     val glowMint = Color(0xFF7FE0B6)
     val glowBright = Color(0xFFD5F9E8)
-    val containerTint = Color.White.copy(alpha = 0.08f)
+    val containerTint = if (fullBleed) Color.Black.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.08f)
     val borderTint = Color.White.copy(alpha = 0.14f)
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(containerTint)
-            .border(1.dp, borderTint, RoundedCornerShape(20.dp))
-            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .then(
+                if (fullBleed) {
+                    Modifier.background(containerTint).padding(top = 12.dp, bottom = 2.dp)
+                } else {
+                    Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(containerTint)
+                        .border(1.dp, borderTint, RoundedCornerShape(20.dp))
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                }
+            )
             .testTag("home_earnings_chart_card"),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (fullBleed) Modifier.padding(horizontal = 18.dp) else Modifier),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -214,7 +226,7 @@ fun EmbeddedEarningsChart(
             val topPad = 10.dp.toPx()
             val bottomPad = 8.dp.toPx()
             val chartH = (h - topPad - bottomPad).coerceAtLeast(10f)
-            val endPad = 8.dp.toPx()
+            val endPad = if (fullBleed) 12.dp.toPx() else 8.dp.toPx()
             val drawW = (w - endPad).coerceAtLeast(10f)
 
             // Subtle dot-matrix grid
@@ -342,7 +354,11 @@ private fun HeroRangeTogglePill(
     }
 }
 
-private fun buildDailyBuckets(taskLogs: List<TaskLog>, days: Int): List<DailyBucket> {
+private fun buildDailyBuckets(
+    taskLogs: List<TaskLog>,
+    referralRewards: List<ReferralReward>,
+    days: Int,
+): List<DailyBucket> {
     val keyFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
     val labelFmt = SimpleDateFormat("dd MMM", Locale.getDefault())
     val byDayLeaves = mutableMapOf<String, Long>()
@@ -352,6 +368,14 @@ private fun buildDailyBuckets(taskLogs: List<TaskLog>, days: Int): List<DailyBuc
         val dt = log.createdAt?.toDate() ?: return@forEach
         val key = keyFmt.format(dt)
         byDayLeaves[key] = (byDayLeaves[key] ?: 0L) + log.userCoins
+        byDayTasks[key] = (byDayTasks[key] ?: 0) + 1
+    }
+
+    referralRewards.forEach { ref ->
+        if (!ref.claimed || ref.rewardCoins <= 0L) return@forEach
+        val dt = ref.createdAt?.toDate() ?: return@forEach
+        val key = keyFmt.format(dt)
+        byDayLeaves[key] = (byDayLeaves[key] ?: 0L) + ref.rewardCoins
         byDayTasks[key] = (byDayTasks[key] ?: 0) + 1
     }
 
