@@ -6,7 +6,7 @@ const APK_CONFIG = {
   fileName: "LeafRewards-v1.0.apk",
   version: "1.0",
   sizeLabel: "32 MB",
-  sha256: "8ba104a8febc611bb0f921e42c5bff036728c333dbbe973c0ff2b87d0f5941b9",
+  sha256: "47cc7ca6d040e62a0e5d524e805fd7635877bfb21d5a8617573a1e58acabbe7b",
 };
 
 // Exact 10 Leaf Levels matching LeafLevels.kt

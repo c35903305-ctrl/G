@@ -1001,9 +1001,35 @@ test("Contests, active referrals, nonCheckInEarned, contentSubmissions, and news
   cfg.contestContentMaxSubmissions = 5;
   cfg.contestLeaderboardMinParticipants = 10;
   cfg.contestReferralMinParticipants = 10;
+  cfg.offerwallEnabled = true;
+  cfg.offerwallCoinsMultiplier = 100;
   await assertSucceeds(ownerDb.collection("appConfig").doc("public").set(cfg));
   await assertFails(ownerDb.collection("appConfig").doc("public").set(Object.assign({}, cfg, { contestLeaderboardMinParticipants: 0 })));
   await assertFails(ownerDb.collection("appConfig").doc("public").set(Object.assign({}, cfg, { contestReferralMinParticipants: 0 })));
+  await assertFails(ownerDb.collection("appConfig").doc("public").set(Object.assign({}, cfg, { offerwallCoinsMultiplier: 0 })));
+
+  // Clients cannot forge offerwallLogs; users can read own, owner can read all
+  await assertFails(aliceDb.collection("offerwallLogs").doc("ow_fake1").set({
+    userId: ALICE_UID,
+    transId: "fake1",
+    provider: "OFFERWALL_ME",
+    type: "CREDIT",
+    coins: 500,
+    createdAt: ts,
+  }));
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("offerwallLogs").doc("ow_tx1").set({
+      userId: ALICE_UID,
+      transId: "tx1",
+      provider: "OFFERWALL_ME",
+      type: "CREDIT",
+      coins: 50,
+      createdAt: ts,
+    });
+  });
+  await assertSucceeds(aliceDb.collection("offerwallLogs").doc("ow_tx1").get());
+  await assertFails(bobDb.collection("offerwallLogs").doc("ow_tx1").get());
+  await assertSucceeds(ownerDb.collection("offerwallLogs").doc("ow_tx1").get());
 
   // Seed Alice & Bob profiles
   await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validUser(ALICE_UID, "alice@example.com", ts)));

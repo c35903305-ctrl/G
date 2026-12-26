@@ -92,7 +92,9 @@ service cloud.firestore {
         && (!('contestRefPrize2Usd' in data) || (data.contestRefPrize2Usd is number && data.contestRefPrize2Usd >= 0 && data.contestRefPrize2Usd <= 100000))
         && (!('contestRefPrize3Usd' in data) || (data.contestRefPrize3Usd is number && data.contestRefPrize3Usd >= 0 && data.contestRefPrize3Usd <= 100000))
         && (!('contestContentPoolUsd' in data) || (data.contestContentPoolUsd is number && data.contestContentPoolUsd >= 0 && data.contestContentPoolUsd <= 1000000))
-        && (!('contestContentMaxSubmissions' in data) || (data.contestContentMaxSubmissions is number && data.contestContentMaxSubmissions >= 1 && data.contestContentMaxSubmissions <= 20));
+        && (!('contestContentMaxSubmissions' in data) || (data.contestContentMaxSubmissions is number && data.contestContentMaxSubmissions >= 1 && data.contestContentMaxSubmissions <= 20))
+        && (!('offerwallEnabled' in data) || data.offerwallEnabled is bool)
+        && (!('offerwallCoinsMultiplier' in data) || (data.offerwallCoinsMultiplier is number && data.offerwallCoinsMultiplier >= 1 && data.offerwallCoinsMultiplier <= 100000));
     }
 
     function isValidAppConfig(data) {
@@ -711,7 +713,13 @@ service cloud.firestore {
       allow delete: if isOwner() && isValidId(newsId);
     }
 
-    // 13. Audit logs (legacy/optional)
+    // 13. Offerwall transaction logs (written ONLY by Cloudflare Worker Admin SDK; users read own, owner reads all)
+    match /offerwallLogs/{txId} {
+      allow get, list: if isSignedIn() && (resource.data.userId == request.auth.uid || isOwner());
+      allow create, update, delete: if false;
+    }
+
+    // 14. Audit logs (legacy/optional)
     match /auditLogs/{eventId} {
       allow get, list: if isOwner();
       allow create: if isOwner()

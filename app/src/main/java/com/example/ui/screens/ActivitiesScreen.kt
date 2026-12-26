@@ -113,6 +113,7 @@ fun ActivitiesScreen(state: MainUiState) {
                 TaskType.QUIZ.name -> Triple(strings.gameQuiz, Icons.Filled.Calculate, CyberCyan)
                 TaskType.SCRATCH.name -> Triple(strings.gameScratch, Icons.Filled.CardGiftcard, AmberGold)
                 TaskType.CHECK_IN.name -> Triple(strings.taskCheckIn, Icons.Filled.CheckCircle, Color(0xFF28966E))
+                "OFFERWALL" -> Triple(if (isBn) "অফারওয়াল" else "Offerwall", Icons.Filled.TrendingUp, CyberCyan)
                 else -> Triple(strings.taskSpinLegacy, Icons.Filled.TrendingUp, ElectricEmerald)
             }
             val dt = log.createdAt?.toDate()

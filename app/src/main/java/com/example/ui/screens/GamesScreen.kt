@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Timer
@@ -130,6 +131,7 @@ fun GamesScreen(
     onClaimCheckIn: () -> Unit,
     onAdFinished: (TaskType) -> Unit,
     onClaimReward: (TaskType, Long) -> Unit,
+    onOpenOfferwall: () -> Unit = {},
 ) {
     val strings = LocalStrings.current
     val cfg = state.config
@@ -247,6 +249,66 @@ fun GamesScreen(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(if (checkedInToday) strings.checkInDone else strings.checkInClaimBtn)
+                }
+            }
+
+            if (cfg.offerwallEnabled) {
+                GlassCard(
+                    accentBorder = CyberCyan,
+                    elevation = 7.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenOfferwall)
+                        .testTag("earn_card_offerwall"),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(CyberCyan.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Public,
+                                    contentDescription = null,
+                                    tint = CyberCyan,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = if (strings.isBengali) "অফারওয়াল (Offers & Tasks)" else "Offerwall (Offers & Tasks)",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = if (strings.isBengali) "লগইন ছাড়াই অফার, সার্ভে ও শর্টলিংক করুন" else "Complete offers, surveys & links — no extra login",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        StatusChip(
+                            text = if (strings.isBengali) "খুলুন" else "Open",
+                            color = CyberCyan,
+                        )
+                    }
                 }
             }
 

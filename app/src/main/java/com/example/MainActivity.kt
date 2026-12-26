@@ -96,6 +96,7 @@ import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LeaderboardScreen
 import com.example.ui.screens.MenuScreen
 import com.example.ui.screens.NewsScreen
+import com.example.ui.screens.OfferwallScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.SupportScreen
 import com.example.ui.screens.WalletScreen
@@ -311,7 +312,7 @@ private fun CoinMintRoot(
 }
 
 private enum class MenuSubScreen { NONE, PROFILE, SUPPORT, ACTIVITIES }
-private enum class OverlayPage { NONE, NEWS, LEAFBOARD, CONTENT_CONTEST }
+private enum class OverlayPage { NONE, NEWS, LEAFBOARD, CONTENT_CONTEST, OFFERWALL }
 
 private fun resolveNotificationRoute(
     targetScreen: String,
@@ -534,6 +535,9 @@ private fun UserAppShell(
                                 vm.submitContentCreation(platform, profileUrl, videoUrl, note, onOk)
                             },
                         )
+                        OverlayPage.OFFERWALL -> OfferwallScreen(
+                            onBack = { overlayPage = OverlayPage.NONE },
+                        )
                         OverlayPage.NONE -> when (currentTab) {
                             0 -> HomeScreen(
                                 state = state,
@@ -563,6 +567,7 @@ private fun UserAppShell(
                                 onClaimCheckIn = vm::claimDailyCheckIn,
                                 onAdFinished = vm::markAdFinished,
                                 onClaimReward = vm::claimGameReward,
+                                onOpenOfferwall = { overlayPage = OverlayPage.OFFERWALL },
                             )
                             3 -> WalletScreen(
                                 state = state,

@@ -95,6 +95,8 @@ fun AdminSettingsTab(
     var enforceAdBlock by remember(config.securityEnforceAdBlock) { mutableStateOf(config.securityEnforceAdBlock) }
     var enforceRoot by remember(config.securityEnforceRoot) { mutableStateOf(config.securityEnforceRoot) }
     var enforceMod by remember(config.securityEnforceMod) { mutableStateOf(config.securityEnforceMod) }
+    var offerwallEnabled by remember(config.offerwallEnabled) { mutableStateOf(config.offerwallEnabled) }
+    var offerwallMultiplier by remember(config.offerwallCoinsMultiplier) { mutableStateOf(config.offerwallCoinsMultiplier.toString()) }
 
     val withdrawList = remember(config.withdrawOptions) {
         mutableStateListOf<WithdrawOption>().apply { addAll(config.withdrawOptions) }
@@ -307,6 +309,25 @@ fun AdminSettingsTab(
         }
 
         item {
+            GlassCard(accentBorder = MaterialTheme.colorScheme.primary, elevation = 7.dp) {
+                SectionHeader(title = "Offerwall.me", subtitle = "Hosted Offerwall in WebView • keys stay in Cloudflare Secrets")
+                Spacer(Modifier.height(6.dp))
+                ToggleRow("Enable Offerwall for Users", offerwallEnabled) { offerwallEnabled = it }
+                Spacer(Modifier.height(8.dp))
+                SoftTextField(
+                    value = offerwallMultiplier,
+                    onValueChange = { offerwallMultiplier = it.filter(Char::isDigit).take(6) },
+                    label = "Reward Multiplier (1 = exact, 1000 = \$1 → 1000 leaves)",
+                    placeholder = "1",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    testTag = "admin_offerwall_multiplier_input",
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+
+        item {
             GlassCard(accentBorder = RoseError, elevation = 7.dp) {
                 SectionHeader(title = "Security Enforcement", subtitle = "Toggle strict blocking rules")
                 Spacer(Modifier.height(6.dp))
@@ -357,6 +378,8 @@ fun AdminSettingsTab(
                             securityEnforceAdBlock = enforceAdBlock,
                             securityEnforceRoot = enforceRoot,
                             securityEnforceMod = enforceMod,
+                            offerwallEnabled = offerwallEnabled,
+                            offerwallCoinsMultiplier = (offerwallMultiplier.toLongOrNull() ?: 1L).coerceIn(1L, 100000L),
                             // Preserve existing Cloudflare Worker URL silently without exposing it in UI
                             workerUrl = config.workerUrl.trim().trimEnd('/'),
                         )

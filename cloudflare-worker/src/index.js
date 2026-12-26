@@ -102,6 +102,100 @@ function pemToArrayBuffer(pem) {
   return bytes.buffer;
 }
 
+function bytesToHex(bytes) {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function timingSafeEqualStr(a, b) {
+  const s1 = String(a || "");
+  const s2 = String(b || "");
+  if (s1.length !== s2.length) return false;
+  let diff = 0;
+  for (let i = 0; i < s1.length; i++) {
+    diff |= s1.charCodeAt(i) ^ s2.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+async function hmacSha256Hex(message, secret) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(message));
+  return bytesToHex(new Uint8Array(sig));
+}
+
+// Pure JS MD5 (RFC 1321) — Web Crypto does not expose MD5 in Cloudflare Workers.
+function md5Hex(input) {
+  const bytes = new TextEncoder().encode(String(input));
+  const msgLen = bytes.length;
+  const wordCount = (((msgLen + 8) >> 6) + 1) << 4;
+  const words = new Uint32Array(wordCount);
+  for (let i = 0; i < msgLen; i++) words[i >> 2] |= bytes[i] << ((i % 4) * 8);
+  words[msgLen >> 2] |= 0x80 << ((msgLen % 4) * 8);
+  words[wordCount - 2] = (msgLen * 8) >>> 0;
+  words[wordCount - 1] = Math.floor((msgLen * 8) / 0x100000000) >>> 0;
+
+  const s = [
+    7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+    5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+    4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+    6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+  ];
+  const k = new Uint32Array(64);
+  for (let i = 0; i < 64; i++) k[i] = Math.floor(Math.abs(Math.sin(i + 1)) * 0x100000000) >>> 0;
+
+  let a0 = 0x67452301;
+  let b0 = 0xefcdab89;
+  let c0 = 0x98badcfe;
+  let d0 = 0x10325476;
+
+  for (let offset = 0; offset < wordCount; offset += 16) {
+    let A = a0, B = b0, C = c0, D = d0;
+    for (let i = 0; i < 64; i++) {
+      let F, g;
+      if (i < 16) { F = (B & C) | (~B & D); g = i; }
+      else if (i < 32) { F = (D & B) | (~D & C); g = (5 * i + 1) % 16; }
+      else if (i < 48) { F = B ^ C ^ D; g = (3 * i + 5) % 16; }
+      else { F = C ^ (B | ~D); g = (7 * i) % 16; }
+      F = (F + A + k[i] + words[offset + g]) >>> 0;
+      A = D;
+      D = C;
+      C = B;
+      B = (B + ((F << s[i]) | (F >>> (32 - s[i])))) >>> 0;
+    }
+    a0 = (a0 + A) >>> 0;
+    b0 = (b0 + B) >>> 0;
+    c0 = (c0 + C) >>> 0;
+    d0 = (d0 + D) >>> 0;
+  }
+
+  const out = new Uint8Array(16);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, a0, true);
+  view.setUint32(4, b0, true);
+  view.setUint32(8, c0, true);
+  view.setUint32(12, d0, true);
+  return bytesToHex(out);
+}
+
+function textResponse(body, status = 200) {
+  return new Response(body, {
+    status,
+    headers: { "Content-Type": "text/plain; charset=utf-8", ...CORS_HEADERS },
+  });
+}
+
+function sanitizeDocId(raw, prefix = "ow_") {
+  const cleaned = String(raw || "").trim().replace(/[^a-zA-Z0-9_-]/g, "_");
+  return `${prefix}${cleaned}`.slice(0, 120);
+}
+
 // --- Google OAuth2 Access Token (Service Account JWT) ---
 
 async function getGoogleAccessToken(env) {
@@ -426,6 +520,193 @@ export default {
 
     if (request.method === "GET" && (path === "/" || path === "/health")) {
       return jsonResponse({ ok: true, service: "coinmint-backend", time: new Date().toISOString() });
+    }
+
+    // Public S2S Postback from Offerwall.me (accepts GET & POST, verified by MD5 signature)
+    if ((path === "/api/postback/offerwallme" || path === "/postback") && (request.method === "GET" || request.method === "POST")) {
+      const secretKey = String(env.OFFERWALL_ME_SECRET_KEY || "").trim();
+      if (!secretKey) {
+        return textResponse("ERROR: Postback secret not configured", 500);
+      }
+
+      const params = new Map();
+      for (const [k, v] of url.searchParams.entries()) params.set(k, v);
+      if (request.method === "POST") {
+        const ct = (request.headers.get("content-type") || "").toLowerCase();
+        if (ct.includes("application/json")) {
+          const j = await request.json().catch(() => ({}));
+          if (j && typeof j === "object") {
+            for (const [k, v] of Object.entries(j)) params.set(k, String(v ?? ""));
+          }
+        } else {
+          const form = await request.formData().catch(() => null);
+          if (form) {
+            for (const [k, v] of form.entries()) params.set(k, String(v ?? ""));
+          }
+        }
+      }
+
+      const subId = String(params.get("subId") || "").trim();
+      const transId = String(params.get("transId") || "").trim();
+      const rewardRaw = String(params.get("reward") || "").trim();
+      const status = String(params.get("status") || "1").trim();
+      const signature = String(params.get("signature") || "").trim().toLowerCase();
+
+      if (!subId || !transId || !rewardRaw || !signature) {
+        return textResponse("ERROR: Missing parameters", 400);
+      }
+
+      const expectedSig = md5Hex(`${subId}${transId}${rewardRaw}${secretKey}`).toLowerCase();
+      if (!timingSafeEqualStr(expectedSig, signature)) {
+        return textResponse("ERROR: Signature doesn't match", 403);
+      }
+
+      const rawRewardAbs = Math.abs(parseFloat(rewardRaw) || 0);
+      if (rawRewardAbs <= 0 || !Number.isFinite(rawRewardAbs)) {
+        return textResponse("ERROR: Invalid reward", 400);
+      }
+
+      try {
+        const accessToken = await getGoogleAccessToken(env);
+        const txDocId = sanitizeDocId(transId, "ow_");
+        const existingTx = await fsGet(cfg, accessToken, `offerwallLogs/${txDocId}`);
+        if (existingTx) {
+          // Idempotent success — never double credit/debit on retries
+          return textResponse("ok", 200);
+        }
+
+        const [appCfgDoc, userDoc] = await Promise.all([
+          fsGet(cfg, accessToken, "appConfig/public"),
+          fsGet(cfg, accessToken, `users/${subId}`),
+        ]);
+        if (!userDoc) {
+          return textResponse("ERROR: User not found", 404);
+        }
+        const appCfg = appCfgDoc?.data || {};
+        const user = userDoc.data;
+        const multiplier = Math.max(0.01, Math.min(100000, Number(appCfg.offerwallCoinsMultiplier ?? 1) || 1));
+        const coinsDelta = Math.max(1, Math.round(rawRewardAbs * multiplier));
+        const now = new Date();
+        const currentMonth = monthUtcIso(now);
+        const isReversal = status === "2";
+
+        if (isReversal) {
+          const prevCoins = Number(user.coins || 0);
+          const nextCoins = Math.max(0, prevCoins - coinsDelta);
+          const notifId = `n_ow_rev_${Date.now()}`;
+          await fsCommit(cfg, accessToken, [
+            fsUpdateWrite(cfg, `users/${subId}`, {
+              coins: nextCoins,
+              updatedAt: now,
+            }, userDoc.updateTime),
+            fsSetWrite(cfg, `offerwallLogs/${txDocId}`, {
+              userId: subId,
+              transId: transId.slice(0, 128),
+              provider: "OFFERWALL_ME",
+              type: "REVERSAL",
+              status,
+              rawReward: rawRewardAbs,
+              multiplier,
+              coins: coinsDelta,
+              createdAt: now,
+            }),
+            fsSetWrite(cfg, `users/${subId}/notifications/${notifId}`, {
+              title: "Offerwall Adjustment",
+              body: `-${coinsDelta} leaves reversed by advertiser.`,
+              category: "GENERAL",
+              read: false,
+              targetScreen: "ACTIVITIES",
+              targetId: txDocId,
+              createdAt: now,
+            }),
+          ]);
+          return textResponse("ok", 200);
+        }
+
+        const nextCoins = Number(user.coins || 0) + coinsDelta;
+        const nextTotalEarned = Number(user.totalEarned || 0) + coinsDelta;
+        const nextNonCheckIn = Number(user.nonCheckInEarned || 0) + coinsDelta;
+        const nextMonthly = user.earnedMonth === currentMonth
+          ? Number(user.monthlyEarned || 0) + coinsDelta
+          : coinsDelta;
+        const notifId = `n_ow_${Date.now()}`;
+
+        const writes = [
+          fsUpdateWrite(cfg, `users/${subId}`, {
+            coins: nextCoins,
+            totalEarned: nextTotalEarned,
+            nonCheckInEarned: nextNonCheckIn,
+            monthlyEarned: nextMonthly,
+            earnedMonth: currentMonth,
+            updatedAt: now,
+          }, userDoc.updateTime),
+          fsSetWrite(cfg, `offerwallLogs/${txDocId}`, {
+            userId: subId,
+            transId: transId.slice(0, 128),
+            provider: "OFFERWALL_ME",
+            type: "CREDIT",
+            status,
+            rawReward: rawRewardAbs,
+            multiplier,
+            coins: coinsDelta,
+            createdAt: now,
+          }),
+          fsSetWrite(cfg, `users/${subId}/taskLogs/${txDocId}`, {
+            userId: subId,
+            taskType: "OFFERWALL",
+            referenceId: txDocId,
+            grossCoins: coinsDelta,
+            ownerMarginPercent: 0,
+            ownerProfitCoins: 0,
+            userCoins: coinsDelta,
+            adVerified: true,
+            createdAt: now,
+          }),
+          fsSetWrite(cfg, `leaderboard/${currentMonth}/entries/${subId}`, {
+            userId: subId,
+            maskedName: maskName(user.displayName),
+            monthlyCoins: nextMonthly,
+            totalEarned: nextTotalEarned,
+            month: currentMonth,
+            updatedAt: now,
+          }),
+          fsSetWrite(cfg, `users/${subId}/notifications/${notifId}`, {
+            title: "Offerwall Reward Credited!",
+            body: `You earned +${coinsDelta} leaves from Offerwall.`,
+            category: "GENERAL",
+            read: false,
+            targetScreen: "ACTIVITIES",
+            targetId: txDocId,
+            createdAt: now,
+          }),
+        ];
+
+        await addReferralCommissionWrite(cfg, accessToken, writes, {
+          fromUid: subId,
+          fromName: user.displayName,
+          referrerUid: user.referrerUid,
+          sourceTask: "OFFERWALL",
+          earnedCoins: coinsDelta,
+          commissionPercent: appCfg.referralCommissionPercent ?? 10,
+        });
+
+        await fsCommit(cfg, accessToken, writes);
+
+        if (user.fcmToken) {
+          await sendFcm(cfg, accessToken, {
+            token: user.fcmToken,
+            title: "Offerwall Reward Credited!",
+            body: `You earned +${coinsDelta} leaves from Offerwall.`,
+            category: "GENERAL",
+            notifId,
+            targetScreen: "ACTIVITIES",
+            targetId: txDocId,
+          }).catch(() => {});
+        }
+        return textResponse("ok", 200);
+      } catch (err) {
+        return textResponse(`ERROR: ${err?.message || "Server error"}`, 500);
+      }
     }
 
     if (request.method !== "POST") {
@@ -847,6 +1128,38 @@ export default {
         }).catch(() => {});
 
         return jsonResponse({ ok: true, id: reqId, fiatAmount });
+      }
+
+      // 8) Generate Signed Offerwall.me WebView URL (No separate user login needed)
+      if (path === "/api/offerwall/signed-url") {
+        const apiKey = String(env.OFFERWALL_ME_API_KEY || "").trim();
+        const secretKey = String(env.OFFERWALL_ME_SECRET_KEY || "").trim();
+        if (!apiKey || !secretKey) {
+          return jsonResponse({ error: "Offerwall.me secrets not configured on Cloudflare Worker." }, 503);
+        }
+
+        const [appCfgDoc, userDoc] = await Promise.all([
+          fsGet(cfg, accessToken, "appConfig/public"),
+          fsGet(cfg, accessToken, `users/${auth.uid}`),
+        ]);
+        const appCfg = appCfgDoc?.data || {};
+        if (appCfg.offerwallEnabled === false) {
+          return jsonResponse({ error: "Offerwall is currently disabled." }, 403);
+        }
+        if (userDoc?.data?.banned) {
+          return jsonResponse({ error: "Account is suspended." }, 403);
+        }
+
+        const expires = String(Math.floor(Date.now() / 1000) + 3600); // 1 hour validity
+        const message = `offerwall-user-v1\n${apiKey}\n${auth.uid}\n${expires}`;
+        const signature = await hmacSha256Hex(message, secretKey);
+        const signedUrl = `https://offerwall.me/offerwall/${encodeURIComponent(apiKey)}/${encodeURIComponent(auth.uid)}?identityExpires=${encodeURIComponent(expires)}&identitySignature=${encodeURIComponent(signature)}`;
+
+        return jsonResponse({
+          ok: true,
+          url: signedUrl,
+          expiresAt: Number(expires),
+        });
       }
 
       return jsonResponse({ error: "Not found" }, 404);

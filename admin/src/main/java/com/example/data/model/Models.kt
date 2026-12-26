@@ -149,6 +149,8 @@ data class AppConfig(
     val contestRefPrize3Usd: Long = 5L,
     val contestContentPoolUsd: Long = 1000L,
     val contestContentMaxSubmissions: Long = 5L,
+    val offerwallEnabled: Boolean = true,
+    val offerwallCoinsMultiplier: Long = 1L,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
     fun toMap(): Map<String, Any> = mapOf(
@@ -204,6 +206,8 @@ data class AppConfig(
         "contestRefPrize3Usd" to contestRefPrize3Usd.coerceIn(0L, 100000L),
         "contestContentPoolUsd" to contestContentPoolUsd.coerceIn(0L, 1000000L),
         "contestContentMaxSubmissions" to contestContentMaxSubmissions.coerceIn(1L, 20L),
+        "offerwallEnabled" to offerwallEnabled,
+        "offerwallCoinsMultiplier" to offerwallCoinsMultiplier.coerceIn(1L, 100000L),
         "updatedAt" to FieldValue.serverTimestamp(),
     )
 
@@ -273,6 +277,8 @@ data class AppConfig(
                 contestRefPrize3Usd = ((raw["contestRefPrize3Usd"] as? Number)?.toLong() ?: 5L).coerceAtLeast(0L),
                 contestContentPoolUsd = ((raw["contestContentPoolUsd"] as? Number)?.toLong() ?: 1000L).coerceAtLeast(0L),
                 contestContentMaxSubmissions = ((raw["contestContentMaxSubmissions"] as? Number)?.toLong() ?: 5L).coerceIn(1L, 20L),
+                offerwallEnabled = raw["offerwallEnabled"] as? Boolean ?: true,
+                offerwallCoinsMultiplier = ((raw["offerwallCoinsMultiplier"] as? Number)?.toLong() ?: 1L).coerceIn(1L, 100000L),
                 updatedAt = raw["updatedAt"] as? Timestamp,
             )
         }
