@@ -35,9 +35,18 @@ class NotificationSyncWorker(
         }
 
         return try {
-            val shown = prefs.getShownPushIds().toMutableSet()
-            val newIds = mutableListOf<String>()
-            val pendingAlerts = mutableListOf<Triple<String, String, Pair<String, Boolean>>>()
+            val globalSeeded = prefs.isPushBaselineSeeded("global")
+            val userSeeded = prefs.isPushBaselineSeeded("user_$uid")
+            data class PendingAlert(
+                val key: String,
+                val title: String,
+                val body: String,
+                val important: Boolean,
+                val targetScreen: String,
+                val targetId: String,
+                val category: String,
+            )
+            val pendingAlerts = mutableListOf<PendingAlert>()
 
             val globalSnap = db.collection(AppConstants.GLOBAL_NOTIF_COLLECTION)
                 .orderBy("createdAt", Query.Direction.DESCENDING)
@@ -46,15 +55,21 @@ class NotificationSyncWorker(
                 .await()
 
             val readGlobal = prefs.getReadGlobalNotifIds()
-            globalSnap.documents.forEach { doc ->
-                val key = "g_${doc.id}"
-                if (!shown.contains(key) && !readGlobal.contains(doc.id)) {
-                    val title = doc.getString("title").orEmpty()
-                    val body = doc.getString("body").orEmpty()
-                    val cat = doc.getString("category").orEmpty()
-                    newIds.add(key)
-                    if (title.isNotBlank() || body.isNotBlank()) {
-                        pendingAlerts.add(Triple(key, title, body to (cat != "GENERAL")))
+            if (!globalSeeded) {
+                prefs.addShownPushIds(globalSnap.documents.map { it.id })
+                prefs.setPushBaselineSeeded("global", true)
+            } else {
+                globalSnap.documents.forEach { doc ->
+                    val key = NotificationHelper.normalizeKey(doc.id)
+                    if (!readGlobal.contains(doc.id) && prefs.tryMarkPushShown(key)) {
+                        val title = doc.getString("title").orEmpty()
+                        val body = doc.getString("body").orEmpty()
+                        val cat = doc.getString("category").orEmpty()
+                        val targetScreen = doc.getString("targetScreen").orEmpty()
+                        val targetId = doc.getString("targetId").orEmpty()
+                        if (title.isNotBlank() || body.isNotBlank()) {
+                            pendingAlerts.add(PendingAlert(key, title, body, cat != "GENERAL", targetScreen, targetId, cat))
+                        }
                     }
                 }
             }
@@ -67,35 +82,38 @@ class NotificationSyncWorker(
                 .get()
                 .await()
 
-            userSnap.documents.forEach { doc ->
-                val key = "u_${doc.id}"
-                val read = doc.getBoolean("read") ?: false
-                if (!shown.contains(key) && !read) {
-                    val title = doc.getString("title").orEmpty()
-                    val body = doc.getString("body").orEmpty()
-                    val cat = doc.getString("category").orEmpty()
-                    newIds.add(key)
-                    if (title.isNotBlank() || body.isNotBlank()) {
-                        pendingAlerts.add(Triple(key, title, body to (cat != "GENERAL")))
+            if (!userSeeded) {
+                prefs.addShownPushIds(userSnap.documents.map { it.id })
+                prefs.setPushBaselineSeeded("user_$uid", true)
+            } else {
+                userSnap.documents.forEach { doc ->
+                    val key = NotificationHelper.normalizeKey(doc.id)
+                    val read = doc.getBoolean("read") ?: false
+                    if (!read && prefs.tryMarkPushShown(key)) {
+                        val title = doc.getString("title").orEmpty()
+                        val body = doc.getString("body").orEmpty()
+                        val cat = doc.getString("category").orEmpty()
+                        val targetScreen = doc.getString("targetScreen").orEmpty()
+                        val targetId = doc.getString("targetId").orEmpty()
+                        if (title.isNotBlank() || body.isNotBlank()) {
+                            pendingAlerts.add(PendingAlert(key, title, body, cat != "GENERAL", targetScreen, targetId, cat))
+                        }
                     }
                 }
             }
 
-            if (shown.isEmpty()) {
-                // First run baseline seed so old notifications aren't spammed
-                prefs.addShownPushIds(newIds)
-            } else if (newIds.isNotEmpty()) {
-                prefs.addShownPushIds(newIds)
-                pendingAlerts.take(3).forEach { (key, title, bodyAndImp) ->
-                    NotificationHelper.showPushNotification(
-                        context = applicationContext,
-                        notificationKey = key,
-                        title = title,
-                        body = bodyAndImp.first,
-                        targetActivityClass = MainActivity::class.java,
-                        important = bodyAndImp.second,
-                    )
-                }
+            pendingAlerts.take(3).forEach { alert ->
+                NotificationHelper.showPushNotification(
+                    context = applicationContext,
+                    notificationKey = alert.key,
+                    title = alert.title,
+                    body = alert.body,
+                    targetActivityClass = MainActivity::class.java,
+                    important = alert.important,
+                    targetScreen = alert.targetScreen,
+                    targetId = alert.targetId,
+                    category = alert.category,
+                )
             }
             Result.success()
         } catch (_: Exception) {

@@ -44,16 +44,26 @@ class CoinMintMessagingService : FirebaseMessagingService() {
         if (title.isBlank() && body.isBlank()) return
 
         val category = message.data["category"].orEmpty().uppercase()
-        val key = message.data["notifId"] ?: message.messageId ?: System.currentTimeMillis().toString()
+        val targetScreen = message.data["targetScreen"].orEmpty()
+        val targetId = message.data["targetId"].orEmpty()
+        val rawKey = message.data["notifId"]?.takeIf { it.isNotBlank() }
+            ?: message.messageId
+            ?: System.currentTimeMillis().toString()
+        val key = NotificationHelper.normalizeKey(rawKey)
+        if (!prefs.tryMarkPushShown(key)) return
+
         val important = category != "GENERAL"
 
         NotificationHelper.showPushNotification(
             context = applicationContext,
-            notificationKey = "fcm_$key",
+            notificationKey = key,
             title = title.ifBlank { "Leaf Rewards" },
             body = body,
             targetActivityClass = MainActivity::class.java,
             important = important,
+            targetScreen = targetScreen,
+            targetId = targetId,
+            category = category,
         )
     }
 }

@@ -60,6 +60,8 @@ service cloud.firestore {
         && data.spinDailyLimit is number && data.spinDailyLimit >= 1 && data.spinDailyLimit <= 500
         && data.cooldownSeconds is number && data.cooldownSeconds >= 0 && data.cooldownSeconds <= 3600
         && data.minWithdrawCoins is number && data.minWithdrawCoins >= 10 && data.minWithdrawCoins <= 1000000
+        && (!('firstWithdrawMinCoins' in data) || (data.firstWithdrawMinCoins is number && data.firstWithdrawMinCoins >= 10 && data.firstWithdrawMinCoins <= 1000000))
+        && (!('subsequentWithdrawMinCoins' in data) || (data.subsequentWithdrawMinCoins is number && data.subsequentWithdrawMinCoins >= 10 && data.subsequentWithdrawMinCoins <= 1000000))
         && (!('maxWithdrawPerDay' in data) || (data.maxWithdrawPerDay is number && data.maxWithdrawPerDay >= 1 && data.maxWithdrawPerDay <= 20))
         && data.withdrawOptions is list && data.withdrawOptions.size() >= 1 && data.withdrawOptions.size() <= 20
         && data.adNetwork in ['TEST', 'ADMOB', 'UNITY', 'APPLOVIN', 'STARTIO']
@@ -84,7 +86,7 @@ service cloud.firestore {
           'userId', 'displayName', 'email', 'referralCode', 'referredBy', 'referrerUid',
           'coins', 'totalEarned', 'captchaToday', 'quizToday', 'scratchToday', 'spinToday',
           'todayDate', 'streakDays', 'lastCheckInAt', 'referralCount', 'referralIncome',
-          'monthlyEarned', 'earnedMonth', 'withdrawToday', 'withdrawTodayDate', 'fcmToken',
+          'monthlyEarned', 'earnedMonth', 'withdrawToday', 'withdrawTodayDate', 'withdrawCount', 'fcmToken',
           'savedAccounts', 'banned', 'riskFlag', 'createdAt', 'updatedAt', 'lastTaskAt'
         ])
         && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
@@ -108,6 +110,7 @@ service cloud.firestore {
         && (!('earnedMonth' in data) || data.earnedMonth == null || (data.earnedMonth is string && data.earnedMonth.size() <= 10))
         && (!('withdrawToday' in data) || data.withdrawToday == null || (data.withdrawToday is number && data.withdrawToday >= 0 && data.withdrawToday <= 100))
         && (!('withdrawTodayDate' in data) || data.withdrawTodayDate == null || (data.withdrawTodayDate is string && data.withdrawTodayDate.size() <= 16))
+        && (!('withdrawCount' in data) || data.withdrawCount == null || (data.withdrawCount is number && data.withdrawCount >= 0 && data.withdrawCount <= 100000))
         && (!('fcmToken' in data) || data.fcmToken == null || (data.fcmToken is string && data.fcmToken.size() <= 512))
         && data.savedAccounts is map && data.savedAccounts.size() <= 30
         && data.banned is bool
@@ -169,11 +172,25 @@ service cloud.firestore {
 
     function isValidNotification(data) {
       return data.keys().hasAll(['title', 'body', 'category', 'read', 'createdAt'])
-        && data.keys().hasOnly(['title', 'body', 'category', 'read', 'createdAt'])
+        && data.keys().hasOnly(['title', 'body', 'category', 'read', 'createdAt', 'targetScreen', 'targetId'])
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
         && data.body is string && data.body.size() >= 1 && data.body.size() <= 600
         && data.category in ['UPDATE', 'WITHDRAW', 'SUPPORT', 'SECURITY', 'GENERAL']
         && data.read is bool
+        && (!('targetScreen' in data) || data.targetScreen == null || (data.targetScreen is string && data.targetScreen.size() <= 40))
+        && (!('targetId' in data) || data.targetId == null || (data.targetId is string && data.targetId.size() <= 128))
+        && isValidTimestamp(data.createdAt);
+    }
+
+    function isValidBalanceLog(data) {
+      return data.keys().hasAll(['userId', 'type', 'amount', 'balanceBefore', 'balanceAfter', 'reason', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'type', 'amount', 'balanceBefore', 'balanceAfter', 'reason', 'createdAt'])
+        && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
+        && data.type in ['ADD', 'DEDUCT']
+        && data.amount is number && data.amount >= 1 && data.amount <= 100000000
+        && data.balanceBefore is number && data.balanceBefore >= 0 && data.balanceBefore <= 100000000
+        && data.balanceAfter is number && data.balanceAfter >= 0 && data.balanceAfter <= 100000000
+        && data.reason is string && data.reason.size() <= 300
         && isValidTimestamp(data.createdAt);
     }
 
@@ -220,7 +237,9 @@ service cloud.firestore {
     function isValidOwnerUserUpdate(data, prev) {
       let changed = data.diff(prev).affectedKeys();
       return isOwner() && changed.hasOnly([
-        'coins', 'banned', 'riskFlag', 'referralCount', 'referralIncome', 'updatedAt',
+        'displayName', 'coins', 'totalEarned', 'streakDays', 'banned', 'riskFlag',
+        'referralCount', 'referralIncome', 'withdrawCount', 'withdrawToday', 'withdrawTodayDate',
+        'monthlyEarned', 'earnedMonth', 'updatedAt',
         'captchaToday', 'quizToday', 'scratchToday', 'spinToday', 'savedAccounts',
         'todayDate', 'socialUsername', 'todayTasks', 'lastCheckInDate'
       ]);
@@ -241,9 +260,9 @@ service cloud.firestore {
           && (prev.get('referredBy', '') == '' || data.referredBy == prev.referredBy)
           && data.get('referredBy', '').upper() != prev.referralCode.upper()
           && data.get('referrerUid', '') != request.auth.uid) ||
-        // Tier 2d: Withdraw deduction + daily withdraw counter + auto-save withdraw address
+        // Tier 2d: Withdraw deduction + daily withdraw counter + total withdraw count + auto-save withdraw address
         (notBanned
-          && changed.hasOnly(['coins', 'savedAccounts', 'withdrawToday', 'withdrawTodayDate', 'updatedAt'])
+          && changed.hasOnly(['coins', 'savedAccounts', 'withdrawToday', 'withdrawTodayDate', 'withdrawCount', 'updatedAt'])
           && data.coins >= 0 && data.coins < prev.coins
           && (!('withdrawToday' in data) || (
             data.withdrawToday >= 1
@@ -251,7 +270,8 @@ service cloud.firestore {
               ? data.withdrawToday == 1
               : data.withdrawToday == prev.get('withdrawToday', 0) + 1)
             && data.withdrawToday <= get(/databases/$(database)/documents/appConfig/public).data.get('maxWithdrawPerDay', 3)
-          ))) ||
+          ))
+          && (!('withdrawCount' in data) || data.withdrawCount == prev.get('withdrawCount', 0) + 1)) ||
         // Tier 2b: SERVER-TIME PROTECTED Daily Check-In (null-safe, phone clock bypass impossible!)
         (notBanned
           && changed.hasOnly([
@@ -358,6 +378,17 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
         allow delete: if isSignedIn() && isValidId(notifId) && (request.auth.uid == userId || isOwner());
       }
+
+      match /balanceLogs/{logId} {
+        allow get: if isSignedIn() && isValidId(logId) && (request.auth.uid == userId || isOwner());
+        allow list: if isSignedIn() && (request.auth.uid == userId || isOwner());
+        allow create: if isOwner()
+          && isValidId(userId)
+          && isValidId(logId)
+          && isValidBalanceLog(incoming())
+          && incoming().userId == userId;
+        allow update, delete: if false;
+      }
     }
 
     // 3. Global broadcast notifications
@@ -423,7 +454,7 @@ service cloud.firestore {
           (isOwner() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'lastMessage', 'updatedAt'])) ||
           (existing().userId == request.auth.uid
             && existing().status != 'CLOSED'
-            && incoming().status == 'OPEN'
+            && incoming().status in ['OPEN', 'CLOSED']
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'lastMessage', 'updatedAt']))
         );
 

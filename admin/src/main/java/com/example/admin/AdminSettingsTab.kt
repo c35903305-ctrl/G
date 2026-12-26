@@ -88,13 +88,14 @@ fun AdminSettingsTab(
     var cooldownSec by remember(config.cooldownSeconds) { mutableStateOf(config.cooldownSeconds.toString()) }
     var refBonusCoins by remember(config.referralBonusCoins) { mutableStateOf(config.referralBonusCoins.toString()) }
     var refCommissionPct by remember(config.referralCommissionPercent) { mutableStateOf(config.referralCommissionPercent.toFloat()) }
+    var firstWithdrawMin by remember(config.firstWithdrawMinCoins) { mutableStateOf(config.firstWithdrawMinCoins.toString()) }
+    var subsequentWithdrawMin by remember(config.subsequentWithdrawMinCoins) { mutableStateOf(config.subsequentWithdrawMinCoins.toString()) }
     var maxWithdrawPerDay by remember(config.maxWithdrawPerDay) { mutableStateOf(config.maxWithdrawPerDay.toString()) }
 
     var enforceVpn by remember(config.securityEnforceVpn) { mutableStateOf(config.securityEnforceVpn) }
     var enforceAdBlock by remember(config.securityEnforceAdBlock) { mutableStateOf(config.securityEnforceAdBlock) }
     var enforceRoot by remember(config.securityEnforceRoot) { mutableStateOf(config.securityEnforceRoot) }
     var enforceMod by remember(config.securityEnforceMod) { mutableStateOf(config.securityEnforceMod) }
-    var workerUrl by remember(config.workerUrl) { mutableStateOf(config.workerUrl) }
 
     val withdrawList = remember(config.withdrawOptions) {
         mutableStateListOf<WithdrawOption>().apply { addAll(config.withdrawOptions) }
@@ -151,10 +152,10 @@ fun AdminSettingsTab(
                     StatusChip(text = "${marginPct.roundToLong()}%", color = AmberGold)
                 }
                 Slider(value = marginPct, onValueChange = { marginPct = it }, valueRange = 0f..90f)
-                Text("100 gross coins → Owner keeps ${previewSplit.ownerProfitCoins}, User gets ${previewSplit.userCoins}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("100 gross leaves → Owner keeps ${previewSplit.ownerProfitCoins}, User gets ${previewSplit.userCoins}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = coinsPerUsd, onValueChange = { coinsPerUsd = it.filter(Char::isDigit) }, label = { Text("Coins / $1 USDT") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = coinsPerUsd, onValueChange = { coinsPerUsd = it.filter(Char::isDigit) }, label = { Text("Leaves / $1 USDT") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
                     OutlinedTextField(value = fallbackBdt, onValueChange = { fallbackBdt = it.filter(Char::isDigit) }, label = { Text("Fallback BDT") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
                 }
             }
@@ -170,7 +171,7 @@ fun AdminSettingsTab(
                 SoftTextField(
                     value = refBonusCoins,
                     onValueChange = { refBonusCoins = it.filter(Char::isDigit).take(4) },
-                    label = "Signup Bonus (coins per friend)",
+                    label = "Signup Bonus (leaves per friend)",
                     placeholder = "100",
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
@@ -189,7 +190,30 @@ fun AdminSettingsTab(
 
         item {
             GlassCard(elevation = 7.dp) {
-                SectionHeader(title = "Withdraw Coins & Networks", subtitle = "Control daily limit & payout options")
+                SectionHeader(title = "Withdraw Leaves & Networks", subtitle = "Control first/repeat minimums, daily limit & payout options")
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SoftTextField(
+                        value = firstWithdrawMin,
+                        onValueChange = { firstWithdrawMin = it.filter(Char::isDigit).take(7) },
+                        label = "1st Withdraw Min",
+                        placeholder = "500",
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        testTag = "admin_first_withdraw_min_input",
+                        modifier = Modifier.weight(1f),
+                    )
+                    SoftTextField(
+                        value = subsequentWithdrawMin,
+                        onValueChange = { subsequentWithdrawMin = it.filter(Char::isDigit).take(7) },
+                        label = "Repeat Withdraw Min",
+                        placeholder = "1000",
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        testTag = "admin_repeat_withdraw_min_input",
+                        modifier = Modifier.weight(1f),
+                    )
+                }
                 Spacer(Modifier.height(10.dp))
                 SoftTextField(
                     value = maxWithdrawPerDay,
@@ -206,7 +230,7 @@ fun AdminSettingsTab(
                     Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("${opt.label} • ${opt.network} (${opt.currency})", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-                            Text("Min: ${AppConstants.formatCoins(opt.minCoins)} coins", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Min (legacy): ${AppConstants.formatCoins(opt.minCoins)} leaves", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(checked = opt.enabled, onCheckedChange = { checked -> withdrawList[idx] = opt.copy(enabled = checked) })
                         IconButton(onClick = { if (withdrawList.size > 1) withdrawList.removeAt(idx) }, enabled = withdrawList.size > 1) {
@@ -216,13 +240,13 @@ fun AdminSettingsTab(
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = newLabel, onValueChange = { newLabel = it.take(24) }, label = { Text("Coin/App") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = newLabel, onValueChange = { newLabel = it.take(24) }, label = { Text("Method/App") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
                     OutlinedTextField(value = newNetwork, onValueChange = { newNetwork = it.take(24) }, label = { Text("Network") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = newCurrency, onValueChange = { newCurrency = it.uppercase().take(8) }, label = { Text("Currency") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = newMinCoins, onValueChange = { newMinCoins = it.filter(Char::isDigit).take(7) }, label = { Text("Min Coins") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = newMinCoins, onValueChange = { newMinCoins = it.filter(Char::isDigit).take(7) }, label = { Text("Min Leaves") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
                 }
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(
@@ -238,7 +262,7 @@ fun AdminSettingsTab(
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Add Coin / Network")
+                    Text("Add Method / Network")
                 }
             }
         }
@@ -248,12 +272,12 @@ fun AdminSettingsTab(
                 SectionHeader(title = "Games, Daily Limits & Cooldown", subtitle = "Per-game cooldown runs independently")
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = captchaCoins, onValueChange = { captchaCoins = it.filter(Char::isDigit) }, label = { Text("Captcha Coins") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = captchaCoins, onValueChange = { captchaCoins = it.filter(Char::isDigit) }, label = { Text("Captcha Leaves") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
                     OutlinedTextField(value = captchaLimit, onValueChange = { captchaLimit = it.filter(Char::isDigit) }, label = { Text("Captcha/Day") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = quizCoins, onValueChange = { quizCoins = it.filter(Char::isDigit) }, label = { Text("Quiz Coins") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = quizCoins, onValueChange = { quizCoins = it.filter(Char::isDigit) }, label = { Text("Quiz Leaves") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
                     OutlinedTextField(value = quizLimit, onValueChange = { quizLimit = it.filter(Char::isDigit) }, label = { Text("Quiz/Day") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
                 }
                 Spacer(Modifier.height(8.dp))
@@ -264,7 +288,7 @@ fun AdminSettingsTab(
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = checkInCoins, onValueChange = { checkInCoins = it.filter(Char::isDigit) }, label = { Text("Check-In Coins") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = checkInCoins, onValueChange = { checkInCoins = it.filter(Char::isDigit) }, label = { Text("Check-In Leaves") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
                     OutlinedTextField(value = cooldownSec, onValueChange = { cooldownSec = it.filter(Char::isDigit) }, label = { Text("Cooldown (sec)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
                 }
             }
@@ -301,25 +325,6 @@ fun AdminSettingsTab(
         }
 
         item {
-            GlassCard(accentBorder = MaterialTheme.colorScheme.primary, elevation = 7.dp) {
-                SectionHeader(
-                    title = "Instant Push & Free Server (No Blaze)",
-                    subtitle = "Paste your free Cloudflare Worker URL to activate instant FCM push & server-only checks",
-                )
-                Spacer(Modifier.height(10.dp))
-                SoftTextField(
-                    value = workerUrl,
-                    onValueChange = { workerUrl = it.take(200) },
-                    label = "Cloudflare Worker URL",
-                    placeholder = "https://leaf-rewards-backend.yourname.workers.dev",
-                    singleLine = true,
-                    testTag = "admin_worker_url_input",
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
-
-        item {
             Button(
                 onClick = {
                     val sMin = (scratchMin.toLongOrNull() ?: 5L).coerceAtLeast(1L)
@@ -348,6 +353,8 @@ fun AdminSettingsTab(
                             referralBonusCoins = (refBonusCoins.toLongOrNull() ?: 100L).coerceIn(1L, 5000L),
                             referralCommissionPercent = refCommissionPct.roundToLong().coerceIn(0L, 50L),
                             cooldownSeconds = (cooldownSec.toLongOrNull() ?: 25L).coerceIn(0L, 3600L),
+                            firstWithdrawMinCoins = (firstWithdrawMin.toLongOrNull() ?: 500L).coerceIn(10L, 1_000_000L),
+                            subsequentWithdrawMinCoins = (subsequentWithdrawMin.toLongOrNull() ?: 1000L).coerceIn(10L, 1_000_000L),
                             maxWithdrawPerDay = (maxWithdrawPerDay.toLongOrNull() ?: 3L).coerceIn(1L, 20L),
                             withdrawOptions = withdrawList.toList().ifEmpty { WithdrawOption.defaults() },
                             adNetwork = adNetwork,
@@ -357,7 +364,8 @@ fun AdminSettingsTab(
                             securityEnforceAdBlock = enforceAdBlock,
                             securityEnforceRoot = enforceRoot,
                             securityEnforceMod = enforceMod,
-                            workerUrl = workerUrl.trim().trimEnd('/'),
+                            // Preserve existing Cloudflare Worker URL silently without exposing it in UI
+                            workerUrl = config.workerUrl.trim().trimEnd('/'),
                         )
                     )
                 },

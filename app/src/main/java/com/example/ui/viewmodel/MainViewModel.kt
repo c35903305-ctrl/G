@@ -13,9 +13,11 @@ import com.example.core.ServerTimeProvider
 import com.example.core.ThemeMode
 import com.example.core.toUserFriendlyMessage
 import com.example.data.model.AppConfig
+import com.example.data.model.BalanceLog
 import com.example.data.model.LeaderboardEntry
 import com.example.data.model.NotificationItem
 import com.example.data.model.RecentPayout
+import com.example.data.model.ReferralReward
 import com.example.data.model.SupportTicket
 import com.example.data.model.TaskLog
 import com.example.data.model.TaskType
@@ -36,14 +38,24 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+data class NotificationDeepLink(
+    val targetScreen: String = "",
+    val targetId: String = "",
+    val category: String = "",
+    val title: String = "",
+)
+
 data class MainUiState(
     val config: AppConfig = AppConfig(),
     val user: UserProfile? = null,
     val taskLogs: List<TaskLog> = emptyList(),
+    val balanceLogs: List<BalanceLog> = emptyList(),
+    val referralRewards: List<ReferralReward> = emptyList(),
     val withdraws: List<WithdrawRequest> = emptyList(),
     val recentPayouts: List<RecentPayout> = emptyList(),
     val notifications: List<NotificationItem> = emptyList(),
     val unreadNotifCount: Int = 0,
+    val pendingDeepLink: NotificationDeepLink? = null,
     val themeMode: ThemeMode = ThemeMode.LIGHT,
     val language: AppLanguage = AppLanguage.AUTO,
     val pushEnabled: Boolean = true,
@@ -87,6 +99,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var configJob: Job? = null
     private var profileJob: Job? = null
     private var logsJob: Job? = null
+    private var balanceLogsJob: Job? = null
+    private var myRefRewardsJob: Job? = null
     private var withdrawJob: Job? = null
     private var globalNotifJob: Job? = null
     private var userNotifJob: Job? = null
@@ -98,7 +112,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var cachedGlobalNotifs: List<NotificationItem> = emptyList()
     private var cachedUserNotifs: List<NotificationItem> = emptyList()
-    private var notifBaselineSeeded = false
+    private var globalBaselineSeeded = false
+    private var userBaselineSeeded = false
     private var currentUid: String? = null
     private var securityReportedForSession = false
 
@@ -134,6 +149,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(bannerMessage = null, errorMessage = null) }
     }
 
+    fun setPendingDeepLink(link: NotificationDeepLink) {
+        if (link.targetScreen.isBlank() && link.category.isBlank() && link.title.isBlank()) return
+        _uiState.update { it.copy(pendingDeepLink = link) }
+    }
+
+    fun consumeDeepLink() {
+        _uiState.update { it.copy(pendingDeepLink = null) }
+    }
+
     fun getSavedAccount(optionId: String): String {
         return _uiState.value.user?.savedAccounts?.get(optionId)?.takeIf { it.isNotBlank() }
             ?: prefs.getSavedAccountCache(optionId)
@@ -143,7 +167,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (currentUid == uid && profileJob?.isActive == true) return
         currentUid = uid
         securityReportedForSession = false
-        notifBaselineSeeded = false
+        globalBaselineSeeded = false
+        userBaselineSeeded = false
 
         configJob?.cancel()
         configJob = viewModelScope.launch {
@@ -174,8 +199,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         logsJob?.cancel()
         logsJob = viewModelScope.launch {
-            repository.observeUserTaskLogs(uid).catch { }.collect { logs ->
+            repository.observeUserTaskLogs(uid, limitCount = 250L).catch { }.collect { logs ->
                 _uiState.update { it.copy(taskLogs = logs) }
+            }
+        }
+
+        balanceLogsJob?.cancel()
+        balanceLogsJob = viewModelScope.launch {
+            repository.observeBalanceLogs(uid, limitCount = 60L).catch { }.collect { items ->
+                _uiState.update { it.copy(balanceLogs = items) }
+            }
+        }
+
+        myRefRewardsJob?.cancel()
+        myRefRewardsJob = viewModelScope.launch {
+            repository.observeMyReferralRewards(uid, limitCount = 60L).catch { }.collect { items ->
+                _uiState.update { it.copy(referralRewards = items) }
             }
         }
 
@@ -190,7 +229,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         globalNotifJob = viewModelScope.launch {
             repository.observeGlobalNotifications().catch { }.collect { list ->
                 cachedGlobalNotifs = list
-                mergeNotifications(fromRealtime = true)
+                mergeNotifications(fromGlobal = true)
             }
         }
 
@@ -198,7 +237,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         userNotifJob = viewModelScope.launch {
             repository.observeUserNotifications(uid).catch { }.collect { list ->
                 cachedUserNotifs = list
-                mergeNotifications(fromRealtime = true)
+                mergeNotifications(fromUser = true)
             }
         }
 
@@ -243,6 +282,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         configJob?.cancel()
         profileJob?.cancel()
         logsJob?.cancel()
+        balanceLogsJob?.cancel()
+        myRefRewardsJob?.cancel()
         withdrawJob?.cancel()
         globalNotifJob?.cancel()
         userNotifJob?.cancel()
@@ -251,7 +292,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         referralRewardsJob?.cancel()
         cachedGlobalNotifs = emptyList()
         cachedUserNotifs = emptyList()
-        notifBaselineSeeded = false
+        globalBaselineSeeded = false
+        userBaselineSeeded = false
         _uiState.update {
             MainUiState(
                 themeMode = prefs.getThemeMode(),
@@ -264,7 +306,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun mergeNotifications(fromRealtime: Boolean = false) {
+    private fun mergeNotifications(fromGlobal: Boolean = false, fromUser: Boolean = false) {
         val readGlobalIds = prefs.getReadGlobalNotifIds()
         val mappedGlobal = cachedGlobalNotifs.map { item ->
             item.copy(read = readGlobalIds.contains(item.id))
@@ -274,36 +316,53 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val unread = combined.count { !it.read }
         _uiState.update { it.copy(notifications = combined, unreadNotifCount = unread) }
 
-        if (fromRealtime && combined.isNotEmpty()) {
-            val allKeys = combined.map { (if (it.globalSource) "g_" else "u_") + it.id }
-            val shown = prefs.getShownPushIds()
-            if (!notifBaselineSeeded && shown.isEmpty()) {
-                // First-ever load: remember existing items so we don't spam old notifications
-                prefs.addShownPushIds(allKeys)
-                notifBaselineSeeded = true
-                return
-            }
-            notifBaselineSeeded = true
-            val brandNew = combined.filter { item ->
-                val key = (if (item.globalSource) "g_" else "u_") + item.id
-                !shown.contains(key) && !item.read
-            }
-            if (brandNew.isNotEmpty()) {
-                val newKeys = brandNew.map { (if (it.globalSource) "g_" else "u_") + it.id }
-                prefs.addShownPushIds(newKeys)
-                if (_uiState.value.pushEnabled) {
-                    brandNew.take(3).forEach { item ->
-                        val key = (if (item.globalSource) "g_" else "u_") + item.id
-                        com.example.core.NotificationHelper.showPushNotification(
-                            context = getApplication(),
-                            notificationKey = key,
-                            title = item.title,
-                            body = item.body,
-                            targetActivityClass = com.example.MainActivity::class.java,
-                            important = item.category != "GENERAL",
-                        )
+        val uid = currentUid
+        val pending = mutableListOf<NotificationItem>()
+
+        if (fromGlobal) {
+            if (!globalBaselineSeeded || !prefs.isPushBaselineSeeded("global")) {
+                // Seed existing global items silently on first load of this stream/session
+                prefs.addShownPushIds(mappedGlobal.map { it.id })
+                prefs.setPushBaselineSeeded("global", true)
+                globalBaselineSeeded = true
+            } else {
+                mappedGlobal.forEach { item ->
+                    if (!item.read && prefs.tryMarkPushShown(item.id)) {
+                        pending.add(item)
                     }
                 }
+            }
+        }
+
+        if (fromUser && uid != null) {
+            val userSeedKey = "user_$uid"
+            if (!userBaselineSeeded || !prefs.isPushBaselineSeeded(userSeedKey)) {
+                // Seed existing user items silently on first load of this stream/session
+                prefs.addShownPushIds(cachedUserNotifs.map { it.id })
+                prefs.setPushBaselineSeeded(userSeedKey, true)
+                userBaselineSeeded = true
+            } else {
+                cachedUserNotifs.forEach { item ->
+                    if (!item.read && prefs.tryMarkPushShown(item.id)) {
+                        pending.add(item)
+                    }
+                }
+            }
+        }
+
+        if (pending.isNotEmpty() && _uiState.value.pushEnabled) {
+            pending.take(3).forEach { item ->
+                com.example.core.NotificationHelper.showPushNotification(
+                    context = getApplication(),
+                    notificationKey = item.id,
+                    title = item.title,
+                    body = item.body,
+                    targetActivityClass = com.example.MainActivity::class.java,
+                    important = item.category != "GENERAL",
+                    targetScreen = item.targetScreen,
+                    targetId = item.targetId,
+                    category = item.category,
+                )
             }
         }
     }
@@ -603,6 +662,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     loadTicketMessages(ticket.id)
                     refreshTickets()
                     onSent()
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(isBusy = false, errorMessage = err.toUserFriendlyMessage()) }
+                }
+        }
+    }
+
+    fun closeTicket(ticket: SupportTicket, onClosed: () -> Unit = {}) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            repository.closeTicketAsUser(ticket)
+                .onSuccess {
+                    _uiState.update { it.copy(isBusy = false, bannerMessage = "Ticket closed.") }
+                    refreshTickets()
+                    onClosed()
                 }
                 .onFailure { err ->
                     _uiState.update { it.copy(isBusy = false, errorMessage = err.toUserFriendlyMessage()) }

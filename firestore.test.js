@@ -817,5 +817,163 @@ test("Daily withdraw limit, fcmToken sync, and privacy-safe recentPayouts work s
   }));
 });
 
+test("First/repeat withdraw minimums, withdrawCount increment, and Owner user details edit work strictly", async () => {
+  const ts = new Date(Date.now() - 5000);
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID, { email: OWNER_EMAIL, email_verified: true }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
 
+  // Owner sets firstWithdrawMinCoins and subsequentWithdrawMinCoins
+  const cfg = validConfig(ts);
+  cfg.firstWithdrawMinCoins = 500;
+  cfg.subsequentWithdrawMinCoins = 1000;
+  await assertSucceeds(ownerDb.collection("appConfig").doc("public").set(cfg));
+
+  // Invalid firstWithdrawMinCoins (< 10) MUST fail
+  const badCfg = Object.assign({}, cfg, { firstWithdrawMinCoins: 1 });
+  await assertFails(ownerDb.collection("appConfig").doc("public").set(badCfg));
+
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validUser(ALICE_UID, "alice@example.com", ts)));
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(ALICE_UID).update({ coins: 3000, totalEarned: 3000 });
+  });
+
+  // Valid withdraw increments withdrawCount 0 -> 1
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).update({
+    coins: 2500,
+    savedAccounts: { bkash: "01712345678" },
+    withdrawToday: 1,
+    withdrawTodayDate: "2026-12-25",
+    withdrawCount: 1,
+    updatedAt: new Date(Date.now() - 2000),
+  }));
+
+  // Forged withdrawCount jump (1 -> 5) MUST fail
+  await assertFails(aliceDb.collection("users").doc(ALICE_UID).update({
+    coins: 1500,
+    savedAccounts: { bkash: "01712345678" },
+    withdrawToday: 2,
+    withdrawTodayDate: "2026-12-25",
+    withdrawCount: 5,
+    updatedAt: new Date(Date.now() - 1000),
+  }));
+
+  // Owner edits full user details (displayName, coins, totalEarned, streakDays, withdrawCount, riskFlag)
+  await assertSucceeds(ownerDb.collection("users").doc(ALICE_UID).update({
+    displayName: "Alice Updated",
+    coins: 4200,
+    totalEarned: 6000,
+    streakDays: 7,
+    referralCount: 3,
+    referralIncome: 300,
+    withdrawCount: 2,
+    banned: false,
+    riskFlag: true,
+    updatedAt: new Date(Date.now() - 500),
+  }));
+
+  // Non-owner cannot edit another user's details
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).update({
+    displayName: "Hacked",
+    coins: 99999,
+    updatedAt: new Date(Date.now() - 200),
+  }));
+});
+
+test("balanceLogs, notification deep-link fields, and ticket close/reopen enforce strict security", async () => {
+  const ts = new Date(Date.now() - 3000);
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID, { email: OWNER_EMAIL, email_verified: true }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+
+  // 1) balanceLogs: owner creates, user reads own, user/bob cannot write/read others
+  await assertSucceeds(
+    ownerDb.collection("users").doc(ALICE_UID).collection("balanceLogs").doc("adj_1").set({
+      userId: ALICE_UID,
+      type: "ADD",
+      amount: 250,
+      balanceBefore: 100,
+      balanceAfter: 350,
+      reason: "Bonus reward",
+      createdAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("balanceLogs").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("balanceLogs").get()
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("balanceLogs").doc("adj_fake").set({
+      userId: ALICE_UID,
+      type: "ADD",
+      amount: 9999,
+      balanceBefore: 350,
+      balanceAfter: 10349,
+      reason: "Hack",
+      createdAt: ts,
+    })
+  );
+  await assertFails(
+    ownerDb.collection("users").doc(ALICE_UID).collection("balanceLogs").doc("adj_1").delete()
+  );
+
+  // 2) Notification deep-link fields (targetScreen & targetId)
+  await assertSucceeds(
+    ownerDb.collection("users").doc(ALICE_UID).collection("notifications").doc("n_dl_1").set({
+      title: "Leaves Added",
+      body: "Admin added 250 leaves",
+      category: "GENERAL",
+      read: false,
+      targetScreen: "ACTIVITIES",
+      targetId: "adj_1",
+      createdAt: ts,
+    })
+  );
+  await assertFails(
+    ownerDb.collection("users").doc(ALICE_UID).collection("notifications").doc("n_dl_bad").set({
+      title: "Bad Link",
+      body: "Too long screen name",
+      category: "GENERAL",
+      read: false,
+      targetScreen: "X".repeat(60),
+      targetId: "adj_1",
+      createdAt: ts,
+    })
+  );
+
+  // 3) Support ticket close (user + admin) & reopen (admin only)
+  await assertSucceeds(aliceDb.collection("supportTickets").doc("tk_close").set({
+    userId: ALICE_UID,
+    userName: "Alice",
+    userEmail: "alice@example.com",
+    category: "OTHER",
+    subject: "Quick question",
+    lastMessage: "Need help with leaves",
+    status: "OPEN",
+    createdAt: ts,
+    updatedAt: ts,
+  }));
+  // User closes own OPEN ticket
+  await assertSucceeds(aliceDb.collection("supportTickets").doc("tk_close").update({
+    status: "CLOSED",
+    updatedAt: new Date(Date.now() - 2000),
+  }));
+  // User CANNOT reopen their CLOSED ticket
+  await assertFails(aliceDb.collection("supportTickets").doc("tk_close").update({
+    status: "OPEN",
+    updatedAt: new Date(Date.now() - 1500),
+  }));
+  // Owner CAN reopen CLOSED ticket
+  await assertSucceeds(ownerDb.collection("supportTickets").doc("tk_close").update({
+    status: "OPEN",
+    updatedAt: new Date(Date.now() - 1000),
+  }));
+  // Owner CAN close again without replying
+  await assertSucceeds(ownerDb.collection("supportTickets").doc("tk_close").update({
+    status: "CLOSED",
+    updatedAt: new Date(Date.now() - 500),
+  }));
+});
 

@@ -46,6 +46,8 @@ import com.example.data.model.LeaderboardEntry
 import com.example.ui.components.CoinPill
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.GlassCard
+import com.example.ui.components.LeaderboardShimmerList
+import com.example.ui.components.LeafTokenIcon
 import com.example.ui.components.StatusChip
 import com.example.ui.components.isAppDarkTheme
 import com.example.ui.theme.AmberGold
@@ -161,12 +163,16 @@ fun LeaderboardScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White.copy(alpha = 0.8f),
                         )
-                        Text(
-                            text = AppConstants.formatCoins(myMonthlyCoins),
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            LeafTokenIcon(size = 20.dp)
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = AppConstants.formatCoins(myMonthlyCoins),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                            )
+                        }
                         Text(
                             text = "≈ ৳$myBdt",
                             style = MaterialTheme.typography.labelMedium,
@@ -179,14 +185,7 @@ fun LeaderboardScreen(
 
         if (state.isLoadingLeaderboard) {
             item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 32.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator()
-                }
+                LeaderboardShimmerList()
             }
         } else if (entries.isEmpty()) {
             item {
@@ -412,12 +411,16 @@ private fun PodiumCard(
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(4.dp))
-            Text(
-                text = AppConstants.formatCoins(entry.monthlyCoins),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                LeafTokenIcon(size = 16.dp)
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = AppConstants.formatCoins(entry.monthlyCoins),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
             Text(
                 text = "৳$bdt",
                 style = MaterialTheme.typography.labelSmall,

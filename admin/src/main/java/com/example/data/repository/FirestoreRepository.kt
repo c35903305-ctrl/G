@@ -8,6 +8,7 @@ import com.example.core.ProfitCalculator
 import com.example.core.ServerTimeProvider
 import com.example.core.handleFirestoreError
 import com.example.data.model.AppConfig
+import com.example.data.model.BalanceLog
 import com.example.data.model.NotificationCategory
 import com.example.data.model.NotificationItem
 import com.example.data.model.SupportTicket
@@ -222,6 +223,8 @@ class FirestoreRepository(context: Context) {
             body = getString("body").orEmpty(),
             category = getString("category") ?: NotificationCategory.GENERAL.name,
             read = getBoolean("read") ?: false,
+            targetScreen = getString("targetScreen").orEmpty(),
+            targetId = getString("targetId").orEmpty(),
             createdAt = getTimestamp("createdAt"),
             globalSource = globalSource,
         )
@@ -241,7 +244,13 @@ class FirestoreRepository(context: Context) {
             .await()
     }
 
-    suspend fun sendGlobalNotification(title: String, body: String, category: NotificationCategory): Result<Unit> = runCatchingFirestore {
+    suspend fun sendGlobalNotification(
+        title: String,
+        body: String,
+        category: NotificationCategory,
+        targetScreen: String = "",
+        targetId: String = "",
+    ): Result<Unit> = runCatchingFirestore {
         val id = "g_${System.currentTimeMillis()}"
         val cleanTitle = title.trim().take(100)
         val cleanBody = body.trim().take(600)
@@ -252,11 +261,27 @@ class FirestoreRepository(context: Context) {
             "read" to false,
             "createdAt" to FieldValue.serverTimestamp(),
         )
+        if (targetScreen.isNotBlank()) payload["targetScreen"] = targetScreen.trim().take(40)
+        if (targetId.isNotBlank()) payload["targetId"] = targetId.trim().take(128)
         db.collection(AppConstants.GLOBAL_NOTIF_COLLECTION).document(id).set(payload).await()
-        com.example.data.remote.BackendApiClient.notifyGlobal(cleanTitle, cleanBody, category.name, id)
+        com.example.data.remote.BackendApiClient.notifyGlobal(
+            title = cleanTitle,
+            body = cleanBody,
+            category = category.name,
+            notifId = id,
+            targetScreen = targetScreen,
+            targetId = targetId,
+        )
     }
 
-    suspend fun sendUserNotification(targetUid: String, title: String, body: String, category: NotificationCategory): Result<Unit> = runCatchingFirestore {
+    suspend fun sendUserNotification(
+        targetUid: String,
+        title: String,
+        body: String,
+        category: NotificationCategory,
+        targetScreen: String = "",
+        targetId: String = "",
+    ): Result<Unit> = runCatchingFirestore {
         val id = "n_${System.currentTimeMillis()}"
         val cleanTitle = title.trim().take(100)
         val cleanBody = body.trim().take(600)
@@ -267,8 +292,18 @@ class FirestoreRepository(context: Context) {
             "read" to false,
             "createdAt" to FieldValue.serverTimestamp(),
         )
+        if (targetScreen.isNotBlank()) payload["targetScreen"] = targetScreen.trim().take(40)
+        if (targetId.isNotBlank()) payload["targetId"] = targetId.trim().take(128)
         userRef(targetUid).collection(AppConstants.NOTIFICATIONS_SUBCOLLECTION).document(id).set(payload).await()
-        com.example.data.remote.BackendApiClient.notifyUser(targetUid, cleanTitle, cleanBody, category.name, id)
+        com.example.data.remote.BackendApiClient.notifyUser(
+            targetUid = targetUid,
+            title = cleanTitle,
+            body = cleanBody,
+            category = category.name,
+            notifId = id,
+            targetScreen = targetScreen,
+            targetId = targetId,
+        )
     }
 
     private suspend fun createOwnerAlert(title: String, body: String, category: NotificationCategory) {
@@ -685,6 +720,8 @@ class FirestoreRepository(context: Context) {
             title = "Support Reply: ${ticket.subject}",
             body = clean.take(240),
             category = NotificationCategory.SUPPORT,
+            targetScreen = "SUPPORT",
+            targetId = ticket.id,
         )
     }
 
@@ -700,6 +737,25 @@ class FirestoreRepository(context: Context) {
             title = "Ticket Closed: ${ticket.subject}",
             body = "Your support ticket has been marked as resolved and closed.",
             category = NotificationCategory.SUPPORT,
+            targetScreen = "SUPPORT",
+            targetId = ticket.id,
+        )
+    }
+
+    suspend fun reopenTicketAsAdmin(ticket: SupportTicket): Result<Unit> = runCatchingFirestore {
+        db.collection(AppConstants.TICKETS_COLLECTION).document(ticket.id).update(
+            mapOf(
+                "status" to TicketStatus.OPEN.name,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+        ).await()
+        sendUserNotification(
+            targetUid = ticket.userId,
+            title = "Ticket Reopened: ${ticket.subject}",
+            body = "Admin has reopened your support ticket. You can continue the conversation.",
+            category = NotificationCategory.SUPPORT,
+            targetScreen = "SUPPORT",
+            targetId = ticket.id,
         )
     }
 
@@ -740,24 +796,62 @@ class FirestoreRepository(context: Context) {
     suspend fun fetchUserTaskLogsOnce(uid: String): Result<List<TaskLog>> = runCatchingFirestore {
         val snap = userRef(uid).collection(AppConstants.TASK_LOGS_SUBCOLLECTION)
             .orderBy("createdAt", Query.Direction.DESCENDING)
-            .limit(30)
+            .limit(40)
             .get()
             .await()
         snap.documents.mapNotNull { it.toObject(TaskLog::class.java) }
+    }
+
+    suspend fun fetchUserBalanceLogsOnce(uid: String): Result<List<BalanceLog>> = runCatchingFirestore {
+        val snap = userRef(uid).collection(AppConstants.BALANCE_LOGS_SUBCOLLECTION)
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(40)
+            .get()
+            .await()
+        snap.documents.mapNotNull { it.toObject(BalanceLog::class.java) }
+    }
+
+    suspend fun fetchUserWithdrawsOnce(uid: String): Result<List<WithdrawRequest>> = runCatchingFirestore {
+        val snap = db.collection(AppConstants.WITHDRAW_COLLECTION)
+            .whereEqualTo("userId", uid)
+            .limit(40)
+            .get()
+            .await()
+        snap.documents.mapNotNull { it.toObject(WithdrawRequest::class.java) }
+            .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+    }
+
+    suspend fun fetchUserTicketsOnce(uid: String): Result<List<SupportTicket>> = runCatchingFirestore {
+        val snap = db.collection(AppConstants.TICKETS_COLLECTION)
+            .whereEqualTo("userId", uid)
+            .limit(40)
+            .get()
+            .await()
+        snap.documents.mapNotNull { it.toObject(SupportTicket::class.java) }
+            .sortedByDescending { it.updatedAt?.toDate()?.time ?: it.createdAt?.toDate()?.time ?: 0L }
     }
 
     suspend fun processWithdrawRequest(
         request: WithdrawRequest,
         approve: Boolean,
         ownerNote: String,
+        refundOnReject: Boolean = true,
     ): Result<Unit> = runCatchingFirestore {
         val reqRef = db.collection(AppConstants.WITHDRAW_COLLECTION).document(request.id)
         val uRef = userRef(request.userId)
         val nextStatus = if (approve) WithdrawStatus.APPROVED.name else WithdrawStatus.REJECTED.name
-        val cleanNote = ownerNote.trim().take(300)
+        val cleanNote = ownerNote.trim().take(260)
+        val storedNote = if (!approve && !refundOnReject) {
+            if (cleanNote.isNotBlank()) "No refund • $cleanNote" else "No refund"
+        } else {
+            cleanNote
+        }.take(300)
 
         db.runTransaction { tx ->
+            // STRICTLY execute ALL reads BEFORE any writes in Firestore transactions
             val reqSnap = tx.get(reqRef)
+            val uSnap = if (!approve && refundOnReject) tx.get(uRef) else null
+
             val current = reqSnap.toObject(WithdrawRequest::class.java) ?: error("Request not found")
             if (current.status != WithdrawStatus.PENDING.name) error("Already processed")
 
@@ -765,7 +859,7 @@ class FirestoreRepository(context: Context) {
                 reqRef,
                 mapOf(
                     "status" to nextStatus,
-                    "ownerNote" to cleanNote,
+                    "ownerNote" to storedNote,
                     "processedAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 ),
@@ -785,8 +879,7 @@ class FirestoreRepository(context: Context) {
                         "paidAt" to FieldValue.serverTimestamp(),
                     ),
                 )
-            } else {
-                val uSnap = tx.get(uRef)
+            } else if (refundOnReject && uSnap != null) {
                 val user = uSnap.toObject(UserProfile::class.java)
                 if (user != null) {
                     val refundUpdates = buildLegacyUserMigrationFields(uSnap.data.orEmpty())
@@ -797,16 +890,21 @@ class FirestoreRepository(context: Context) {
             }
         }.await()
 
-        val msg = if (approve) {
-            "Your ${request.method} (${request.network}) withdrawal of ${request.coins} coins was approved! ${cleanNote.ifBlank { "" }}"
-        } else {
-            "Your ${request.method} withdrawal of ${request.coins} coins was rejected & refunded. ${cleanNote.ifBlank { "" }}"
+        val (notifTitle, notifBody) = when {
+            approve -> "Withdraw Approved" to
+                "Your ${request.method} (${request.network}) withdrawal of ${request.coins} leaves was approved! $cleanNote".trim()
+            refundOnReject -> "Withdraw Rejected & Refunded" to
+                "Your ${request.method} withdrawal of ${request.coins} leaves was rejected and refunded to your balance. $cleanNote".trim()
+            else -> "Withdraw Rejected" to
+                "Your ${request.method} withdrawal of ${request.coins} leaves was rejected without refund. $cleanNote".trim()
         }
         sendUserNotification(
             targetUid = request.userId,
-            title = if (approve) "Withdraw Approved" else "Withdraw Rejected & Refunded",
-            body = msg.trim(),
+            title = notifTitle,
+            body = notifBody,
             category = NotificationCategory.WITHDRAW,
+            targetScreen = "WALLET",
+            targetId = request.id,
         )
     }
 
@@ -826,6 +924,74 @@ class FirestoreRepository(context: Context) {
         updates["riskFlag"] = flagged
         updates["updatedAt"] = FieldValue.serverTimestamp()
         ref.update(updates).await()
+    }
+
+    /**
+     * Atomic Admin balance adjustment (+Add or -Deduct Leaves) instead of raw data editing.
+     * Automatically sends a notification (in-app + FCM push) to the affected user.
+     */
+    suspend fun adjustUserBalance(
+        user: UserProfile,
+        amount: Long,
+        isAdd: Boolean,
+        reason: String,
+    ): Result<Long> = runCatchingFirestore {
+        require(amount > 0L) { "Amount must be greater than 0 leaves" }
+        val cleanReason = reason.trim().take(240)
+        val ref = userRef(user.id)
+
+        val logId = "adj_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}"
+        val logRef = ref.collection(AppConstants.BALANCE_LOGS_SUBCOLLECTION).document(logId)
+
+        val newBalance = db.runTransaction { tx ->
+            val snap = tx.get(ref)
+            val current = snap.toObject(UserProfile::class.java) ?: error("User profile not found")
+            val nextCoins = if (isAdd) {
+                (current.coins + amount).coerceAtMost(100_000_000L)
+            } else {
+                if (current.coins < amount) error("User only has ${current.coins} leaves")
+                (current.coins - amount).coerceAtLeast(0L)
+            }
+            val updates = buildLegacyUserMigrationFields(snap.data.orEmpty())
+            updates["coins"] = nextCoins
+            if (isAdd) {
+                updates["totalEarned"] = (current.totalEarned + amount).coerceAtMost(100_000_000L)
+            }
+            updates["updatedAt"] = FieldValue.serverTimestamp()
+            tx.update(ref, updates)
+            tx.set(
+                logRef,
+                hashMapOf<String, Any>(
+                    "userId" to user.id,
+                    "type" to if (isAdd) "ADD" else "DEDUCT",
+                    "amount" to amount,
+                    "balanceBefore" to current.coins,
+                    "balanceAfter" to nextCoins,
+                    "reason" to cleanReason,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                ),
+            )
+            nextCoins
+        }.await()
+
+        val formattedAmount = AppConstants.formatCoins(amount)
+        val formattedBalance = AppConstants.formatCoins(newBalance)
+        val title = if (isAdd) "+$formattedAmount Leaves Added" else "-$formattedAmount Leaves Deducted"
+        val reasonPart = if (cleanReason.isNotBlank()) " Reason: $cleanReason" else ""
+        val body = if (isAdd) {
+            "Admin added $formattedAmount leaves to your balance. New balance: $formattedBalance leaves.$reasonPart"
+        } else {
+            "Admin deducted $formattedAmount leaves from your balance. New balance: $formattedBalance leaves.$reasonPart"
+        }
+        sendUserNotification(
+            targetUid = user.id,
+            title = title,
+            body = body.take(600),
+            category = NotificationCategory.GENERAL,
+            targetScreen = "ACTIVITIES",
+            targetId = logId,
+        )
+        newBalance
     }
 
     private fun buildLegacyUserMigrationFields(raw: Map<String, Any?>): HashMap<String, Any> {

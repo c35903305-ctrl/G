@@ -55,9 +55,11 @@ import com.example.data.model.WithdrawOption
 import com.example.ui.components.CoinPill
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.GlassCard
+import com.example.ui.components.LeafTokenIcon
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SoftTextField
 import com.example.ui.components.StatusChip
+import com.example.ui.components.WalletShimmerSkeleton
 import com.example.ui.components.WithdrawStatusBadge
 import com.example.ui.components.isAppDarkTheme
 import com.example.ui.theme.CyberCyan
@@ -95,7 +97,14 @@ fun WalletScreen(
     onSubmitWithdraw: (WithdrawOption, String, Long) -> Unit,
 ) {
     val strings = LocalStrings.current
+    if (state.isLoadingProfile && state.user == null) {
+        WalletShimmerSkeleton()
+        return
+    }
     val cfg = state.config
+    val isFirstWithdraw = (state.user?.withdrawCount ?: 0L) == 0L
+    val ruleMinLeaves = (if (isFirstWithdraw) cfg.firstWithdrawMinCoins else cfg.subsequentWithdrawMinCoins)
+        .coerceAtLeast(10L)
     val enabledOptions = remember(cfg.withdrawOptions) {
         cfg.withdrawOptions.filter { it.enabled }.ifEmpty { WithdrawOption.defaults() }
     }
@@ -105,7 +114,7 @@ fun WalletScreen(
     val selectedOption = enabledOptions.firstOrNull { it.id == selectedOptionId } ?: enabledOptions.first()
 
     var accountInput by remember(selectedOption.id) { mutableStateOf(getSavedAccount(selectedOption.id)) }
-    var coinsInput by remember(selectedOption.id) { mutableStateOf(selectedOption.minCoins.toString()) }
+    var coinsInput by remember(selectedOption.id, ruleMinLeaves) { mutableStateOf(ruleMinLeaves.toString()) }
 
     LaunchedEffect(selectedOption.id, state.user?.savedAccounts) {
         val saved = getSavedAccount(selectedOption.id)
@@ -127,7 +136,7 @@ fun WalletScreen(
     val maxPerDay = cfg.maxWithdrawPerDay.coerceIn(1L, 20L)
     val usedToday = state.user?.withdrawsUsedToday(ServerTimeProvider.todayUtcIso()) ?: 0L
     val dailyLimitReached = usedToday >= maxPerDay
-    val canSubmit = !state.isBusy && !dailyLimitReached && isValidAcc && coinsLong >= selectedOption.minCoins && coinsLong <= balance
+    val canSubmit = !state.isBusy && !dailyLimitReached && isValidAcc && coinsLong >= ruleMinLeaves && coinsLong <= balance
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -148,12 +157,16 @@ fun WalletScreen(
                 ) {
                     Column {
                         Text(strings.totalBalance, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(
-                            text = "${AppConstants.formatCoins(balance)} ${strings.coinsLabel}",
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            LeafTokenIcon(size = 26.dp, contentDescription = strings.coinsLabel)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "${AppConstants.formatCoins(balance)} ${strings.coinsLabel}",
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
                     }
                     IconButton(onClick = onRefreshRate, modifier = Modifier.testTag("wallet_refresh_rate_btn")) {
                         Icon(Icons.Filled.Refresh, contentDescription = strings.refresh)
@@ -174,10 +187,20 @@ fun WalletScreen(
                     StatusChip(text = state.rateSource, color = CyberCyan)
                 }
                 Spacer(Modifier.height(8.dp))
-                StatusChip(
-                    text = "${strings.withdrawLimitToday} $usedToday / $maxPerDay",
-                    color = if (dailyLimitReached) MaterialTheme.colorScheme.error else ElectricEmerald,
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatusChip(
+                        text = "${strings.withdrawLimitToday} $usedToday / $maxPerDay",
+                        color = if (dailyLimitReached) MaterialTheme.colorScheme.error else ElectricEmerald,
+                    )
+                    StatusChip(
+                        text = if (isFirstWithdraw) {
+                            if (strings.isBengali) "১ম মিনিমাম: $ruleMinLeaves" else "1st Min: $ruleMinLeaves"
+                        } else {
+                            if (strings.isBengali) "পরবর্তী মিনিমাম: $ruleMinLeaves" else "Repeat Min: $ruleMinLeaves"
+                        },
+                        color = CyberCyan,
+                    )
+                }
             }
         }
 
@@ -200,12 +223,13 @@ fun WalletScreen(
                         rowOptions.forEach { opt ->
                             WithdrawMethodLogoCard(
                                 option = opt,
+                                effectiveMin = ruleMinLeaves,
                                 selected = opt.id == selectedOption.id,
                                 minLabel = strings.minWithdrawLabel,
                                 onClick = {
                                     selectedOptionId = opt.id
                                     accountInput = getSavedAccount(opt.id)
-                                    coinsInput = opt.minCoins.toString()
+                                    coinsInput = ruleMinLeaves.toString()
                                 },
                                 modifier = Modifier.weight(1f),
                             )
@@ -275,8 +299,8 @@ fun WalletScreen(
                 SoftTextField(
                     value = coinsInput,
                     onValueChange = { coinsInput = it.filter(Char::isDigit).take(9) },
-                    label = "${strings.amountCoinsLabel} (${strings.minWithdrawLabel} ${selectedOption.minCoins})",
-                    placeholder = selectedOption.minCoins.toString(),
+                    label = "${strings.amountCoinsLabel} (${strings.minWithdrawLabel} $ruleMinLeaves ${strings.coinsLabel})",
+                    placeholder = ruleMinLeaves.toString(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     testTag = "withdraw_coins_input",
@@ -358,6 +382,7 @@ fun WalletScreen(
 @Composable
 private fun WithdrawMethodLogoCard(
     option: WithdrawOption,
+    effectiveMin: Long,
     selected: Boolean,
     minLabel: String,
     onClick: () -> Unit,
@@ -432,7 +457,7 @@ private fun WithdrawMethodLogoCard(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = "${option.network} • $minLabel ${option.minCoins}",
+                text = "${option.network} • $minLabel $effectiveMin",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

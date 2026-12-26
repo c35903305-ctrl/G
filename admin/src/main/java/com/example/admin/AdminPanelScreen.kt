@@ -32,11 +32,28 @@ import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SupportAgent
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -69,6 +86,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.example.core.AppConstants
+import com.example.core.LeafLevels
 import com.example.core.ThemeMode
 import com.example.data.model.AdNetworkType
 import com.example.data.model.NotificationCategory
@@ -84,9 +102,12 @@ import com.example.ui.components.AmbientGlassBackground
 import com.example.ui.components.CoinPill
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.GlassCard
+import com.example.ui.components.LeafLevelBadge
+import com.example.ui.components.LeafTokenIcon
 import com.example.ui.components.NotificationsSheet
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.ShadowDropdownSelector
+import com.example.ui.components.SoftTextField
 import com.example.ui.components.StatusChip
 import com.example.ui.components.TicketStatusBadge
 import com.example.ui.components.WithdrawStatusBadge
@@ -132,10 +153,14 @@ fun AdminPanelScreen(
     var showAlertsSheet by remember { mutableStateOf(false) }
     var inspectTargetUser by remember { mutableStateOf<Pair<String, String>?>(null) }
     var directNotifyUser by remember { mutableStateOf<UserProfile?>(null) }
+    var adjustBalanceUser by remember { mutableStateOf<UserProfile?>(null) }
+    var rejectTargetWithdraw by remember { mutableStateOf<Pair<WithdrawRequest, String>?>(null) }
     var activeTicketId by remember { mutableStateOf<String?>(null) }
+    var selectedUserDetailId by remember { mutableStateOf<String?>(null) }
     val snackbarHost = remember { SnackbarHostState() }
 
     val activeTicket = activeTicketId?.let { id -> state.tickets.firstOrNull { it.id == id } }
+    val selectedUserDetail = selectedUserDetailId?.let { id -> state.users.firstOrNull { it.id == id } }
 
     LaunchedEffect(state.bannerMessage, state.errorMessage) {
         state.bannerMessage?.let { snackbarHost.showSnackbar(it); vm.clearMessages() }
@@ -162,9 +187,67 @@ fun AdminPanelScreen(
                                 if (close) activeTicketId = null
                             }
                         },
+                        onCloseWithoutReply = {
+                            vm.closeTicketWithoutReply(activeTicket)
+                        },
+                        onReopen = {
+                            vm.reopenTicket(activeTicket)
+                        },
                     )
                 }
             }
+        }
+        return
+    }
+
+    if (selectedUserDetail != null) {
+        AmbientGlassBackground {
+            Scaffold(
+                containerColor = Color.Transparent,
+                snackbarHost = { SnackbarHost(snackbarHost) },
+            ) { innerPadding ->
+                Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                    AdminUserDetailScreen(
+                        user = selectedUserDetail,
+                        detail = state.userDetail,
+                        isBusy = state.isBusy,
+                        onBack = { selectedUserDetailId = null },
+                        onRefresh = { vm.loadUserDetail(selectedUserDetail.id) },
+                        onAdjustBalance = { adjustBalanceUser = selectedUserDetail },
+                        onNotify = { directNotifyUser = selectedUserDetail },
+                        onClearRisk = { vm.clearRiskFlag(selectedUserDetail) },
+                        onBanToggle = { ban -> vm.toggleUserBan(selectedUserDetail, ban) },
+                        onOpenTicket = { tk ->
+                            vm.refreshTickets()
+                            activeTicketId = tk.id
+                            vm.loadTicketMessages(tk.id)
+                        },
+                    )
+                }
+            }
+        }
+        directNotifyUser?.let { target ->
+            DirectNotifyDialog(
+                user = target,
+                isBusy = state.isBusy,
+                onDismiss = { directNotifyUser = null },
+                onSend = { t, b, c -> vm.sendUserNotification(target.id, t, b, c) { directNotifyUser = null } },
+            )
+        }
+        adjustBalanceUser?.let { target ->
+            BalanceAdjustmentDialog(
+                user = target,
+                isBusy = state.isBusy,
+                onDismiss = { adjustBalanceUser = null },
+                onConfirm = { amount, isAdd, reason ->
+                    vm.adjustUserBalance(
+                        user = target,
+                        amount = amount,
+                        isAdd = isAdd,
+                        reason = reason,
+                    ) { adjustBalanceUser = null }
+                },
+            )
         }
         return
     }
@@ -236,11 +319,17 @@ fun AdminPanelScreen(
                             inspectTargetUser = uid to name
                             vm.inspectUserLogs(uid)
                         },
-                        onProcess = vm::processWithdraw,
+                        onApprove = { wd, note -> vm.processWithdraw(wd, true, note) },
+                        onRequestReject = { wd, note -> rejectTargetWithdraw = wd to note },
                     )
                     2 -> AdminUsersTab(
                         users = state.users,
                         isBusy = state.isBusy,
+                        onOpenDetails = { u ->
+                            selectedUserDetailId = u.id
+                            vm.loadUserDetail(u.id)
+                        },
+                        onAdjustBalance = { adjustBalanceUser = it },
                         onBanToggle = vm::toggleUserBan,
                         onClearRisk = vm::clearRiskFlag,
                         onNotifyUser = { directNotifyUser = it },
@@ -282,6 +371,39 @@ fun AdminPanelScreen(
             isBusy = state.isBusy,
             onDismiss = { directNotifyUser = null },
             onSend = { t, b, c -> vm.sendUserNotification(target.id, t, b, c) { directNotifyUser = null } },
+        )
+    }
+
+    rejectTargetWithdraw?.let { (targetWd, initialNote) ->
+        RejectWithdrawDialog(
+            request = targetWd,
+            initialNote = initialNote,
+            isBusy = state.isBusy,
+            onDismiss = { rejectTargetWithdraw = null },
+            onConfirmReject = { refund, note ->
+                vm.processWithdraw(
+                    request = targetWd,
+                    approve = false,
+                    note = note,
+                    refundOnReject = refund,
+                ) { rejectTargetWithdraw = null }
+            },
+        )
+    }
+
+    adjustBalanceUser?.let { target ->
+        BalanceAdjustmentDialog(
+            user = target,
+            isBusy = state.isBusy,
+            onDismiss = { adjustBalanceUser = null },
+            onConfirm = { amount, isAdd, reason ->
+                vm.adjustUserBalance(
+                    user = target,
+                    amount = amount,
+                    isAdd = isAdd,
+                    reason = reason,
+                ) { adjustBalanceUser = null }
+            },
         )
     }
 
@@ -360,7 +482,7 @@ private fun AdminOverviewTab(state: AdminUiState) {
                 SummaryRow("USDT → BDT Rate", "৳${String.format(Locale.US, "%.2f", state.usdtToBdtRate)} (${state.rateSource})")
                 SummaryRow("Owner Margin", "${state.config.ownerMarginPercent}%")
                 SummaryRow("Ad Network", adNetworkLabel)
-                SummaryRow("Pending Coin Total", "${AppConstants.formatCoins(pendingCoins)} coins")
+                SummaryRow("Pending Leaves Total", "${AppConstants.formatCoins(pendingCoins)} leaves")
                 SummaryRow("App Version Gate", "Min v${state.config.minRequiredVersionCode} • Latest v${state.config.latestVersionName}")
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -403,7 +525,8 @@ private fun AdminWithdrawsTab(
     withdraws: List<WithdrawRequest>,
     isBusy: Boolean,
     onInspectUser: (String, String) -> Unit,
-    onProcess: (WithdrawRequest, Boolean, String) -> Unit,
+    onApprove: (WithdrawRequest, String) -> Unit,
+    onRequestReject: (WithdrawRequest, String) -> Unit,
 ) {
     val filterOptions = listOf("Pending", "Approved", "Rejected", "All")
     var selectedFilter by remember { mutableStateOf("Pending") }
@@ -455,7 +578,7 @@ private fun AdminWithdrawsTab(
                     Spacer(Modifier.height(8.dp))
                     SummaryRow("Account / Wallet", wd.accountDetails)
                     SummaryRow("Payout Amount", friendlyWithdrawAmount(wd))
-                    SummaryRow("Coins", AppConstants.formatCoins(wd.coins))
+                    SummaryRow("Leaves", AppConstants.formatCoins(wd.coins))
                     SummaryRow("Requested", AppConstants.formatDateFull(wd.createdAt?.toDate()))
                     Spacer(Modifier.height(8.dp))
                     OutlinedButton(onClick = { onInspectUser(wd.userId, wd.userName.ifBlank { "User" }) }, modifier = Modifier.fillMaxWidth().height(48.dp)) {
@@ -474,19 +597,19 @@ private fun AdminWithdrawsTab(
                         Spacer(Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
-                                onClick = { onProcess(wd, true, note) },
+                                onClick = { onApprove(wd, note) },
                                 enabled = !isBusy,
-                                modifier = Modifier.weight(1f).height(48.dp),
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("admin_approve_wd_btn_${wd.id}"),
                             ) {
                                 Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text("Approve")
                             }
                             Button(
-                                onClick = { onProcess(wd, false, note) },
+                                onClick = { onRequestReject(wd, note) },
                                 enabled = !isBusy,
                                 colors = ButtonDefaults.buttonColors(containerColor = RoseError),
-                                modifier = Modifier.weight(1f).height(48.dp),
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("admin_reject_wd_btn_${wd.id}"),
                             ) {
                                 Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
@@ -507,19 +630,49 @@ private fun AdminWithdrawsTab(
 private fun AdminUsersTab(
     users: List<UserProfile>,
     isBusy: Boolean,
+    onOpenDetails: (UserProfile) -> Unit,
+    onAdjustBalance: (UserProfile) -> Unit,
     onBanToggle: (UserProfile, Boolean) -> Unit,
     onClearRisk: (UserProfile) -> Unit,
     onNotifyUser: (UserProfile) -> Unit,
 ) {
     var searchQuery by remember { mutableStateOf("") }
-    val filteredUsers = remember(users, searchQuery) {
+    var limitInput by remember { mutableStateOf("50") }
+    var selectedFilter by remember { mutableStateOf("All") }
+    var selectedSort by remember { mutableStateOf("Newest") }
+
+    val filterOptions = listOf("All", "Active", "Banned", "Flagged", "Lv 2+", "Has Balance")
+    val sortOptions = listOf("Newest", "Highest Balance", "Highest Earned")
+    val limitPresets = listOf("10", "25", "50", "100", "All")
+
+    val filteredBeforeLimit = remember(users, searchQuery, selectedFilter, selectedSort) {
         val q = searchQuery.trim().lowercase(Locale.US)
-        if (q.isEmpty()) users else users.filter { u ->
-            u.displayName.lowercase(Locale.US).contains(q) ||
+        val matched = users.filter { u ->
+            val qMatch = q.isEmpty() ||
+                u.displayName.lowercase(Locale.US).contains(q) ||
                 u.email.lowercase(Locale.US).contains(q) ||
                 u.referralCode.lowercase(Locale.US).contains(q) ||
                 u.id.lowercase(Locale.US).contains(q)
+            val fMatch = when (selectedFilter) {
+                "Active" -> !u.banned
+                "Banned" -> u.banned
+                "Flagged" -> u.riskFlag
+                "Lv 2+" -> LeafLevels.resolve(u.totalEarned).current.level >= 2
+                "Has Balance" -> u.coins > 0L
+                else -> true
+            }
+            qMatch && fMatch
         }
+        when (selectedSort) {
+            "Highest Balance" -> matched.sortedByDescending { it.coins }
+            "Highest Earned" -> matched.sortedByDescending { it.totalEarned }
+            else -> matched.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+        }
+    }
+
+    val numericLimit = limitInput.trim().toIntOrNull()?.takeIf { it > 0 }
+    val displayedUsers = remember(filteredBeforeLimit, numericLimit) {
+        if (numericLimit != null) filteredBeforeLimit.take(numericLimit) else filteredBeforeLimit
     }
 
     LazyColumn(
@@ -531,7 +684,7 @@ private fun AdminUsersTab(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it.take(80) },
-                placeholder = { Text("Search by name, email, or referral code") },
+                placeholder = { Text("Search name, email, code, or UID") },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Search users") },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
@@ -545,30 +698,125 @@ private fun AdminUsersTab(
                 modifier = Modifier.fillMaxWidth().testTag("admin_user_search_input"),
             )
         }
+        // Range / Limit + Sort + Filter Controls
+        item {
+            GlassCard(cornerRadius = 18.dp, elevation = 4.dp, contentPadding = PaddingValues(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = limitInput,
+                        onValueChange = { raw ->
+                            val clean = raw.filter { it.isDigit() }.take(4)
+                            limitInput = clean
+                        },
+                        label = { Text("Show Range") },
+                        placeholder = { Text("e.g. 10") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(0.9f).testTag("admin_user_range_input"),
+                    )
+                    Box(modifier = Modifier.weight(1.3f)) {
+                        ShadowDropdownSelector(
+                            label = "Sort By",
+                            items = sortOptions,
+                            selectedItem = selectedSort,
+                            itemLabel = { it },
+                            onSelect = { selectedSort = it },
+                            testTag = "admin_user_sort_dropdown",
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    limitPresets.forEach { preset ->
+                        val active = (preset == "All" && numericLimit == null) || limitInput == preset
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { limitInput = if (preset == "All") "" else preset }
+                                .testTag("admin_range_preset_${preset.lowercase(Locale.US)}"),
+                        ) {
+                            Text(
+                                text = preset,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    filterOptions.forEach { opt ->
+                        val active = selectedFilter == opt
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (active) ElectricEmerald else MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { selectedFilter = opt }
+                                .testTag("admin_user_filter_${opt.lowercase(Locale.US).replace(" ", "_").replace("+", "p")}"),
+                        ) {
+                            Text(
+                                text = opt,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
         item {
             Text(
-                text = "Showing ${filteredUsers.size} of ${users.size} users",
+                text = "Showing ${displayedUsers.size} of ${filteredBeforeLimit.size} matched (${users.size} total)",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        if (filteredUsers.isEmpty()) {
-            item { EmptyStateCard(Icons.Filled.Search, "No users match your search.") }
+        if (displayedUsers.isEmpty()) {
+            item { EmptyStateCard(Icons.Filled.Search, "No users match your filter/range.") }
         } else {
-            items(filteredUsers, key = { it.id }) { u ->
-                GlassCard(elevation = 7.dp, accentBorder = if (u.banned) RoseError else null) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            items(displayedUsers, key = { it.id }) { u ->
+                val lvl = LeafLevels.resolve(u.totalEarned).current
+                GlassCard(
+                    elevation = 7.dp,
+                    accentBorder = if (u.banned) RoseError else null,
+                    onClick = { onOpenDetails(u) },
+                    modifier = Modifier.testTag("admin_user_card_${u.id}"),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        LeafLevelBadge(level = lvl, size = 44.dp)
+                        Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(u.displayName.ifBlank { "Player" }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                            Text(u.email, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(u.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Lv ${lvl.level} • ${lvl.nameEn}", style = MaterialTheme.typography.labelSmall, color = lvl.primaryColor, fontWeight = FontWeight.Bold)
                         }
                         CoinPill(AppConstants.formatCoins(u.coins))
                     }
                     Spacer(Modifier.height(8.dp))
-                    SummaryRow("Total Earned", "${AppConstants.formatCoins(u.totalEarned)} coins")
-                    SummaryRow("Monthly Earned", "${AppConstants.formatCoins(u.monthlyEarned)} coins")
-                    SummaryRow("Referrals", "${u.referralCount} (${AppConstants.formatCoins(u.referralIncome)} coins)")
-                    SummaryRow("Referral Code", u.referralCode.ifBlank { "—" })
+                    SummaryRow("Total Earned", "${AppConstants.formatCoins(u.totalEarned)} leaves")
+                    SummaryRow("Referrals", "${u.referralCount} (${AppConstants.formatCoins(u.referralIncome)} leaves)")
                     SummaryRow("Joined", AppConstants.formatDateFull(u.createdAt?.toDate()))
                     if (u.banned || u.riskFlag) {
                         Spacer(Modifier.height(6.dp))
@@ -579,23 +827,45 @@ private fun AdminUsersTab(
                     }
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { onOpenDetails(u) },
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("admin_view_user_btn_${u.id}"),
+                        ) {
+                            Icon(Icons.Filled.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("View Details")
+                        }
+                        OutlinedButton(
+                            onClick = { onAdjustBalance(u) },
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("admin_adjust_balance_btn_${u.id}"),
+                        ) {
+                            Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Adjust")
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { onNotifyUser(u) }, modifier = Modifier.weight(1f).height(48.dp)) {
                             Icon(Icons.Filled.Notifications, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("Notify")
                         }
-                        if (u.riskFlag) {
-                            OutlinedButton(onClick = { onClearRisk(u) }, modifier = Modifier.height(48.dp)) { Text("Clear Flag") }
-                        }
                         Button(
                             onClick = { onBanToggle(u, !u.banned) },
                             enabled = !isBusy,
                             colors = ButtonDefaults.buttonColors(containerColor = if (u.banned) ElectricEmerald else RoseError),
-                            modifier = Modifier.height(48.dp),
+                            modifier = Modifier.weight(1f).height(48.dp),
                         ) {
                             Icon(Icons.Filled.Block, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text(if (u.banned) "Restore" else "Suspend")
+                            Text(if (u.banned) "Restore" else "Ban")
+                        }
+                    }
+                    if (u.riskFlag) {
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedButton(onClick = { onClearRisk(u) }, modifier = Modifier.fillMaxWidth().height(48.dp)) {
+                            Text("Clear Risk Flag")
                         }
                     }
                 }
@@ -656,9 +926,12 @@ private fun AdminTicketChatboxScreen(
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onReply: (String, Boolean) -> Unit,
+    onCloseWithoutReply: () -> Unit,
+    onReopen: () -> Unit,
 ) {
     val dark = isAppDarkTheme()
     var reply by remember { mutableStateOf("") }
+    val isClosed = ticket.status == TicketStatus.CLOSED.name
     val listState = rememberLazyListState()
     val catLabel = TicketCategory.entries.firstOrNull { it.name == ticket.category }?.labelEn ?: ticket.category
 
@@ -797,17 +1070,39 @@ private fun AdminTicketChatboxScreen(
                     }
                 }
                 Spacer(Modifier.height(6.dp))
-                OutlinedButton(
-                    onClick = {
-                        if (reply.trim().isNotEmpty()) {
-                            onReply(reply.trim(), true)
-                            reply = ""
+                if (isClosed) {
+                    Button(
+                        onClick = onReopen,
+                        enabled = !isBusy,
+                        colors = ButtonDefaults.buttonColors(containerColor = ElectricEmerald),
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("admin_ticket_reopen_btn"),
+                    ) {
+                        Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Reopen Ticket")
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                if (reply.trim().isNotEmpty()) {
+                                    onReply(reply.trim(), true)
+                                    reply = ""
+                                }
+                            },
+                            enabled = !isBusy && reply.trim().isNotEmpty(),
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("admin_reply_and_close_btn"),
+                        ) {
+                            Text("Reply & Close", maxLines = 1)
                         }
-                    },
-                    enabled = !isBusy && reply.trim().isNotEmpty(),
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                ) {
-                    Text("Send Reply & Close Ticket")
+                        OutlinedButton(
+                            onClick = onCloseWithoutReply,
+                            enabled = !isBusy,
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("admin_close_no_reply_btn"),
+                        ) {
+                            Text("Close Ticket", color = RoseError, maxLines = 1)
+                        }
+                    }
                 }
             }
         }
@@ -895,3 +1190,434 @@ private fun DirectNotifyDialog(
         }
     }
 }
+
+@Composable
+private fun RejectWithdrawDialog(
+    request: WithdrawRequest,
+    initialNote: String,
+    isBusy: Boolean,
+    onDismiss: () -> Unit,
+    onConfirmReject: (refund: Boolean, note: String) -> Unit,
+) {
+    var refundLeaves by remember(request.id) { mutableStateOf(true) }
+    var note by remember(request.id) { mutableStateOf(initialNote) }
+    val dark = isAppDarkTheme()
+    val leavesFmt = AppConstants.formatCoins(request.coins)
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        GlassCard(
+            elevation = 12.dp,
+            accentBorder = RoseError,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Reject Withdrawal",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "${request.userName.ifBlank { "Player" }} • ${request.method} • $leavesFmt leaves",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Filled.Close, contentDescription = "Close")
+                    }
+                }
+
+                // Option 1: Refund leaves back to balance
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (refundLeaves) {
+                        ElectricEmerald.copy(alpha = if (dark) 0.18f else 0.10f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                    },
+                    border = BorderStroke(
+                        width = if (refundLeaves) 1.5.dp else 1.dp,
+                        color = if (refundLeaves) ElectricEmerald else MaterialTheme.colorScheme.outlineVariant,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { refundLeaves = true }
+                        .testTag("admin_reject_option_refund"),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = refundLeaves,
+                            onClick = { refundLeaves = true },
+                            colors = RadioButtonDefaults.colors(selectedColor = ElectricEmerald),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Refund Leaves to User",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Return $leavesFmt leaves back to the user's wallet balance.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+
+                // Option 2: Permanently discard without refund
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (!refundLeaves) {
+                        RoseError.copy(alpha = if (dark) 0.20f else 0.10f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                    },
+                    border = BorderStroke(
+                        width = if (!refundLeaves) 1.5.dp else 1.dp,
+                        color = if (!refundLeaves) RoseError else MaterialTheme.colorScheme.outlineVariant,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { refundLeaves = false }
+                        .testTag("admin_reject_option_discard"),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = !refundLeaves,
+                            onClick = { refundLeaves = false },
+                            colors = RadioButtonDefaults.colors(selectedColor = RoseError),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Icon(Icons.Filled.DeleteForever, contentDescription = null, tint = RoseError, modifier = Modifier.size(16.dp))
+                                Text(
+                                    text = "Reject & Discard (No Refund)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = RoseError,
+                                )
+                            }
+                            Text(
+                                text = "Permanently cancel without returning $leavesFmt leaves.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it.take(240) },
+                    label = { Text("Reason / note for user (optional)") },
+                    minLines = 2,
+                    maxLines = 3,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("admin_reject_reason_input"),
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f).height(48.dp)) {
+                        Text("Cancel")
+                    }
+                    Button(
+                        onClick = { onConfirmReject(refundLeaves, note) },
+                        enabled = !isBusy,
+                        colors = ButtonDefaults.buttonColors(containerColor = if (refundLeaves) AmberGold else RoseError),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f).height(48.dp).testTag("admin_confirm_reject_btn"),
+                    ) {
+                        Text(
+                            text = if (refundLeaves) "Reject & Refund" else "Reject (Discard)",
+                            maxLines = 1,
+                            color = if (refundLeaves) Color(0xFF1F1600) else Color.White,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BalanceAdjustmentDialog(
+    user: UserProfile,
+    isBusy: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (amount: Long, isAdd: Boolean, reason: String) -> Unit,
+) {
+    var isAdd by remember(user.id) { mutableStateOf(true) }
+    var amountStr by remember(user.id) { mutableStateOf("") }
+    var reason by remember(user.id) { mutableStateOf("") }
+    val dark = isAppDarkTheme()
+
+    val amount = amountStr.toLongOrNull() ?: 0L
+    val projectedBalance = if (isAdd) user.coins + amount else user.coins - amount
+    val canSubmit = !isBusy && amount > 0L && projectedBalance >= 0L && projectedBalance <= 100_000_000L
+    val quickAmounts = listOf(50L, 100L, 500L, 1000L)
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        GlassCard(
+            elevation = 12.dp,
+            accentBorder = if (isAdd) ElectricEmerald else RoseError,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Balance Adjustment",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "${user.displayName.ifBlank { "Player" }} • ${user.email}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Filled.Close, contentDescription = "Close")
+                    }
+                }
+
+                // Current Balance Banner
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Current Balance", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            LeafTokenIcon(size = 20.dp)
+                            Text(
+                                text = "${AppConstants.formatCoins(user.coins)} leaves",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                }
+
+                // Add vs Deduct Segmented Toggle
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isAdd) ElectricEmerald else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { isAdd = true }
+                            .testTag("admin_adjust_mode_add"),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(
+                                Icons.Filled.Add,
+                                contentDescription = null,
+                                tint = if (isAdd) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "Add Leaves",
+                                fontWeight = FontWeight.Bold,
+                                color = if (isAdd) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (!isAdd) RoseError else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { isAdd = false }
+                            .testTag("admin_adjust_mode_deduct"),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(
+                                Icons.Filled.Remove,
+                                contentDescription = null,
+                                tint = if (!isAdd) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "Deduct Leaves",
+                                fontWeight = FontWeight.Bold,
+                                color = if (!isAdd) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+
+                SoftTextField(
+                    value = amountStr,
+                    onValueChange = { amountStr = it.filter(Char::isDigit).take(9) },
+                    label = if (isAdd) "Amount to Add (Leaves)" else "Amount to Deduct (Leaves)",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    testTag = "admin_adjust_amount_input",
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                // Quick Amount Chips
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    quickAmounts.forEach { preset ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isAdd) {
+                                ElectricEmerald.copy(alpha = if (dark) 0.2f else 0.12f)
+                            } else {
+                                RoseError.copy(alpha = if (dark) 0.2f else 0.12f)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { amountStr = preset.toString() },
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "${if (isAdd) "+" else "-"}$preset",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isAdd) {
+                                        if (dark) Color(0xFF7FE0B6) else ElectricEmerald
+                                    } else {
+                                        RoseError
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Live Preview
+                if (amount > 0L) {
+                    val invalid = projectedBalance < 0L
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (invalid) {
+                            RoseError.copy(alpha = 0.14f)
+                        } else if (isAdd) {
+                            ElectricEmerald.copy(alpha = 0.12f)
+                        } else {
+                            AmberGold.copy(alpha = 0.16f)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = if (invalid) {
+                                "Insufficient balance! User only has ${AppConstants.formatCoins(user.coins)} leaves."
+                            } else {
+                                "New Balance Preview: ${AppConstants.formatCoins(user.coins)} → ${AppConstants.formatCoins(projectedBalance)} leaves"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (invalid) RoseError else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = reason,
+                    onValueChange = { reason = it.take(240) },
+                    label = { Text("Reason (sent in user notification)") },
+                    placeholder = { Text(if (isAdd) "e.g. Referral bonus / reward correction" else "e.g. Duplicate claim correction") },
+                    minLines = 2,
+                    maxLines = 3,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("admin_adjust_reason_input"),
+                )
+
+                Text(
+                    text = "User will automatically receive an in-app & push notification about this balance adjustment.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f).height(48.dp)) {
+                        Text("Cancel")
+                    }
+                    Button(
+                        onClick = { onConfirm(amount, isAdd, reason) },
+                        enabled = canSubmit,
+                        colors = ButtonDefaults.buttonColors(containerColor = if (isAdd) ElectricEmerald else RoseError),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f).height(48.dp).testTag("admin_adjust_confirm_btn"),
+                    ) {
+                        Text(
+                            text = if (isAdd) "Add & Notify" else "Deduct & Notify",
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+

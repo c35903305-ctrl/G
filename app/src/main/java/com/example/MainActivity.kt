@@ -86,6 +86,7 @@ import com.example.ui.components.ForceUpdateOverlay
 import com.example.ui.components.MaintenanceOverlay
 import com.example.ui.components.NotificationsSheet
 import com.example.ui.components.SecurityBlockOverlay
+import com.example.ui.screens.ActivitiesScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.GamesScreen
 import com.example.ui.screens.HomeScreen
@@ -96,21 +97,37 @@ import com.example.ui.screens.SupportScreen
 import com.example.ui.screens.WalletScreen
 import com.example.ui.theme.CoinMintTheme
 import com.example.ui.viewmodel.MainViewModel
+import com.example.ui.viewmodel.NotificationDeepLink
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 
 class MainActivity : ComponentActivity() {
+    private val launchIntentState = mutableStateOf<Intent?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        launchIntentState.value = intent
         enableEdgeToEdge()
         setContent {
-            CoinMintRoot()
+            CoinMintRoot(
+                incomingIntent = launchIntentState.value,
+                onIntentConsumed = { launchIntentState.value = null },
+            )
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        launchIntentState.value = intent
     }
 }
 
 @Composable
-private fun CoinMintRoot() {
+private fun CoinMintRoot(
+    incomingIntent: Intent?,
+    onIntentConsumed: () -> Unit,
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
@@ -151,6 +168,35 @@ private fun CoinMintRoot() {
                 }
             }
         }
+    }
+
+    LaunchedEffect(incomingIntent) {
+        val intent = incomingIntent ?: return@LaunchedEffect
+        val screen = intent.getStringExtra(NotificationHelper.EXTRA_TARGET_SCREEN).orEmpty()
+        val targetId = intent.getStringExtra(NotificationHelper.EXTRA_TARGET_ID).orEmpty()
+        val cat = intent.getStringExtra(NotificationHelper.EXTRA_NOTIF_CATEGORY).orEmpty()
+        val title = intent.getStringExtra(NotificationHelper.EXTRA_NOTIF_TITLE).orEmpty()
+        // Also support raw FCM background system notification extras
+        val fcmScreen = intent.getStringExtra("targetScreen").orEmpty()
+        val fcmTargetId = intent.getStringExtra("targetId").orEmpty()
+        val fcmCat = intent.getStringExtra("category").orEmpty()
+        val fcmTitle = intent.getStringExtra("title").orEmpty()
+
+        val finalScreen = screen.ifBlank { fcmScreen }
+        val finalId = targetId.ifBlank { fcmTargetId }
+        val finalCat = cat.ifBlank { fcmCat }
+        val finalTitle = title.ifBlank { fcmTitle }
+        if (finalScreen.isNotBlank() || finalCat.isNotBlank() || finalTitle.isNotBlank()) {
+            vm.setPendingDeepLink(
+                NotificationDeepLink(
+                    targetScreen = finalScreen,
+                    targetId = finalId,
+                    category = finalCat,
+                    title = finalTitle,
+                )
+            )
+        }
+        onIntentConsumed()
     }
 
     LaunchedEffect(Unit) {
@@ -260,7 +306,38 @@ private fun CoinMintRoot() {
     }
 }
 
-private enum class MenuSubScreen { NONE, PROFILE, SUPPORT }
+private enum class MenuSubScreen { NONE, PROFILE, SUPPORT, ACTIVITIES }
+
+private fun resolveNotificationRoute(
+    targetScreen: String,
+    category: String,
+    title: String,
+): String {
+    val cleanScreen = targetScreen.trim().uppercase()
+    if (cleanScreen in setOf("HOME", "EARN", "LEADERBOARD", "WALLET", "ACTIVITIES", "PROFILE", "SUPPORT", "UPDATE")) {
+        return cleanScreen
+    }
+    return when (category.trim().uppercase()) {
+        NotificationCategory.WITHDRAW.name -> "WALLET"
+        NotificationCategory.SUPPORT.name -> "SUPPORT"
+        NotificationCategory.UPDATE.name -> "UPDATE"
+        else -> when {
+            title.contains("adjust", ignoreCase = true) ||
+                title.contains("added", ignoreCase = true) ||
+                title.contains("deducted", ignoreCase = true) ||
+                title.contains("referral", ignoreCase = true) ||
+                title.contains("রেফার", ignoreCase = true) ||
+                title.contains("যোগ", ignoreCase = true) ||
+                title.contains("কেটে", ignoreCase = true) -> "ACTIVITIES"
+            title.contains("withdraw", ignoreCase = true) ||
+                title.contains("উইথড্র", ignoreCase = true) -> "WALLET"
+            title.contains("ticket", ignoreCase = true) ||
+                title.contains("support", ignoreCase = true) ||
+                title.contains("টিকিট", ignoreCase = true) -> "SUPPORT"
+            else -> "HOME"
+        }
+    }
+}
 
 @Composable
 private fun UserAppShell(
@@ -274,10 +351,53 @@ private fun UserAppShell(
     // Tab order: 0 = Home, 1 = Leaderboard, 2 = Earn (CENTER), 3 = Wallet, 4 = Menu
     var currentTab by remember { mutableIntStateOf(0) }
     var menuSubScreen by remember { mutableStateOf(MenuSubScreen.NONE) }
+    var deepLinkTicketId by remember { mutableStateOf<String?>(null) }
     var gamesInitialGame by remember { mutableStateOf<Int?>(null) }
     var showNotifs by remember { mutableStateOf(false) }
     val snackbarHost = remember { SnackbarHostState() }
     val isExpanded = LocalConfiguration.current.screenWidthDp >= 700
+
+    fun navigateForNotification(targetScreen: String, targetId: String, category: String, title: String) {
+        when (resolveNotificationRoute(targetScreen, category, title)) {
+            "HOME" -> {
+                menuSubScreen = MenuSubScreen.NONE
+                currentTab = 0
+            }
+            "LEADERBOARD" -> {
+                menuSubScreen = MenuSubScreen.NONE
+                currentTab = 1
+            }
+            "EARN" -> {
+                menuSubScreen = MenuSubScreen.NONE
+                currentTab = 2
+            }
+            "WALLET" -> {
+                menuSubScreen = MenuSubScreen.NONE
+                currentTab = 3
+            }
+            "ACTIVITIES" -> {
+                currentTab = 4
+                menuSubScreen = MenuSubScreen.ACTIVITIES
+            }
+            "PROFILE" -> {
+                currentTab = 4
+                menuSubScreen = MenuSubScreen.PROFILE
+            }
+            "SUPPORT" -> {
+                currentTab = 4
+                menuSubScreen = MenuSubScreen.SUPPORT
+                deepLinkTicketId = targetId.takeIf { it.isNotBlank() }
+                vm.refreshTickets()
+            }
+            "UPDATE" -> onOpenUpdateUrl()
+        }
+    }
+
+    LaunchedEffect(state.pendingDeepLink) {
+        val dl = state.pendingDeepLink ?: return@LaunchedEffect
+        navigateForNotification(dl.targetScreen, dl.targetId, dl.category, dl.title)
+        vm.consumeDeepLink()
+    }
 
     val navItems = listOf(
         Triple(strings.navHome, Icons.Filled.Home, "nav_home"),
@@ -383,6 +503,14 @@ private fun UserAppShell(
                             },
                             onOpenNotifications = { showNotifs = true },
                             onOpenLeaderboard = { currentTab = 1 },
+                            onOpenActivities = {
+                                currentTab = 4
+                                menuSubScreen = MenuSubScreen.ACTIVITIES
+                            },
+                            onOpenProfile = {
+                                currentTab = 4
+                                menuSubScreen = MenuSubScreen.PROFILE
+                            },
                             onClaimCheckIn = vm::claimDailyCheckIn,
                             onNavigateToGames = { gameIdx ->
                                 gamesInitialGame = if (gameIdx >= 0) gameIdx else null
@@ -433,6 +561,19 @@ private fun UserAppShell(
                                     }
                                 }
                             }
+                            MenuSubScreen.ACTIVITIES -> {
+                                BackHandler { menuSubScreen = MenuSubScreen.NONE }
+                                androidx.compose.foundation.layout.Column(modifier = Modifier.fillMaxSize()) {
+                                    SubScreenTopBar(
+                                        title = if (strings.isBengali) "কার্যক্রম" else "Activities",
+                                        onBack = { menuSubScreen = MenuSubScreen.NONE },
+                                        backTag = "activities_back_to_menu",
+                                    )
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        ActivitiesScreen(state = state)
+                                    }
+                                }
+                            }
                             MenuSubScreen.SUPPORT -> {
                                 BackHandler { menuSubScreen = MenuSubScreen.NONE }
                                 androidx.compose.foundation.layout.Column(modifier = Modifier.fillMaxSize()) {
@@ -444,10 +585,13 @@ private fun UserAppShell(
                                     Box(modifier = Modifier.weight(1f)) {
                                         SupportScreen(
                                             state = state,
+                                            initialTicketId = deepLinkTicketId,
+                                            onClearInitialTicketId = { deepLinkTicketId = null },
                                             onRefreshTickets = vm::refreshTickets,
                                             onCreateTicket = vm::createTicket,
                                             onOpenTicket = vm::loadTicketMessages,
                                             onReplyTicket = vm::replyTicket,
+                                            onCloseTicket = vm::closeTicket,
                                         )
                                     }
                                 }
@@ -455,6 +599,7 @@ private fun UserAppShell(
                             MenuSubScreen.NONE -> MenuScreen(
                                 state = state,
                                 onOpenProfile = { menuSubScreen = MenuSubScreen.PROFILE },
+                                onOpenActivities = { menuSubScreen = MenuSubScreen.ACTIVITIES },
                                 onOpenSupport = { menuSubScreen = MenuSubScreen.SUPPORT },
                                 onOpenLeaderboard = { currentTab = 1 },
                                 onOpenWallet = { currentTab = 3 },
@@ -476,28 +621,12 @@ private fun UserAppShell(
             onNotificationClick = { item ->
                 vm.markNotificationRead(item)
                 showNotifs = false
-                when (item.category) {
-                    NotificationCategory.WITHDRAW.name -> {
-                        menuSubScreen = MenuSubScreen.NONE
-                        currentTab = 3
-                    }
-                    NotificationCategory.SUPPORT.name -> {
-                        currentTab = 4
-                        menuSubScreen = MenuSubScreen.SUPPORT
-                    }
-                    NotificationCategory.UPDATE.name -> onOpenUpdateUrl()
-                    else -> {
-                        if (item.title.contains("referral", ignoreCase = true) ||
-                            item.title.contains("রেফার", ignoreCase = true)
-                        ) {
-                            currentTab = 4
-                            menuSubScreen = MenuSubScreen.PROFILE
-                        } else {
-                            menuSubScreen = MenuSubScreen.NONE
-                            currentTab = 2
-                        }
-                    }
-                }
+                navigateForNotification(
+                    targetScreen = item.targetScreen,
+                    targetId = item.targetId,
+                    category = item.category,
+                    title = item.title,
+                )
             },
             onMarkAllRead = vm::markAllNotificationsRead,
             onDismiss = { showNotifs = false },

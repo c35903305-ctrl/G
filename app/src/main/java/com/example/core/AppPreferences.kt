@@ -98,17 +98,46 @@ class AppPreferences(context: Context) {
     }
 
     fun getShownPushIds(): Set<String> {
-        return prefs.getStringSet(KEY_SHOWN_PUSH_IDS, emptySet())?.toSet() ?: emptySet()
+        val raw = prefs.getStringSet(KEY_SHOWN_PUSH_IDS, emptySet()).orEmpty()
+        return raw.map { NotificationHelper.normalizeKey(it) }.toSet()
+    }
+
+    fun hasShownPushId(rawId: String): Boolean {
+        val key = NotificationHelper.normalizeKey(rawId)
+        return getShownPushIds().contains(key)
+    }
+
+    /**
+     * Atomically marks [rawId] as shown and returns true if this caller is the FIRST
+     * to claim it (false if already shown by FCM, realtime listener, or WorkManager).
+     */
+    fun tryMarkPushShown(rawId: String): Boolean = synchronized(pushLock) {
+        val key = NotificationHelper.normalizeKey(rawId)
+        val existing = getShownPushIds().toMutableSet()
+        if (existing.contains(key)) return false
+        existing.add(key)
+        prefs.edit().putStringSet(KEY_SHOWN_PUSH_IDS, existing.toList().takeLast(250).toSet()).commit()
+        true
     }
 
     fun addShownPushIds(ids: Collection<String>) {
         if (ids.isEmpty()) return
-        val next = getShownPushIds().toMutableSet()
-        next.addAll(ids)
-        prefs.edit().putStringSet(KEY_SHOWN_PUSH_IDS, next.take(250).toSet()).apply()
+        synchronized(pushLock) {
+            val next = getShownPushIds().toMutableSet()
+            ids.forEach { next.add(NotificationHelper.normalizeKey(it)) }
+            prefs.edit().putStringSet(KEY_SHOWN_PUSH_IDS, next.toList().takeLast(250).toSet()).apply()
+        }
+    }
+
+    fun isPushBaselineSeeded(scope: String): Boolean =
+        prefs.getBoolean("${KEY_PUSH_SEEDED_PREFIX}$scope", false)
+
+    fun setPushBaselineSeeded(scope: String, seeded: Boolean = true) {
+        prefs.edit().putBoolean("${KEY_PUSH_SEEDED_PREFIX}$scope", seeded).apply()
     }
 
     companion object {
+        private val pushLock = Any()
         private const val KEY_THEME = "theme_mode"
         private const val KEY_LANG = "app_language"
         private const val KEY_READ_GLOBAL_NOTIFS = "read_global_notifs"
@@ -119,5 +148,6 @@ class AppPreferences(context: Context) {
         private const val KEY_SAVED_ACC_PREFIX = "saved_acc_"
         private const val KEY_PUSH_ENABLED = "push_enabled"
         private const val KEY_SHOWN_PUSH_IDS = "shown_push_ids"
+        private const val KEY_PUSH_SEEDED_PREFIX = "push_seeded_"
     }
 }

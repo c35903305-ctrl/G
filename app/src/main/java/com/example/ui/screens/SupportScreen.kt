@@ -27,14 +27,18 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SupportAgent
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,6 +66,7 @@ import com.example.ui.components.GlassCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.ShadowDropdownSelector
 import com.example.ui.components.SoftTextField
+import com.example.ui.components.SupportShimmerList
 import com.example.ui.components.TicketStatusBadge
 import com.example.ui.components.isAppDarkTheme
 import com.example.ui.theme.AmberGold
@@ -71,14 +76,27 @@ import com.example.ui.viewmodel.MainUiState
 @Composable
 fun SupportScreen(
     state: MainUiState,
+    initialTicketId: String? = null,
+    onClearInitialTicketId: () -> Unit = {},
     onRefreshTickets: () -> Unit,
     onCreateTicket: (TicketCategory, String, String, () -> Unit) -> Unit,
     onOpenTicket: (String) -> Unit,
     onReplyTicket: (SupportTicket, String, () -> Unit) -> Unit,
+    onCloseTicket: (SupportTicket, () -> Unit) -> Unit,
 ) {
     val strings = LocalStrings.current
     var showCreateDialog by remember { mutableStateOf(false) }
     var activeTicketId by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(initialTicketId, state.tickets) {
+        val targetId = initialTicketId ?: return@LaunchedEffect
+        val match = state.tickets.firstOrNull { it.id == targetId }
+        if (match != null) {
+            activeTicketId = match.id
+            onOpenTicket(match.id)
+            onClearInitialTicketId()
+        }
+    }
 
     val activeTicket = activeTicketId?.let { id -> state.tickets.firstOrNull { it.id == id } }
 
@@ -92,6 +110,9 @@ fun SupportScreen(
             onBack = { activeTicketId = null },
             onRefresh = { onOpenTicket(activeTicket.id) },
             onSendReply = { body, onSent -> onReplyTicket(activeTicket, body, onSent) },
+            onCloseTicket = {
+                onCloseTicket(activeTicket) { activeTicketId = null }
+            },
         )
         return
     }
@@ -161,12 +182,7 @@ fun SupportScreen(
 
         if (state.isLoadingTickets) {
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
-                    horizontalArrangement = Arrangement.Center,
-                ) {
-                    CircularProgressIndicator()
-                }
+                SupportShimmerList()
             }
         } else if (state.tickets.isEmpty()) {
             item {
@@ -253,10 +269,12 @@ private fun TicketChatboxScreen(
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onSendReply: (String, () -> Unit) -> Unit,
+    onCloseTicket: () -> Unit,
 ) {
     val strings = LocalStrings.current
     val dark = isAppDarkTheme()
     var replyText by remember { mutableStateOf("") }
+    var showCloseConfirm by remember { mutableStateOf(false) }
     val isClosed = ticket.status == TicketStatus.CLOSED.name
     val listState = rememberLazyListState()
 
@@ -264,6 +282,42 @@ private fun TicketChatboxScreen(
         if (messages.isNotEmpty()) {
             listState.animateScrollToItem(messages.lastIndex)
         }
+    }
+
+    if (showCloseConfirm) {
+        AlertDialog(
+            onDismissRequest = { showCloseConfirm = false },
+            title = {
+                Text(if (strings.isBengali) "টিকিট ক্লোজ করবেন?" else "Close Ticket?")
+            },
+            text = {
+                Text(
+                    if (strings.isBengali) {
+                        "আপনি কি নিশ্চিত যে এই সাপোর্ট টিকিটটি ক্লোজ করতে চান?"
+                    } else {
+                        "Are you sure you want to close this support ticket? You won't be able to send more replies unless an admin reopens it."
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showCloseConfirm = false
+                        onCloseTicket()
+                    },
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("ticket_close_confirm_btn"),
+                ) {
+                    Text(if (strings.isBengali) "ক্লোজ করুন" else "Close Ticket")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCloseConfirm = false }) {
+                    Text(if (strings.isBengali) "বাতিল" else "Cancel")
+                }
+            },
+        )
     }
 
     Column(
@@ -297,6 +351,20 @@ private fun TicketChatboxScreen(
                     )
                     Spacer(Modifier.height(2.dp))
                     TicketStatusBadge(ticket.status)
+                }
+                if (!isClosed) {
+                    OutlinedButton(
+                        onClick = { showCloseConfirm = true },
+                        enabled = !isBusy,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        modifier = Modifier.height(48.dp).testTag("user_ticket_close_btn"),
+                    ) {
+                        Text(
+                            text = if (strings.isBengali) "ক্লোজ" else "Close",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
                 }
                 IconButton(onClick = onRefresh, modifier = Modifier.testTag("chatbox_refresh_btn")) {
                     Icon(Icons.Filled.Refresh, contentDescription = strings.refresh)

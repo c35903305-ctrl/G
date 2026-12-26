@@ -39,7 +39,7 @@ enum class NotificationCategory(val labelEn: String, val labelBn: String) {
 
 enum class TicketCategory(val labelEn: String, val labelBn: String) {
     WITHDRAW("Withdraw", "উইথড্র"),
-    TASK("Games / Coins", "গেম / কয়েন"),
+    TASK("Games / Leaves", "গেম / পাতা"),
     ACCOUNT("Account", "অ্যাকাউন্ট"),
     BUG("Bug Report", "বাগ রিপোর্ট"),
     OTHER("Other", "অন্যান্য"),
@@ -98,7 +98,7 @@ data class WithdrawOption(
 data class AppConfig(
     @DocumentId val id: String = "public",
     val appName: String = "Leaf Rewards",
-    val notice: String = "Play daily games fairly. Complete rewarded ads to earn coins!",
+    val notice: String = "Play daily games fairly. Complete rewarded ads to earn leaves!",
     val maintenance: Boolean = false,
     val maintenanceMessage: String = "We are upgrading our servers. Please check back soon.",
     val minRequiredVersionCode: Long = 1L,
@@ -123,6 +123,8 @@ data class AppConfig(
     val spinDailyLimit: Long = 10L,
     val cooldownSeconds: Long = 25L,
     val minWithdrawCoins: Long = 1000L,
+    val firstWithdrawMinCoins: Long = 500L,
+    val subsequentWithdrawMinCoins: Long = 1000L,
     val maxWithdrawPerDay: Long = 3L,
     val withdrawOptions: List<WithdrawOption> = WithdrawOption.defaults(),
     val adNetwork: String = AdNetworkType.TEST.name,
@@ -162,6 +164,8 @@ data class AppConfig(
         "spinDailyLimit" to spinDailyLimit.coerceIn(1L, 500L),
         "cooldownSeconds" to cooldownSeconds.coerceIn(0L, 3600L),
         "minWithdrawCoins" to minWithdrawCoins.coerceIn(10L, 1000000L),
+        "firstWithdrawMinCoins" to firstWithdrawMinCoins.coerceIn(10L, 1000000L),
+        "subsequentWithdrawMinCoins" to subsequentWithdrawMinCoins.coerceIn(10L, 1000000L),
         "maxWithdrawPerDay" to maxWithdrawPerDay.coerceIn(1L, 20L),
         "withdrawOptions" to withdrawOptions.ifEmpty { WithdrawOption.defaults() }.take(20).map { it.toMap() },
         "adNetwork" to (AdNetworkType.entries.firstOrNull { it.name == adNetwork }?.name ?: AdNetworkType.TEST.name),
@@ -215,6 +219,8 @@ data class AppConfig(
                 spinDailyLimit = (raw["spinDailyLimit"] as? Number)?.toLong() ?: 10L,
                 cooldownSeconds = (raw["cooldownSeconds"] as? Number)?.toLong() ?: 25L,
                 minWithdrawCoins = (raw["minWithdrawCoins"] as? Number)?.toLong() ?: 1000L,
+                firstWithdrawMinCoins = ((raw["firstWithdrawMinCoins"] as? Number)?.toLong() ?: 500L).coerceIn(10L, 1000000L),
+                subsequentWithdrawMinCoins = ((raw["subsequentWithdrawMinCoins"] as? Number)?.toLong() ?: 1000L).coerceIn(10L, 1000000L),
                 maxWithdrawPerDay = ((raw["maxWithdrawPerDay"] as? Number)?.toLong() ?: 3L).coerceIn(1L, 20L),
                 withdrawOptions = parsedOpts,
                 adNetwork = raw["adNetwork"] as? String ?: AdNetworkType.TEST.name,
@@ -256,6 +262,7 @@ data class UserProfile(
     val earnedMonth: String = "",
     val withdrawToday: Long = 0L,
     val withdrawTodayDate: String = "",
+    val withdrawCount: Long = 0L,
     val fcmToken: String = "",
     val savedAccounts: Map<String, String> = emptyMap(),
     val banned: Boolean = false,
@@ -319,12 +326,27 @@ data class WithdrawRequest(
 
 @Keep
 @IgnoreExtraProperties
+data class BalanceLog(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val type: String = "ADD",
+    val amount: Long = 0L,
+    val balanceBefore: Long = 0L,
+    val balanceAfter: Long = 0L,
+    val reason: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
 data class NotificationItem(
     @DocumentId val id: String = "",
     val title: String = "",
     val body: String = "",
     val category: String = NotificationCategory.GENERAL.name,
     val read: Boolean = false,
+    val targetScreen: String = "",
+    val targetId: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @get:com.google.firebase.firestore.Exclude val globalSource: Boolean = false,
 )

@@ -14,6 +14,7 @@ object AppConstants {
     const val CONFIG_DOC_ID = "public"
     const val USERS_COLLECTION = "users"
     const val TASK_LOGS_SUBCOLLECTION = "taskLogs"
+    const val BALANCE_LOGS_SUBCOLLECTION = "balanceLogs"
     const val NOTIFICATIONS_SUBCOLLECTION = "notifications"
     const val GLOBAL_NOTIF_COLLECTION = "globalNotifications"
     const val OWNER_NOTIF_COLLECTION = "ownerNotifications"

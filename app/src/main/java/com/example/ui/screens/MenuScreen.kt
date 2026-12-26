@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Security
@@ -44,9 +45,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.AppConstants
 import com.example.core.AppLanguage
+import com.example.core.LeafLevels
 import com.example.core.LocalStrings
 import com.example.core.ThemeMode
 import com.example.ui.components.GlassCard
+import com.example.ui.components.LeafLevelChip
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.ShadowDropdownSelector
 import com.example.ui.components.StatusChip
@@ -61,6 +64,7 @@ import com.example.ui.viewmodel.MainUiState
 fun MenuScreen(
     state: MainUiState,
     onOpenProfile: () -> Unit,
+    onOpenActivities: () -> Unit,
     onOpenSupport: () -> Unit,
     onOpenLeaderboard: () -> Unit,
     onOpenWallet: () -> Unit,
@@ -73,6 +77,7 @@ fun MenuScreen(
     val dark = isAppDarkTheme()
     val user = state.user
     val hasOpenTicket = state.tickets.any { it.status == "OPEN" || it.status == "REPLIED" }
+    val levelProgress = LeafLevels.resolve(user?.totalEarned ?: 0L)
 
     Column(
         modifier = Modifier
@@ -135,6 +140,8 @@ fun MenuScreen(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary,
                     )
+                    Spacer(Modifier.height(6.dp))
+                    LeafLevelChip(progress = levelProgress, isBengali = strings.isBengali)
                 }
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
@@ -149,9 +156,18 @@ fun MenuScreen(
             icon = Icons.Filled.Person,
             tint = ElectricEmerald,
             title = strings.profileTitle,
-            subtitle = if (strings.isBengali) "নাম, রেফারেল ও সিকিউরিটি সেটিংস" else "Name, referrals & security settings",
+            subtitle = if (strings.isBengali) "নাম, রেফারেল, লেভেল ও সিকিউরিটি" else "Name, referrals, levels & security",
             onClick = onOpenProfile,
             testTag = "menu_item_profile",
+        )
+
+        MenuLinkCard(
+            icon = Icons.Filled.History,
+            tint = CyberCyan,
+            title = if (strings.isBengali) "কার্যক্রম (Activities)" else "Activities",
+            subtitle = if (strings.isBengali) "আয়, অ্যাডজাস্টমেন্ট, উইথড্র ও রেফারেল" else "Earnings, adjustments, withdrawals & referrals",
+            onClick = onOpenActivities,
+            testTag = "menu_item_activities",
         )
 
         MenuLinkCard(

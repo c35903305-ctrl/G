@@ -8,10 +8,12 @@ import com.example.core.ProfitCalculator
 import com.example.core.ServerTimeProvider
 import com.example.core.handleFirestoreError
 import com.example.data.model.AppConfig
+import com.example.data.model.BalanceLog
 import com.example.data.model.LeaderboardEntry
 import com.example.data.model.NotificationCategory
 import com.example.data.model.NotificationItem
 import com.example.data.model.RecentPayout
+import com.example.data.model.ReferralReward
 import com.example.data.model.SupportTicket
 import com.example.data.model.TaskLog
 import com.example.data.model.TaskType
@@ -166,7 +168,7 @@ class FirestoreRepository(context: Context) {
         awaitClose { reg.remove() }
     }
 
-    fun observeUserTaskLogs(uid: String, limitCount: Long = 20L): Flow<List<TaskLog>> = callbackFlow {
+    fun observeUserTaskLogs(uid: String, limitCount: Long = 250L): Flow<List<TaskLog>> = callbackFlow {
         val reg = userRef(uid).collection(AppConstants.TASK_LOGS_SUBCOLLECTION)
             .orderBy("createdAt", Query.Direction.DESCENDING)
             .limit(limitCount)
@@ -177,6 +179,40 @@ class FirestoreRepository(context: Context) {
                     return@addSnapshotListener
                 }
                 val list = snap?.documents?.mapNotNull { it.toObject(TaskLog::class.java) }.orEmpty()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    fun observeBalanceLogs(uid: String, limitCount: Long = 60L): Flow<List<BalanceLog>> = callbackFlow {
+        val reg = userRef(uid).collection(AppConstants.BALANCE_LOGS_SUBCOLLECTION)
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(limitCount)
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    handleFirestoreError(error, OperationType.LIST, "${AppConstants.USERS_COLLECTION}/$uid/balanceLogs")
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.mapNotNull { it.toObject(BalanceLog::class.java) }.orEmpty()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    fun observeMyReferralRewards(uid: String, limitCount: Long = 60L): Flow<List<ReferralReward>> = callbackFlow {
+        val reg = db.collection(AppConstants.REFERRAL_REWARDS_COLLECTION)
+            .whereEqualTo("referrerUid", uid)
+            .limit(limitCount)
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    handleFirestoreError(error, OperationType.LIST, AppConstants.REFERRAL_REWARDS_COLLECTION)
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.mapNotNull { it.toObject(ReferralReward::class.java) }
+                    .orEmpty()
+                    .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
                 trySend(list)
             }
         awaitClose { reg.remove() }
@@ -259,6 +295,8 @@ class FirestoreRepository(context: Context) {
             body = getString("body").orEmpty(),
             category = getString("category") ?: NotificationCategory.GENERAL.name,
             read = getBoolean("read") ?: false,
+            targetScreen = getString("targetScreen").orEmpty(),
+            targetId = getString("targetId").orEmpty(),
             createdAt = getTimestamp("createdAt"),
             globalSource = globalSource,
         )
@@ -278,7 +316,13 @@ class FirestoreRepository(context: Context) {
             .await()
     }
 
-    suspend fun sendGlobalNotification(title: String, body: String, category: NotificationCategory): Result<Unit> = runCatchingFirestore {
+    suspend fun sendGlobalNotification(
+        title: String,
+        body: String,
+        category: NotificationCategory,
+        targetScreen: String = "",
+        targetId: String = "",
+    ): Result<Unit> = runCatchingFirestore {
         val id = "g_${System.currentTimeMillis()}"
         val payload = hashMapOf<String, Any>(
             "title" to title.trim().take(100),
@@ -287,10 +331,19 @@ class FirestoreRepository(context: Context) {
             "read" to false,
             "createdAt" to FieldValue.serverTimestamp(),
         )
+        if (targetScreen.isNotBlank()) payload["targetScreen"] = targetScreen.trim().take(40)
+        if (targetId.isNotBlank()) payload["targetId"] = targetId.trim().take(128)
         db.collection(AppConstants.GLOBAL_NOTIF_COLLECTION).document(id).set(payload).await()
     }
 
-    suspend fun sendUserNotification(targetUid: String, title: String, body: String, category: NotificationCategory): Result<Unit> = runCatchingFirestore {
+    suspend fun sendUserNotification(
+        targetUid: String,
+        title: String,
+        body: String,
+        category: NotificationCategory,
+        targetScreen: String = "",
+        targetId: String = "",
+    ): Result<Unit> = runCatchingFirestore {
         val id = "n_${System.currentTimeMillis()}"
         val payload = hashMapOf<String, Any>(
             "title" to title.trim().take(100),
@@ -299,6 +352,8 @@ class FirestoreRepository(context: Context) {
             "read" to false,
             "createdAt" to FieldValue.serverTimestamp(),
         )
+        if (targetScreen.isNotBlank()) payload["targetScreen"] = targetScreen.trim().take(40)
+        if (targetId.isNotBlank()) payload["targetId"] = targetId.trim().take(128)
         userRef(targetUid).collection(AppConstants.NOTIFICATIONS_SUBCOLLECTION).document(id).set(payload).await()
     }
 
@@ -452,9 +507,10 @@ class FirestoreRepository(context: Context) {
             val label = if (signupCount > 0L) "Referral bonus & commission" else "Referral commission"
             sendUserNotification(
                 targetUid = uid,
-                title = "+$totalCoins Coins from Referrals!",
-                body = "$label of $totalCoins coins has been credited to your balance.",
+                title = "+$totalCoins Leaves from Referrals!",
+                body = "$label of $totalCoins leaves has been credited to your balance.",
                 category = NotificationCategory.GENERAL,
+                targetScreen = "ACTIVITIES",
             )
         }
         totalCoins
@@ -794,8 +850,7 @@ class FirestoreRepository(context: Context) {
         require(AppConstants.isValidWithdrawAddress(option.currency, option.network, cleanAccount)) {
             "Invalid account/wallet address for ${option.label} (${option.network})"
         }
-        val minAllowed = maxOf(option.minCoins, 10L)
-        require(coins >= minAllowed) { "Minimum withdraw is $minAllowed coins" }
+        require(coins >= 10L) { "Minimum withdraw is 10 leaves" }
 
         if (com.example.data.remote.BackendApiClient.isConfigured()) {
             com.example.data.remote.BackendApiClient.post(
@@ -826,12 +881,18 @@ class FirestoreRepository(context: Context) {
             val snap = tx.get(uRef)
             val user = snap.toObject(UserProfile::class.java) ?: error("Profile not found")
             if (user.banned) error("Account is suspended")
+            val effectiveMin = (if (user.withdrawCount == 0L) config.firstWithdrawMinCoins else config.subsequentWithdrawMinCoins)
+                .coerceAtLeast(10L)
+            if (coins < effectiveMin) {
+                error("Minimum withdraw is $effectiveMin leaves")
+            }
             if (user.coins < coins) error("Insufficient balance")
             val usedToday = user.withdrawsUsedToday(today)
             if (usedToday >= maxPerDay) {
                 error("Daily withdraw limit reached ($usedToday/$maxPerDay). Try again tomorrow.")
             }
             val nextWithdrawToday = if (user.withdrawTodayDate == today) usedToday + 1L else 1L
+            val nextWithdrawCount = (user.withdrawCount + 1L).coerceAtLeast(1L)
             userNameForAlert = user.displayName
 
             val nextSaved = user.savedAccounts.toMutableMap().apply {
@@ -845,6 +906,7 @@ class FirestoreRepository(context: Context) {
                     "savedAccounts" to nextSaved,
                     "withdrawToday" to nextWithdrawToday,
                     "withdrawTodayDate" to today,
+                    "withdrawCount" to nextWithdrawCount,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 ),
             )
@@ -870,7 +932,7 @@ class FirestoreRepository(context: Context) {
         }.await()
 
         createOwnerAlert(
-            title = "New Withdraw: ${option.label} ($coins coins)",
+            title = "New Withdraw: ${option.label} ($coins leaves)",
             body = "$userNameForAlert requested $fiatAmount ${option.currency} via ${option.network}.",
             category = NotificationCategory.WITHDRAW,
         )
@@ -1020,6 +1082,20 @@ class FirestoreRepository(context: Context) {
         )
     }
 
+    suspend fun closeTicketAsUser(ticket: SupportTicket): Result<Unit> = runCatchingFirestore {
+        db.collection(AppConstants.TICKETS_COLLECTION).document(ticket.id).update(
+            mapOf(
+                "status" to TicketStatus.CLOSED.name,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+        ).await()
+        createOwnerAlert(
+            title = "Ticket Closed by User: ${ticket.subject}",
+            body = "${ticket.userName.ifBlank { "Player" }} closed this support ticket.",
+            category = NotificationCategory.SUPPORT,
+        )
+    }
+
     suspend fun replyTicketAsAdmin(ticket: SupportTicket, body: String, closeAfter: Boolean = false): Result<Unit> = runCatchingFirestore {
         val clean = body.trim().take(800)
         require(clean.isNotEmpty()) { "Reply cannot be empty" }
@@ -1117,14 +1193,23 @@ class FirestoreRepository(context: Context) {
         request: WithdrawRequest,
         approve: Boolean,
         ownerNote: String,
+        refundOnReject: Boolean = true,
     ): Result<Unit> = runCatchingFirestore {
         val reqRef = db.collection(AppConstants.WITHDRAW_COLLECTION).document(request.id)
         val uRef = userRef(request.userId)
         val nextStatus = if (approve) WithdrawStatus.APPROVED.name else WithdrawStatus.REJECTED.name
-        val cleanNote = ownerNote.trim().take(300)
+        val cleanNote = ownerNote.trim().take(260)
+        val storedNote = if (!approve && !refundOnReject) {
+            if (cleanNote.isNotBlank()) "No refund • $cleanNote" else "No refund"
+        } else {
+            cleanNote
+        }.take(300)
 
         db.runTransaction { tx ->
+            // STRICTLY execute ALL reads BEFORE any writes in Firestore transactions
             val reqSnap = tx.get(reqRef)
+            val uSnap = if (!approve && refundOnReject) tx.get(uRef) else null
+
             val current = reqSnap.toObject(WithdrawRequest::class.java) ?: error("Request not found")
             if (current.status != WithdrawStatus.PENDING.name) error("Already processed")
 
@@ -1132,13 +1217,12 @@ class FirestoreRepository(context: Context) {
                 reqRef,
                 mapOf(
                     "status" to nextStatus,
-                    "ownerNote" to cleanNote,
+                    "ownerNote" to storedNote,
                     "processedAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 ),
             )
-            if (!approve) {
-                val uSnap = tx.get(uRef)
+            if (!approve && refundOnReject && uSnap != null) {
                 val user = uSnap.toObject(UserProfile::class.java)
                 if (user != null) {
                     tx.update(
@@ -1152,15 +1236,18 @@ class FirestoreRepository(context: Context) {
             }
         }.await()
 
-        val msg = if (approve) {
-            "Your ${request.method} (${request.network}) withdrawal of ${request.coins} coins was approved! ${cleanNote.ifBlank { "" }}"
-        } else {
-            "Your ${request.method} withdrawal of ${request.coins} coins was rejected & refunded. ${cleanNote.ifBlank { "" }}"
+        val (notifTitle, notifBody) = when {
+            approve -> "Withdraw Approved" to
+                "Your ${request.method} (${request.network}) withdrawal of ${request.coins} leaves was approved! $cleanNote".trim()
+            refundOnReject -> "Withdraw Rejected & Refunded" to
+                "Your ${request.method} withdrawal of ${request.coins} leaves was rejected and refunded to your balance. $cleanNote".trim()
+            else -> "Withdraw Rejected" to
+                "Your ${request.method} withdrawal of ${request.coins} leaves was rejected without refund. $cleanNote".trim()
         }
         sendUserNotification(
             targetUid = request.userId,
-            title = if (approve) "Withdraw Approved" else "Withdraw Rejected & Refunded",
-            body = msg.trim(),
+            title = notifTitle,
+            body = notifBody,
             category = NotificationCategory.WITHDRAW,
         )
     }

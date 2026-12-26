@@ -65,7 +65,15 @@ object BackendApiClient {
         }
     }
 
-    suspend fun notifyUser(targetUid: String, title: String, body: String, category: String, notifId: String = "") {
+    suspend fun notifyUser(
+        targetUid: String,
+        title: String,
+        body: String,
+        category: String,
+        notifId: String = "",
+        targetScreen: String = "",
+        targetId: String = "",
+    ) {
         if (!isConfigured() || targetUid.isBlank()) return
         runCatching {
             post(
@@ -75,12 +83,21 @@ object BackendApiClient {
                     .put("title", title.take(100))
                     .put("body", body.take(600))
                     .put("category", category.uppercase())
-                    .put("notifId", notifId),
+                    .put("notifId", notifId)
+                    .put("targetScreen", targetScreen.take(40))
+                    .put("targetId", targetId.take(128)),
             )
         }
     }
 
-    suspend fun notifyGlobal(title: String, body: String, category: String, notifId: String = "") {
+    suspend fun notifyGlobal(
+        title: String,
+        body: String,
+        category: String,
+        notifId: String = "",
+        targetScreen: String = "",
+        targetId: String = "",
+    ) {
         if (!isConfigured()) return
         runCatching {
             post(
@@ -89,7 +106,9 @@ object BackendApiClient {
                     .put("title", title.take(100))
                     .put("body", body.take(600))
                     .put("category", category.uppercase())
-                    .put("notifId", notifId),
+                    .put("notifId", notifId)
+                    .put("targetScreen", targetScreen.take(40))
+                    .put("targetId", targetId.take(128)),
             )
         }
     }

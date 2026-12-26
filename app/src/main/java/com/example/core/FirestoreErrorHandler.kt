@@ -78,7 +78,7 @@ fun Throwable.toUserFriendlyMessage(fallback: String = "একটি সমস�
         FirebaseFirestoreException.Code.UNAVAILABLE ->
             "ইন্টারনেট বা সার্ভার সাময়িকভাবে বন্ধ আছে।"
         FirebaseFirestoreException.Code.ALREADY_EXISTS ->
-            "এই টাস্কটির কয়েন আগেই সংগ্রহ করা হয়েছে।"
+            "এই টাস্কটির পাতা আগেই সংগ্রহ করা হয়েছে।"
         else -> message?.takeIf { it.isNotBlank() } ?: fallback
     }
 }

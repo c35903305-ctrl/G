@@ -1,0 +1,519 @@
+package com.example.admin
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SupportAgent
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.core.AppConstants
+import com.example.core.LeafLevels
+import com.example.core.ServerTimeProvider
+import com.example.data.model.SupportTicket
+import com.example.data.model.TaskType
+import com.example.data.model.UserProfile
+import com.example.ui.components.CoinPill
+import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.GlassCard
+import com.example.ui.components.LeafLevelBadge
+import com.example.ui.components.StatusChip
+import com.example.ui.components.TicketStatusBadge
+import com.example.ui.components.WithdrawStatusBadge
+import com.example.ui.theme.AmberGold
+import com.example.ui.theme.CyberCyan
+import com.example.ui.theme.ElectricEmerald
+import com.example.ui.theme.RoseError
+import java.util.Locale
+
+@Composable
+fun AdminUserDetailScreen(
+    user: UserProfile,
+    detail: UserDetailBundle?,
+    isBusy: Boolean,
+    onBack: () -> Unit,
+    onRefresh: () -> Unit,
+    onAdjustBalance: () -> Unit,
+    onNotify: () -> Unit,
+    onClearRisk: () -> Unit,
+    onBanToggle: (Boolean) -> Unit,
+    onOpenTicket: (SupportTicket) -> Unit,
+) {
+    BackHandler { onBack() }
+    val context = LocalContext.current
+    val todayUtc = ServerTimeProvider.todayUtcIso()
+    val levelProg = LeafLevels.resolve(user.totalEarned)
+    val historyTabs = listOf("Tasks", "Adjustments", "Withdraws", "Tickets")
+    var selectedHistoryTab by remember { mutableIntStateOf(0) }
+
+    val matchingDetail = detail?.takeIf { it.uid == user.id }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Top Header Bar
+        Surface(
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+            shadowElevation = 5.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onBack, modifier = Modifier.testTag("admin_user_detail_back_btn")) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = user.displayName.ifBlank { "Player" },
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "User Details & Moderation",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(onClick = onRefresh, modifier = Modifier.testTag("admin_user_detail_refresh_btn")) {
+                    Icon(Icons.Filled.Refresh, contentDescription = "Refresh user details")
+                }
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Identity & Leaf Level Card
+            item {
+                GlassCard(
+                    elevation = 8.dp,
+                    accentBorder = if (user.banned) RoseError else levelProg.current.primaryColor,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        LeafLevelBadge(level = levelProg.current, size = 62.dp)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = user.displayName.ifBlank { "Player" },
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = user.email.ifBlank { "No email" },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Lv ${levelProg.current.level} • ${levelProg.current.nameEn} (${levelProg.current.nameBn})",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = levelProg.current.primaryColor,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    LinearProgressIndicator(
+                        progress = { levelProg.progress.coerceIn(0f, 1f) },
+                        color = levelProg.current.primaryColor,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth().height(7.dp).clip(CircleShape),
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = if (levelProg.isMax) {
+                            "MAX LEVEL REACHED (${AppConstants.formatCoins(user.totalEarned)} total leaves)"
+                        } else {
+                            "${AppConstants.formatCoins(levelProg.leavesToNext)} leaves to Lv ${levelProg.next?.level}"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "UID: ${user.id}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("User UID", user.id))
+                                Toast.makeText(context, "UID copied", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.testTag("admin_user_copy_uid_btn"),
+                        ) {
+                            Icon(Icons.Filled.ContentCopy, contentDescription = "Copy UID", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StatusChip(
+                            text = if (user.banned) "Suspended" else "Active",
+                            color = if (user.banned) RoseError else ElectricEmerald,
+                        )
+                        if (user.riskFlag) {
+                            StatusChip(text = "Risk Flagged", color = AmberGold)
+                        }
+                        StatusChip(
+                            text = if (user.fcmToken.isNotBlank()) "Push Ready" else "No Push Token",
+                            color = if (user.fcmToken.isNotBlank()) CyberCyan else Color.Gray,
+                        )
+                    }
+                }
+            }
+
+            // Core Financial & Growth Stats
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    DetailMiniStat("Current Balance", AppConstants.formatCoins(user.coins), ElectricEmerald, Modifier.weight(1f))
+                    DetailMiniStat("Total Earned", AppConstants.formatCoins(user.totalEarned), AmberGold, Modifier.weight(1f))
+                }
+            }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    DetailMiniStat("Monthly Earned", AppConstants.formatCoins(user.monthlyEarned), CyberCyan, Modifier.weight(1f))
+                    DetailMiniStat("Referral Income", "${AppConstants.formatCoins(user.referralIncome)} (${user.referralCount})", MaterialTheme.colorScheme.primary, Modifier.weight(1f))
+                }
+            }
+
+            // Profile Metadata & Daily Tasks Card
+            item {
+                GlassCard(elevation = 6.dp) {
+                    Text("Account Profile", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(8.dp))
+                    DetailInfoRow("Referral Code", user.referralCode.ifBlank { "—" })
+                    DetailInfoRow("Referred By", user.referredBy.ifBlank { "None" })
+                    DetailInfoRow("Streak Days", "${user.streakDays} days")
+                    DetailInfoRow("Withdraws Done", "${user.withdrawCount} total")
+                    DetailInfoRow("Withdraws Today", "${user.withdrawsUsedToday(todayUtc)}")
+                    DetailInfoRow("Joined", AppConstants.formatDateFull(user.createdAt?.toDate()))
+                    DetailInfoRow("Last Task", user.lastTaskAt?.toDate()?.let { AppConstants.formatDateTime(it) } ?: "Never")
+                    DetailInfoRow("Last Check-In", user.lastCheckInAt?.toDate()?.let { AppConstants.formatDateTime(it) } ?: "Never")
+                    Spacer(Modifier.height(8.dp))
+                    Text("Today's Task Usage ($todayUtc)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.height(4.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Captcha: ${user.usedTodayFor(TaskType.CAPTCHA, todayUtc)}", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+                        Text("Quiz: ${user.usedTodayFor(TaskType.QUIZ, todayUtc)}", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+                        Text("Scratch: ${user.usedTodayFor(TaskType.SCRATCH, todayUtc)}", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+                    }
+                    if (user.savedAccounts.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        Text("Saved Payout Accounts", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.height(4.dp))
+                        user.savedAccounts.forEach { (method, acct) ->
+                            DetailInfoRow(method, acct)
+                        }
+                    }
+                }
+            }
+
+            // Admin Actions (Adjust, Notify, Clear Flag, Ban/Restore)
+            item {
+                GlassCard(elevation = 7.dp, accentBorder = if (user.banned) RoseError else AmberGold) {
+                    Text("Moderation Actions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = onAdjustBalance,
+                            enabled = !isBusy,
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("detail_adjust_balance_btn"),
+                        ) {
+                            Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Adjust Leaves")
+                        }
+                        OutlinedButton(
+                            onClick = onNotify,
+                            enabled = !isBusy,
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("detail_notify_btn"),
+                        ) {
+                            Icon(Icons.Filled.Notifications, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Send Notify")
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (user.riskFlag) {
+                            OutlinedButton(
+                                onClick = onClearRisk,
+                                enabled = !isBusy,
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("detail_clear_flag_btn"),
+                            ) {
+                                Text("Clear Risk Flag")
+                            }
+                        }
+                        Button(
+                            onClick = { onBanToggle(!user.banned) },
+                            enabled = !isBusy,
+                            colors = ButtonDefaults.buttonColors(containerColor = if (user.banned) ElectricEmerald else RoseError),
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("detail_ban_toggle_btn"),
+                        ) {
+                            Icon(Icons.Filled.Block, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (user.banned) "Restore User" else "Ban / Suspend User")
+                        }
+                    }
+                }
+            }
+
+            // History Sub-tabs
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    historyTabs.forEachIndexed { idx, label ->
+                        val selected = selectedHistoryTab == idx
+                        val count = when (idx) {
+                            0 -> matchingDetail?.taskLogs?.size ?: 0
+                            1 -> matchingDetail?.balanceLogs?.size ?: 0
+                            2 -> matchingDetail?.withdraws?.size ?: 0
+                            else -> matchingDetail?.tickets?.size ?: 0
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { selectedHistoryTab = idx }
+                                .testTag("detail_history_tab_$idx"),
+                        ) {
+                            Text(
+                                text = "$label ($count)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (matchingDetail == null || matchingDetail.isLoading) {
+                item {
+                    Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                }
+            } else {
+                when (selectedHistoryTab) {
+                    0 -> {
+                        if (matchingDetail.taskLogs.isEmpty()) {
+                            item { EmptyStateCard(Icons.Filled.Refresh, "No task logs yet.") }
+                        } else {
+                            items(matchingDetail.taskLogs, key = { "tl_${it.id}" }) { log ->
+                                GlassCard(cornerRadius = 16.dp, elevation = 4.dp, contentPadding = PaddingValues(12.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(log.taskType, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+                                            Text(
+                                                "${AppConstants.formatDateTime(log.createdAt?.toDate())} • Profit +${log.ownerProfitCoins}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        CoinPill("+${AppConstants.formatCoins(log.userCoins)}")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    1 -> {
+                        if (matchingDetail.balanceLogs.isEmpty()) {
+                            item { EmptyStateCard(Icons.Filled.Tune, "No balance adjustments yet.") }
+                        } else {
+                            items(matchingDetail.balanceLogs, key = { "bl_${it.id}" }) { adj ->
+                                val isAdd = adj.type.equals("ADD", ignoreCase = true)
+                                GlassCard(cornerRadius = 16.dp, elevation = 4.dp, contentPadding = PaddingValues(12.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = if (isAdd) "Added Leaves" else "Deducted Leaves",
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isAdd) ElectricEmerald else RoseError,
+                                            )
+                                            if (adj.reason.isNotBlank()) {
+                                                Text(adj.reason, style = MaterialTheme.typography.bodySmall)
+                                            }
+                                            Text(
+                                                "${AppConstants.formatCoins(adj.balanceBefore)} → ${AppConstants.formatCoins(adj.balanceAfter)} • ${AppConstants.formatDateTime(adj.createdAt?.toDate())}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        StatusChip(
+                                            text = "${if (isAdd) "+" else "-"}${AppConstants.formatCoins(adj.amount)}",
+                                            color = if (isAdd) ElectricEmerald else RoseError,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    2 -> {
+                        if (matchingDetail.withdraws.isEmpty()) {
+                            item { EmptyStateCard(Icons.Filled.AccountBalanceWallet, "No withdrawals yet.") }
+                        } else {
+                            items(matchingDetail.withdraws, key = { "wd_${it.id}" }) { wd ->
+                                val fiat = if (wd.currency.equals("BDT", ignoreCase = true)) {
+                                    "৳${String.format(Locale.US, "%.2f", wd.fiatAmount)}"
+                                } else {
+                                    "${String.format(Locale.US, "%.4f", wd.fiatAmount)} ${wd.currency}"
+                                }
+                                GlassCard(cornerRadius = 16.dp, elevation = 4.dp, contentPadding = PaddingValues(12.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("${wd.method} • ${wd.network}", fontWeight = FontWeight.Bold)
+                                            Text("$fiat (${AppConstants.formatCoins(wd.coins)} leaves)", style = MaterialTheme.typography.bodySmall)
+                                            Text(wd.accountDetails, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text(AppConstants.formatDateTime(wd.createdAt?.toDate()), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        WithdrawStatusBadge(wd.status)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else -> {
+                        if (matchingDetail.tickets.isEmpty()) {
+                            item { EmptyStateCard(Icons.Filled.SupportAgent, "No support tickets from this user.") }
+                        } else {
+                            items(matchingDetail.tickets, key = { "tk_${it.id}" }) { tk ->
+                                GlassCard(
+                                    cornerRadius = 16.dp,
+                                    elevation = 4.dp,
+                                    contentPadding = PaddingValues(12.dp),
+                                    onClick = { onOpenTicket(tk) },
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(tk.subject, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Spacer(Modifier.width(8.dp))
+                                        TicketStatusBadge(tk.status)
+                                    }
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(tk.lastMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            item { Spacer(Modifier.height(20.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun DetailMiniStat(label: String, value: String, color: Color, modifier: Modifier = Modifier) {
+    GlassCard(modifier = modifier, elevation = 5.dp, contentPadding = PaddingValues(12.dp), accentBorder = color) {
+        Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+    }
+}
+
+@Composable
+private fun DetailInfoRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top,
+    ) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(10.dp))
+        Text(
+            value,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}

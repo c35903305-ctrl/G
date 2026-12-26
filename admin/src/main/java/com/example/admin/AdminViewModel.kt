@@ -10,6 +10,7 @@ import com.example.core.NotificationSyncWorker
 import com.example.core.ThemeMode
 import com.example.core.toUserFriendlyMessage
 import com.example.data.model.AppConfig
+import com.example.data.model.BalanceLog
 import com.example.data.model.NotificationCategory
 import com.example.data.model.NotificationItem
 import com.example.data.model.SupportTicket
@@ -20,6 +21,7 @@ import com.example.data.model.WithdrawRequest
 import com.example.data.remote.ExchangeRateRepository
 import com.example.data.repository.FirestoreRepository
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -28,6 +30,15 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+
+data class UserDetailBundle(
+    val uid: String = "",
+    val taskLogs: List<TaskLog> = emptyList(),
+    val balanceLogs: List<BalanceLog> = emptyList(),
+    val withdraws: List<WithdrawRequest> = emptyList(),
+    val tickets: List<SupportTicket> = emptyList(),
+    val isLoading: Boolean = false,
+)
 
 data class AdminUiState(
     val authorized: Boolean = false,
@@ -41,6 +52,7 @@ data class AdminUiState(
     val ownerNotifications: List<NotificationItem> = emptyList(),
     val unreadAlertsCount: Int = 0,
     val inspectedUserLogs: List<TaskLog> = emptyList(),
+    val userDetail: UserDetailBundle? = null,
     val usdtToBdtRate: Double = 120.0,
     val rateSource: String = "Default",
     val isBusy: Boolean = false,
@@ -190,14 +202,24 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun processWithdraw(request: WithdrawRequest, approve: Boolean, note: String) {
+    fun processWithdraw(
+        request: WithdrawRequest,
+        approve: Boolean,
+        note: String,
+        refundOnReject: Boolean = true,
+        onDone: () -> Unit = {},
+    ) {
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
-            repository.processWithdrawRequest(request, approve, note)
+            repository.processWithdrawRequest(request, approve, note, refundOnReject)
                 .onSuccess {
-                    _uiState.update {
-                        it.copy(isBusy = false, bannerMessage = if (approve) "Withdraw Approved" else "Withdraw Rejected & Refunded")
+                    val msg = when {
+                        approve -> "Withdraw Approved"
+                        refundOnReject -> "Withdraw Rejected & Refunded"
+                        else -> "Withdraw Rejected (No Refund)"
                     }
+                    _uiState.update { it.copy(isBusy = false, bannerMessage = msg) }
+                    onDone()
                 }
                 .onFailure { err -> _uiState.update { it.copy(isBusy = false, errorMessage = err.toUserFriendlyMessage()) } }
         }
@@ -209,6 +231,28 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
             repository.fetchUserTaskLogsOnce(uid)
                 .onSuccess { logs -> _uiState.update { it.copy(inspectedUserLogs = logs) } }
                 .onFailure { err -> _uiState.update { it.copy(errorMessage = err.toUserFriendlyMessage()) } }
+        }
+    }
+
+    fun loadUserDetail(uid: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(userDetail = UserDetailBundle(uid = uid, isLoading = true)) }
+            val tasksDeferred = async { repository.fetchUserTaskLogsOnce(uid).getOrDefault(emptyList()) }
+            val adjDeferred = async { repository.fetchUserBalanceLogsOnce(uid).getOrDefault(emptyList()) }
+            val wdDeferred = async { repository.fetchUserWithdrawsOnce(uid).getOrDefault(emptyList()) }
+            val tkDeferred = async { repository.fetchUserTicketsOnce(uid).getOrDefault(emptyList()) }
+            _uiState.update {
+                it.copy(
+                    userDetail = UserDetailBundle(
+                        uid = uid,
+                        taskLogs = tasksDeferred.await(),
+                        balanceLogs = adjDeferred.await(),
+                        withdraws = wdDeferred.await(),
+                        tickets = tkDeferred.await(),
+                        isLoading = false,
+                    )
+                )
+            }
         }
     }
 
@@ -226,6 +270,38 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
             repository.setUserRiskFlag(user, false)
                 .onSuccess { _uiState.update { it.copy(bannerMessage = "Risk flag cleared") } }
                 .onFailure { err -> _uiState.update { it.copy(errorMessage = err.toUserFriendlyMessage()) } }
+        }
+    }
+
+    fun adjustUserBalance(
+        user: UserProfile,
+        amount: Long,
+        isAdd: Boolean,
+        reason: String,
+        onDone: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            repository.adjustUserBalance(
+                user = user,
+                amount = amount,
+                isAdd = isAdd,
+                reason = reason,
+            )
+                .onSuccess { newBal ->
+                    val sign = if (isAdd) "+" else "-"
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            bannerMessage = "Balance adjusted ($sign$amount leaves) • User notified! New: $newBal",
+                        )
+                    }
+                    if (_uiState.value.userDetail?.uid == user.id) {
+                        loadUserDetail(user.id)
+                    }
+                    onDone()
+                }
+                .onFailure { err -> _uiState.update { it.copy(isBusy = false, errorMessage = err.toUserFriendlyMessage()) } }
         }
     }
 
@@ -290,6 +366,32 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                     loadTicketMessages(ticket.id)
                     refreshTickets()
                     onSent()
+                }
+                .onFailure { err -> _uiState.update { it.copy(isBusy = false, errorMessage = err.toUserFriendlyMessage()) } }
+        }
+    }
+
+    fun closeTicketWithoutReply(ticket: SupportTicket, onClosed: () -> Unit = {}) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            repository.closeTicketAsAdmin(ticket)
+                .onSuccess {
+                    _uiState.update { it.copy(isBusy = false, bannerMessage = "Ticket closed & user notified.") }
+                    refreshTickets()
+                    onClosed()
+                }
+                .onFailure { err -> _uiState.update { it.copy(isBusy = false, errorMessage = err.toUserFriendlyMessage()) } }
+        }
+    }
+
+    fun reopenTicket(ticket: SupportTicket, onReopened: () -> Unit = {}) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            repository.reopenTicketAsAdmin(ticket)
+                .onSuccess {
+                    _uiState.update { it.copy(isBusy = false, bannerMessage = "Ticket reopened & user notified.") }
+                    refreshTickets()
+                    onReopened()
                 }
                 .onFailure { err -> _uiState.update { it.copy(isBusy = false, errorMessage = err.toUserFriendlyMessage()) } }
         }

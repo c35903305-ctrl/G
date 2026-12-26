@@ -322,21 +322,25 @@ function fsSetWrite(cfg, docPath, fieldsObj) {
 
 // --- FCM HTTP v1 Push Helper (100% Free on Firebase Spark!) ---
 
-async function sendFcm(cfg, accessToken, { token, topic, title, body, category, notifId }) {
+async function sendFcm(cfg, accessToken, { token, topic, title, body, category, notifId, targetScreen, targetId }) {
   const cat = String(category || "GENERAL").toUpperCase();
   const safeTitle = String(title || "Leaf Rewards").slice(0, 100);
   const safeBody = String(body || "").slice(0, 600);
+  const safeNotifId = String(notifId || Date.now()).slice(0, 120);
   const message = {
     notification: { title: safeTitle, body: safeBody },
     data: {
-      notifId: String(notifId || Date.now()),
+      notifId: safeNotifId,
       title: safeTitle,
       body: safeBody,
       category: cat,
+      targetScreen: String(targetScreen || "").slice(0, 40),
+      targetId: String(targetId || "").slice(0, 128),
     },
     android: {
       priority: "HIGH",
       notification: {
+        tag: safeNotifId,
         channel_id: cat === "GENERAL" ? CHANNEL_GENERAL : CHANNEL_IMPORTANT,
       },
     },
@@ -443,6 +447,8 @@ export default {
           body: body.body,
           category: body.category || "GENERAL",
           notifId: body.notifId,
+          targetScreen: body.targetScreen || "",
+          targetId: body.targetId || "",
         });
         return jsonResponse(pushRes);
       }
@@ -456,6 +462,8 @@ export default {
           body: body.body,
           category: body.category || "GENERAL",
           notifId: body.notifId,
+          targetScreen: body.targetScreen || "",
+          targetId: body.targetId || "",
         });
         return jsonResponse(pushRes);
       }
@@ -472,6 +480,8 @@ export default {
           body: body.body,
           category,
           notifId: body.notifId,
+          targetScreen: body.targetScreen || "",
+          targetId: body.targetId || "",
         });
         return jsonResponse(pushRes);
       }
@@ -724,8 +734,13 @@ export default {
         const option = options.find((o) => o && o.id === optionId && o.enabled !== false);
         if (!option) return jsonResponse({ error: "Invalid withdraw option" }, 400);
         if (accountDetails.length < 6) return jsonResponse({ error: "Invalid account details" }, 400);
-        if (coins < Math.max(10, Number(option.minCoins || 1000))) {
-          return jsonResponse({ error: `Minimum withdraw is ${option.minCoins} coins` }, 400);
+        const isFirstWithdraw = (Number(user.withdrawCount || 0)) === 0;
+        const effectiveMin = Math.max(
+          10,
+          Number(isFirstWithdraw ? (appCfg.firstWithdrawMinCoins ?? 500) : (appCfg.subsequentWithdrawMinCoins ?? 1000))
+        );
+        if (coins < effectiveMin) {
+          return jsonResponse({ error: `Minimum withdraw is ${effectiveMin} leaves` }, 400);
         }
         if ((user.coins || 0) < coins) {
           return jsonResponse({ error: "Insufficient balance" }, 400);
@@ -756,6 +771,7 @@ export default {
             savedAccounts,
             withdrawToday: usedToday + 1,
             withdrawTodayDate: today,
+            withdrawCount: Number(user.withdrawCount || 0) + 1,
             updatedAt: now,
           }, userDoc.updateTime),
           fsSetWrite(cfg, `withdrawRequests/${reqId}`, {
@@ -775,7 +791,7 @@ export default {
             updatedAt: now,
           }),
           fsSetWrite(cfg, `ownerNotifications/${oaId}`, {
-            title: `New Withdraw: ${option.label} (${coins} coins)`,
+            title: `New Withdraw: ${option.label} (${coins} leaves)`,
             body: `${userName} requested ${fiatAmount} ${option.currency} via ${option.network}.`,
             category: "WITHDRAW",
             read: false,
@@ -786,7 +802,7 @@ export default {
         // Instant FCM push to Admin (non-blocking)
         await sendFcm(cfg, accessToken, {
           topic: TOPIC_ADMIN,
-          title: `New Withdraw: ${option.label} (${coins} coins)`,
+          title: `New Withdraw: ${option.label} (${coins} leaves)`,
           body: `${userName} requested ${fiatAmount} ${option.currency} via ${option.network}.`,
           category: "WITHDRAW",
           notifId: oaId,

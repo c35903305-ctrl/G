@@ -16,6 +16,10 @@ import com.example.R
 object NotificationHelper {
     const val CHANNEL_IMPORTANT = "coinmint_important"
     const val CHANNEL_GENERAL = "coinmint_general"
+    const val EXTRA_TARGET_SCREEN = "extra_target_screen"
+    const val EXTRA_TARGET_ID = "extra_target_id"
+    const val EXTRA_NOTIF_CATEGORY = "extra_notif_category"
+    const val EXTRA_NOTIF_TITLE = "extra_notif_title"
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -51,6 +55,27 @@ object NotificationHelper {
         }
     }
 
+    /**
+     * Strips delivery-channel prefixes so FCM, Firestore listener, and WorkManager
+     * all collapse onto the exact same canonical notification ID.
+     */
+    fun normalizeKey(rawKey: String): String {
+        var key = rawKey.trim()
+        val prefixes = listOf("admin_fcm_", "fcm_", "oa_", "u_", "g_")
+        var stripped = true
+        while (stripped) {
+            stripped = false
+            for (p in prefixes) {
+                if (key.startsWith(p) && key.length > p.length) {
+                    key = key.removePrefix(p)
+                    stripped = true
+                    break
+                }
+            }
+        }
+        return key.ifBlank { "default" }.take(120)
+    }
+
     fun showPushNotification(
         context: Context,
         notificationKey: String,
@@ -58,17 +83,25 @@ object NotificationHelper {
         body: String,
         targetActivityClass: Class<*>,
         important: Boolean = true,
+        targetScreen: String = "",
+        targetId: String = "",
+        category: String = "",
     ) {
         if (!hasPermission(context)) return
         ensureChannels(context)
 
+        val canonicalTag = normalizeKey(notificationKey)
         val intent = Intent(context, targetActivityClass).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_TARGET_SCREEN, targetScreen)
+            putExtra(EXTRA_TARGET_ID, targetId)
+            putExtra(EXTRA_NOTIF_CATEGORY, category)
+            putExtra(EXTRA_NOTIF_TITLE, title)
         }
         val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val pendingIntent = PendingIntent.getActivity(
             context,
-            notificationKey.hashCode(),
+            canonicalTag.hashCode(),
             intent,
             pendingFlags,
         )
@@ -80,11 +113,14 @@ object NotificationHelper {
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(if (important) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
+            .setOnlyAlertOnce(true)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
 
         try {
-            NotificationManagerCompat.from(context).notify(notificationKey.hashCode(), builder.build())
+            // Using canonical tag + fixed ID 0 ensures OS-delivered FCM and local fallback
+            // with the same notifId replace each other instead of duplicating.
+            NotificationManagerCompat.from(context).notify(canonicalTag, 0, builder.build())
         } catch (_: SecurityException) {
             // Permission revoked concurrently
         }

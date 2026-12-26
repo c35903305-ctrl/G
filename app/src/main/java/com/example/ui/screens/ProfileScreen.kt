@@ -5,6 +5,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,10 +57,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.core.AppConstants
 import com.example.core.AppLanguage
+import com.example.core.LeafLevels
 import com.example.core.LocalStrings
 import com.example.core.ProfitCalculator
 import com.example.core.ThemeMode
 import com.example.ui.components.GlassCard
+import com.example.ui.components.LeafLevelBadge
+import com.example.ui.components.LeafLevelProgressBar
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.ShadowDropdownSelector
 import com.example.ui.components.SoftTextField
@@ -96,6 +101,8 @@ fun ProfileScreen(
         ProfitCalculator.coinsToBdt(refIncomeCoins, state.config.coinsPerUsd, state.usdtToBdtRate)
     )
 
+    val levelProgress = LeafLevels.resolve(user?.totalEarned ?: 0L)
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -105,8 +112,8 @@ fun ProfileScreen(
     ) {
         SectionHeader(title = strings.profileTitle)
 
-        // User Card
-        GlassCard(accentBorder = ElectricEmerald, elevation = 9.dp) {
+        // User Card with current Leaf Level Badge
+        GlassCard(accentBorder = levelProgress.current.primaryColor, elevation = 9.dp) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
@@ -122,15 +129,27 @@ fun ProfileScreen(
                         color = Color.White,
                     )
                 }
-                Spacer(Modifier.width(14.dp))
+                Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(user?.displayName ?: "Player", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                     Text(user?.email.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                LeafLevelBadge(
+                    level = levelProgress.current,
+                    size = 56.dp,
+                    unlocked = true,
+                    modifier = Modifier.testTag("profile_level_badge"),
+                )
                 IconButton(onClick = { editingName = !editingName }, modifier = Modifier.testTag("profile_edit_name_btn")) {
                     Icon(Icons.Filled.Edit, contentDescription = strings.editName)
                 }
             }
+            Spacer(Modifier.height(12.dp))
+            LeafLevelProgressBar(
+                progress = levelProgress,
+                isBengali = strings.isBengali,
+                onDarkBackground = false,
+            )
             if (editingName) {
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -152,6 +171,76 @@ fun ProfileScreen(
                         modifier = Modifier.height(48.dp),
                     ) {
                         Text(strings.save)
+                    }
+                }
+            }
+        }
+
+        // 10-Level Leaf Roadmap Card
+        GlassCard(elevation = 7.dp, accentBorder = AmberGold) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (strings.isBengali) "পাতা লেভেল রোডম্যাপ (১০ টি)" else "Leaf Level Roadmap (10)",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                StatusChip(
+                    text = "Lv ${levelProgress.current.level}/10",
+                    color = levelProgress.current.primaryColor,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                LeafLevels.ALL.forEach { lvl ->
+                    val unlocked = (user?.totalEarned ?: 0L) >= lvl.requiredEarned
+                    val isCurrent = levelProgress.current.level == lvl.level
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isCurrent) {
+                            lvl.primaryColor.copy(alpha = if (dark) 0.25f else 0.14f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (unlocked) 0.65f else 0.35f)
+                        },
+                        modifier = Modifier
+                            .width(102.dp)
+                            .then(
+                                if (isCurrent) {
+                                    Modifier.border(1.5.dp, lvl.primaryColor, RoundedCornerShape(16.dp))
+                                } else {
+                                    Modifier
+                                }
+                            ),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            LeafLevelBadge(level = lvl, size = 50.dp, unlocked = unlocked)
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = lvl.displayName(strings.isBengali),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (unlocked) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = "${AppConstants.formatCoins(lvl.requiredEarned)} ${strings.coinsLabel}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }

@@ -386,30 +386,38 @@ fun SectionHeader(
 }
 
 @Composable
+fun LeafTokenIcon(
+    modifier: Modifier = Modifier,
+    size: Dp = 18.dp,
+    contentDescription: String? = null,
+) {
+    androidx.compose.foundation.Image(
+        painter = androidx.compose.ui.res.painterResource(id = com.example.R.drawable.ic_leaf_token),
+        contentDescription = contentDescription,
+        modifier = modifier.size(size),
+    )
+}
+
+@Composable
 fun CoinPill(amount: String, modifier: Modifier = Modifier) {
     val dark = isAppDarkTheme()
     Surface(
         modifier = modifier,
         shape = CircleShape,
         shadowElevation = 2.dp,
-        color = if (dark) Color(0xFF332A19) else Color(0xFFF6EFE1),
+        color = if (dark) Color(0xFF1A3327) else Color(0xFFEAF6EF),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                imageVector = Icons.Filled.MonetizationOn,
-                contentDescription = null,
-                tint = AmberGold,
-                modifier = Modifier.size(16.dp),
-            )
-            Spacer(Modifier.width(4.dp))
+            LeafTokenIcon(size = 18.dp)
+            Spacer(Modifier.width(5.dp))
             Text(
                 text = amount,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
-                color = if (dark) Color(0xFFF3D9A4) else Color(0xFF6B4E1E),
+                color = if (dark) Color(0xFFB8F0D2) else Color(0xFF0E5A3E),
             )
         }
     }
