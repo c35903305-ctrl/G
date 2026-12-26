@@ -72,6 +72,18 @@ service cloud.firestore {
         && data.securityEnforceRoot is bool
         && data.securityEnforceMod is bool
         && (!('workerUrl' in data) || (data.workerUrl is string && data.workerUrl.size() <= 200))
+        && (!('contestLeaderboardMinLevel' in data) || (data.contestLeaderboardMinLevel is number && data.contestLeaderboardMinLevel >= 1 && data.contestLeaderboardMinLevel <= 10))
+        && (!('contestLbPrize1Usd' in data) || (data.contestLbPrize1Usd is number && data.contestLbPrize1Usd >= 0 && data.contestLbPrize1Usd <= 100000))
+        && (!('contestLbPrize2Usd' in data) || (data.contestLbPrize2Usd is number && data.contestLbPrize2Usd >= 0 && data.contestLbPrize2Usd <= 100000))
+        && (!('contestLbPrize3Usd' in data) || (data.contestLbPrize3Usd is number && data.contestLbPrize3Usd >= 0 && data.contestLbPrize3Usd <= 100000))
+        && (!('contestReferralMinActive' in data) || (data.contestReferralMinActive is number && data.contestReferralMinActive >= 0 && data.contestReferralMinActive <= 10000))
+        && (!('contestReferralMinIncome' in data) || (data.contestReferralMinIncome is number && data.contestReferralMinIncome >= 0 && data.contestReferralMinIncome <= 10000000))
+        && (!('contestActiveRefMinEarned' in data) || (data.contestActiveRefMinEarned is number && data.contestActiveRefMinEarned >= 1 && data.contestActiveRefMinEarned <= 1000000))
+        && (!('contestRefPrize1Usd' in data) || (data.contestRefPrize1Usd is number && data.contestRefPrize1Usd >= 0 && data.contestRefPrize1Usd <= 100000))
+        && (!('contestRefPrize2Usd' in data) || (data.contestRefPrize2Usd is number && data.contestRefPrize2Usd >= 0 && data.contestRefPrize2Usd <= 100000))
+        && (!('contestRefPrize3Usd' in data) || (data.contestRefPrize3Usd is number && data.contestRefPrize3Usd >= 0 && data.contestRefPrize3Usd <= 100000))
+        && (!('contestContentPoolUsd' in data) || (data.contestContentPoolUsd is number && data.contestContentPoolUsd >= 0 && data.contestContentPoolUsd <= 1000000))
+        && (!('contestContentMaxSubmissions' in data) || (data.contestContentMaxSubmissions is number && data.contestContentMaxSubmissions >= 1 && data.contestContentMaxSubmissions <= 20))
         && isValidTimestamp(data.updatedAt);
     }
 
@@ -84,8 +96,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'userId', 'displayName', 'email', 'referralCode', 'referredBy', 'referrerUid',
-          'coins', 'totalEarned', 'captchaToday', 'quizToday', 'scratchToday', 'spinToday',
-          'todayDate', 'streakDays', 'lastCheckInAt', 'referralCount', 'referralIncome',
+          'coins', 'totalEarned', 'nonCheckInEarned', 'captchaToday', 'quizToday', 'scratchToday', 'spinToday',
+          'todayDate', 'streakDays', 'lastCheckInAt', 'referralCount', 'referralIncome', 'activeReferralCount',
           'monthlyEarned', 'earnedMonth', 'withdrawToday', 'withdrawTodayDate', 'withdrawCount', 'fcmToken',
           'savedAccounts', 'banned', 'riskFlag', 'createdAt', 'updatedAt', 'lastTaskAt'
         ])
@@ -97,6 +109,7 @@ service cloud.firestore {
         && (!('referrerUid' in data) || data.referrerUid == null || (data.referrerUid is string && data.referrerUid.size() <= 128))
         && data.coins is number && data.coins >= 0 && data.coins <= 100000000
         && data.totalEarned is number && data.totalEarned >= 0 && data.totalEarned <= 100000000
+        && (!('nonCheckInEarned' in data) || data.nonCheckInEarned == null || (data.nonCheckInEarned is number && data.nonCheckInEarned >= 0 && data.nonCheckInEarned <= 100000000))
         && data.captchaToday is number && data.captchaToday >= 0 && data.captchaToday <= 1000
         && data.quizToday is number && data.quizToday >= 0 && data.quizToday <= 1000
         && data.scratchToday is number && data.scratchToday >= 0 && data.scratchToday <= 1000
@@ -106,6 +119,7 @@ service cloud.firestore {
         && (!('lastCheckInAt' in data) || data.lastCheckInAt == null || isValidTimestamp(data.lastCheckInAt))
         && data.referralCount is number && data.referralCount >= 0 && data.referralCount <= 100000
         && (!('referralIncome' in data) || data.referralIncome == null || (data.referralIncome is number && data.referralIncome >= 0 && data.referralIncome <= 100000000))
+        && (!('activeReferralCount' in data) || data.activeReferralCount == null || (data.activeReferralCount is number && data.activeReferralCount >= 0 && data.activeReferralCount <= 100000))
         && (!('monthlyEarned' in data) || data.monthlyEarned == null || (data.monthlyEarned is number && data.monthlyEarned >= 0 && data.monthlyEarned <= 100000000))
         && (!('earnedMonth' in data) || data.earnedMonth == null || (data.earnedMonth is string && data.earnedMonth.size() <= 10))
         && (!('withdrawToday' in data) || data.withdrawToday == null || (data.withdrawToday is number && data.withdrawToday >= 0 && data.withdrawToday <= 100))
@@ -237,8 +251,8 @@ service cloud.firestore {
     function isValidOwnerUserUpdate(data, prev) {
       let changed = data.diff(prev).affectedKeys();
       return isOwner() && changed.hasOnly([
-        'displayName', 'coins', 'totalEarned', 'streakDays', 'banned', 'riskFlag',
-        'referralCount', 'referralIncome', 'withdrawCount', 'withdrawToday', 'withdrawTodayDate',
+        'displayName', 'coins', 'totalEarned', 'nonCheckInEarned', 'streakDays', 'banned', 'riskFlag',
+        'referralCount', 'referralIncome', 'activeReferralCount', 'withdrawCount', 'withdrawToday', 'withdrawTodayDate',
         'monthlyEarned', 'earnedMonth', 'updatedAt',
         'captchaToday', 'quizToday', 'scratchToday', 'spinToday', 'savedAccounts',
         'todayDate', 'socialUsername', 'todayTasks', 'lastCheckInDate'
@@ -281,15 +295,16 @@ service cloud.firestore {
           && (data.totalEarned - prev.totalEarned) == delta
           && isValidTimestamp(data.lastCheckInAt)
           && (prev.get('lastCheckInAt', null) == null || prev.lastCheckInAt.date() < request.time.date())) ||
-        // Tier 2c: Game reward credit with per-game counters & monthly leaderboard tracking
+        // Tier 2c: Game reward credit with per-game counters, non-check-in tracking & monthly leaderboard
         (notBanned
           && changed.hasOnly([
-            'coins', 'totalEarned', 'monthlyEarned', 'earnedMonth',
+            'coins', 'totalEarned', 'nonCheckInEarned', 'monthlyEarned', 'earnedMonth',
             'captchaToday', 'quizToday', 'scratchToday', 'spinToday',
             'todayDate', 'lastTaskAt', 'riskFlag', 'updatedAt'
           ])
           && delta >= 0 && delta <= 2000
-          && (data.totalEarned - prev.totalEarned) == delta) ||
+          && (data.totalEarned - prev.totalEarned) == delta
+          && (!('nonCheckInEarned' in data) || (data.get('nonCheckInEarned', 0) - prev.get('nonCheckInEarned', 0)) == delta)) ||
         // Tier 2g: Claim pending referral signup bonuses & commissions owed to this user
         (notBanned
           && changed.hasOnly(['coins', 'totalEarned', 'referralIncome', 'referralCount', 'updatedAt'])
@@ -298,6 +313,13 @@ service cloud.firestore {
           && (data.get('referralIncome', 0) - prev.get('referralIncome', 0)) == delta
           && data.referralCount >= prev.get('referralCount', 0)
           && (data.referralCount - prev.get('referralCount', 0)) <= 20) ||
+        // Tier 2i: Sync activeReferralCount cache (no balance mutation)
+        (notBanned
+          && changed.hasOnly(['activeReferralCount', 'updatedAt'])
+          && data.coins == prev.coins
+          && data.totalEarned == prev.totalEarned
+          && data.activeReferralCount >= 0
+          && data.activeReferralCount <= 100000) ||
         // Tier 2f: One-time safe v1 -> v2 schema migration
         (data.coins == prev.get('coins', 0)
           && data.totalEarned == prev.get('totalEarned', 0)
@@ -537,7 +559,7 @@ service cloud.firestore {
       allow delete: if isOwner();
     }
 
-    // 7. Privacy-safe monthly leaderboard (masked names + monthly earnings only)
+    // 7. Privacy-safe monthly leaderboard (masked names + monthly earnings + optional totalEarned for Leaf level)
     match /leaderboard/{monthId}/entries/{userId} {
       allow get, list: if isSignedIn() && isValidId(monthId);
       allow create, update: if isSignedIn()
@@ -545,11 +567,12 @@ service cloud.firestore {
         && isValidId(userId)
         && request.auth.uid == userId
         && incoming().keys().hasAll(['userId', 'maskedName', 'monthlyCoins', 'month', 'updatedAt'])
-        && incoming().keys().hasOnly(['userId', 'maskedName', 'monthlyCoins', 'month', 'updatedAt'])
+        && incoming().keys().hasOnly(['userId', 'maskedName', 'monthlyCoins', 'totalEarned', 'month', 'updatedAt'])
         && incoming().userId == request.auth.uid
         && incoming().month == monthId
         && incoming().maskedName is string && incoming().maskedName.size() >= 1 && incoming().maskedName.size() <= 40
         && incoming().monthlyCoins is number && incoming().monthlyCoins >= 0 && incoming().monthlyCoins <= 100000000
+        && (!('totalEarned' in incoming()) || (incoming().totalEarned is number && incoming().totalEarned >= 0 && incoming().totalEarned <= 100000000))
         && isValidTimestamp(incoming().updatedAt);
       allow delete: if isOwner();
     }
@@ -576,7 +599,105 @@ service cloud.firestore {
       allow delete: if isOwner();
     }
 
-    // 9. Audit logs (legacy/optional)
+    // 9. Active Referrals verification ledger (one doc per referred user; qualifies ONLY via non-check-in leaves)
+    match /activeReferrals/{fromUid} {
+      allow get: if isSignedIn() && isValidId(fromUid) && (
+        isOwner() || existing().referrerUid == request.auth.uid || existing().fromUid == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        isOwner() || existing().referrerUid == request.auth.uid || existing().fromUid == request.auth.uid
+      );
+      allow create: if isSignedIn()
+        && isValidId(fromUid)
+        && request.auth.uid == fromUid
+        && incoming().keys().hasAll(['referrerUid', 'fromUid', 'fromMaskedName', 'nonCheckInEarned', 'createdAt'])
+        && incoming().keys().hasOnly(['referrerUid', 'fromUid', 'fromMaskedName', 'nonCheckInEarned', 'createdAt'])
+        && incoming().fromUid == request.auth.uid
+        && incoming().referrerUid is string && incoming().referrerUid.size() >= 1 && incoming().referrerUid.size() <= 128
+        && incoming().referrerUid != request.auth.uid
+        && incoming().fromMaskedName is string && incoming().fromMaskedName.size() >= 1 && incoming().fromMaskedName.size() <= 40
+        && incoming().nonCheckInEarned is number
+        && incoming().nonCheckInEarned >= (exists(/databases/$(database)/documents/appConfig/public) ? get(/databases/$(database)/documents/appConfig/public).data.get('contestActiveRefMinEarned', 100) : 100)
+        && incoming().nonCheckInEarned <= get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('nonCheckInEarned', 0)
+        && isValidTimestamp(incoming().createdAt);
+      allow update, delete: if isOwner();
+    }
+
+    // 10. Privacy-safe Referral Contest Leaderboard
+    match /referralContest/{userId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isSignedIn()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && incoming().keys().hasAll(['userId', 'maskedName', 'activeReferrals', 'referralIncome', 'totalEarned', 'updatedAt'])
+        && incoming().keys().hasOnly(['userId', 'maskedName', 'activeReferrals', 'referralIncome', 'totalEarned', 'updatedAt'])
+        && incoming().userId == request.auth.uid
+        && incoming().maskedName is string && incoming().maskedName.size() >= 1 && incoming().maskedName.size() <= 40
+        && incoming().activeReferrals is number && incoming().activeReferrals >= 0 && incoming().activeReferrals <= 100000
+        && incoming().referralIncome is number && incoming().referralIncome >= 0 && incoming().referralIncome <= 100000000
+        && incoming().referralIncome <= get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('referralIncome', 0)
+        && incoming().totalEarned is number && incoming().totalEarned >= 0 && incoming().totalEarned <= 100000000
+        && incoming().totalEarned <= get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('totalEarned', 0)
+        && isValidTimestamp(incoming().updatedAt);
+      allow delete: if isOwner();
+    }
+
+    // 11. Content Creation Contest Submissions (max 5 per user enforced in client/app, default OBSERVING)
+    match /contentSubmissions/{submissionId} {
+      allow get: if isSignedIn() && isValidId(submissionId) && (isOwner() || existing().userId == request.auth.uid);
+      allow list: if isSignedIn() && (isOwner() || existing().userId == request.auth.uid);
+      allow create: if isSignedIn()
+        && isValidId(submissionId)
+        && incoming().keys().hasAll([
+          'userId', 'userName', 'userEmail', 'userTotalEarned', 'platform',
+          'profileUrl', 'videoUrl', 'note', 'status', 'observeDays', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'userId', 'userName', 'userEmail', 'userTotalEarned', 'platform',
+          'profileUrl', 'videoUrl', 'note', 'status', 'adminNote', 'observeDays', 'createdAt', 'updatedAt'
+        ])
+        && incoming().userId == request.auth.uid
+        && incoming().userName is string && incoming().userName.size() >= 1 && incoming().userName.size() <= 80
+        && incoming().userEmail is string && incoming().userEmail.size() <= 200
+        && incoming().userTotalEarned is number && incoming().userTotalEarned >= 0 && incoming().userTotalEarned <= 100000000
+        && incoming().platform in ['YOUTUBE', 'TIKTOK', 'INSTAGRAM', 'FACEBOOK', 'X', 'OTHERS']
+        && incoming().profileUrl is string && incoming().profileUrl.size() >= 6 && incoming().profileUrl.size() <= 300
+        && incoming().videoUrl is string && incoming().videoUrl.size() >= 6 && incoming().videoUrl.size() <= 300
+        && incoming().note is string && incoming().note.size() <= 500
+        && incoming().status == 'OBSERVING'
+        && (!('adminNote' in incoming()) || incoming().adminNote == '')
+        && incoming().observeDays == 7
+        && isValidTimestamp(incoming().createdAt)
+        && isValidTimestamp(incoming().updatedAt);
+      allow update: if isOwner()
+        && isValidId(submissionId)
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().status in ['OBSERVING', 'APPROVED', 'REJECTED']
+        && (!('adminNote' in incoming()) || (incoming().adminNote is string && incoming().adminNote.size() <= 300))
+        && incoming().observeDays in [7, 30]
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'observeDays', 'updatedAt'])
+        && isValidTimestamp(incoming().updatedAt);
+      allow delete: if isOwner() && isValidId(submissionId);
+    }
+
+    // 12. News & Announcements page feed (owner posts, signed-in users read)
+    match /news/{newsId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isOwner()
+        && isValidId(newsId)
+        && incoming().keys().hasAll(['title', 'body', 'tag', 'pinned', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['title', 'body', 'tag', 'pinned', 'createdAt', 'updatedAt'])
+        && incoming().title is string && incoming().title.size() >= 2 && incoming().title.size() <= 120
+        && incoming().body is string && incoming().body.size() >= 2 && incoming().body.size() <= 1200
+        && incoming().tag in ['NEWS', 'ANNOUNCEMENT', 'CONTEST', 'UPDATE', 'PAYOUT']
+        && incoming().pinned is bool
+        && isValidTimestamp(incoming().createdAt)
+        && isValidTimestamp(incoming().updatedAt);
+      allow delete: if isOwner() && isValidId(newsId);
+    }
+
+    // 13. Audit logs (legacy/optional)
     match /auditLogs/{eventId} {
       allow get, list: if isOwner();
       allow create: if isOwner()

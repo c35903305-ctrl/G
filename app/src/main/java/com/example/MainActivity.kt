@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MonetizationOn
+import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -88,10 +89,13 @@ import com.example.ui.components.NotificationsSheet
 import com.example.ui.components.SecurityBlockOverlay
 import com.example.ui.screens.ActivitiesScreen
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.ContentContestScreen
+import com.example.ui.screens.ContestsScreen
 import com.example.ui.screens.GamesScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LeaderboardScreen
 import com.example.ui.screens.MenuScreen
+import com.example.ui.screens.NewsScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.SupportScreen
 import com.example.ui.screens.WalletScreen
@@ -307,6 +311,7 @@ private fun CoinMintRoot(
 }
 
 private enum class MenuSubScreen { NONE, PROFILE, SUPPORT, ACTIVITIES }
+private enum class OverlayPage { NONE, NEWS, LEAFBOARD, CONTENT_CONTEST }
 
 private fun resolveNotificationRoute(
     targetScreen: String,
@@ -314,7 +319,7 @@ private fun resolveNotificationRoute(
     title: String,
 ): String {
     val cleanScreen = targetScreen.trim().uppercase()
-    if (cleanScreen in setOf("HOME", "EARN", "LEADERBOARD", "WALLET", "ACTIVITIES", "PROFILE", "SUPPORT", "UPDATE")) {
+    if (cleanScreen in setOf("HOME", "CONTESTS", "CONTENT_CONTEST", "NEWS", "EARN", "LEADERBOARD", "WALLET", "ACTIVITIES", "PROFILE", "SUPPORT", "UPDATE")) {
         return cleanScreen
     }
     return when (category.trim().uppercase()) {
@@ -348,9 +353,10 @@ private fun UserAppShell(
     onSignOut: () -> Unit,
 ) {
     val strings = LocalStrings.current
-    // Tab order: 0 = Home, 1 = Leaderboard, 2 = Earn (CENTER), 3 = Wallet, 4 = Menu
+    // Tab order: 0 = Home, 1 = Contests, 2 = Earn (CENTER), 3 = Wallet, 4 = Menu
     var currentTab by remember { mutableIntStateOf(0) }
     var menuSubScreen by remember { mutableStateOf(MenuSubScreen.NONE) }
+    var overlayPage by remember { mutableStateOf(OverlayPage.NONE) }
     var deepLinkTicketId by remember { mutableStateOf<String?>(null) }
     var gamesInitialGame by remember { mutableStateOf<Int?>(null) }
     var showNotifs by remember { mutableStateOf(false) }
@@ -358,14 +364,25 @@ private fun UserAppShell(
     val isExpanded = LocalConfiguration.current.screenWidthDp >= 700
 
     fun navigateForNotification(targetScreen: String, targetId: String, category: String, title: String) {
+        overlayPage = OverlayPage.NONE
         when (resolveNotificationRoute(targetScreen, category, title)) {
             "HOME" -> {
                 menuSubScreen = MenuSubScreen.NONE
                 currentTab = 0
             }
-            "LEADERBOARD" -> {
+            "CONTESTS" -> {
                 menuSubScreen = MenuSubScreen.NONE
                 currentTab = 1
+            }
+            "CONTENT_CONTEST" -> {
+                currentTab = 1
+                overlayPage = OverlayPage.CONTENT_CONTEST
+            }
+            "NEWS" -> {
+                overlayPage = OverlayPage.NEWS
+            }
+            "LEADERBOARD" -> {
+                overlayPage = OverlayPage.LEAFBOARD
             }
             "EARN" -> {
                 menuSubScreen = MenuSubScreen.NONE
@@ -401,7 +418,7 @@ private fun UserAppShell(
 
     val navItems = listOf(
         Triple(strings.navHome, Icons.Filled.Home, "nav_home"),
-        Triple(strings.navLeaderboard, Icons.Filled.EmojiEvents, "nav_leaderboard"),
+        Triple(strings.navContests, Icons.Filled.WorkspacePremium, "nav_contests"),
         Triple(strings.navEarn, Icons.Filled.MonetizationOn, "nav_earn"),
         Triple(strings.navWallet, Icons.Filled.AccountBalanceWallet, "nav_wallet"),
         Triple(strings.navMenu, Icons.Filled.Menu, "nav_menu"),
@@ -425,6 +442,7 @@ private fun UserAppShell(
                             NavigationBarItem(
                                 selected = isSelected,
                                 onClick = {
+                                    overlayPage = OverlayPage.NONE
                                     if (idx != 4) menuSubScreen = MenuSubScreen.NONE
                                     currentTab = idx
                                 },
@@ -483,6 +501,7 @@ private fun UserAppShell(
                             NavigationRailItem(
                                 selected = currentTab == idx,
                                 onClick = {
+                                    overlayPage = OverlayPage.NONE
                                     if (idx != 4) menuSubScreen = MenuSubScreen.NONE
                                     currentTab = idx
                                 },
@@ -494,47 +513,62 @@ private fun UserAppShell(
                     }
                 }
                 Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                    when (currentTab) {
-                        0 -> HomeScreen(
+                    when (overlayPage) {
+                        OverlayPage.NEWS -> NewsScreen(
                             state = state,
-                            onToggleTheme = {
-                                val next = if (state.themeMode == ThemeMode.DARK) ThemeMode.LIGHT else ThemeMode.DARK
-                                vm.setThemeMode(next)
-                            },
-                            onOpenNotifications = { showNotifs = true },
-                            onOpenLeaderboard = { currentTab = 1 },
-                            onOpenActivities = {
-                                currentTab = 4
-                                menuSubScreen = MenuSubScreen.ACTIVITIES
-                            },
-                            onOpenProfile = {
-                                currentTab = 4
-                                menuSubScreen = MenuSubScreen.PROFILE
-                            },
-                            onClaimCheckIn = vm::claimDailyCheckIn,
-                            onNavigateToGames = { gameIdx ->
-                                gamesInitialGame = if (gameIdx >= 0) gameIdx else null
-                                currentTab = 2
+                            onBack = { overlayPage = OverlayPage.NONE },
+                        )
+                        OverlayPage.LEAFBOARD -> {
+                            BackHandler { overlayPage = OverlayPage.NONE }
+                            LeaderboardScreen(
+                                state = state,
+                                onBack = { overlayPage = OverlayPage.NONE },
+                                showBackButton = true,
+                            )
+                        }
+                        OverlayPage.CONTENT_CONTEST -> ContentContestScreen(
+                            state = state,
+                            onBack = { overlayPage = OverlayPage.NONE },
+                            onSubmit = { platform, profileUrl, videoUrl, note, onOk ->
+                                vm.submitContentCreation(platform, profileUrl, videoUrl, note, onOk)
                             },
                         )
-                        1 -> LeaderboardScreen(
-                            state = state,
-                            onBack = { currentTab = 0 },
-                            showBackButton = false,
-                        )
-                        2 -> GamesScreen(
-                            state = state,
-                            initialGameIndex = gamesInitialGame,
-                            onClearInitialGame = { gamesInitialGame = null },
-                            onAdFinished = vm::markAdFinished,
-                            onClaimReward = vm::claimGameReward,
-                        )
-                        3 -> WalletScreen(
-                            state = state,
-                            getSavedAccount = vm::getSavedAccount,
-                            onRefreshRate = vm::refreshRateNow,
-                            onSubmitWithdraw = vm::submitWithdraw,
-                        )
+                        OverlayPage.NONE -> when (currentTab) {
+                            0 -> HomeScreen(
+                                state = state,
+                                onToggleTheme = {
+                                    val next = if (state.themeMode == ThemeMode.DARK) ThemeMode.LIGHT else ThemeMode.DARK
+                                    vm.setThemeMode(next)
+                                },
+                                onOpenNotifications = { showNotifs = true },
+                                onOpenNews = { overlayPage = OverlayPage.NEWS },
+                                onOpenLeaderboard = { overlayPage = OverlayPage.LEAFBOARD },
+                                onOpenProfile = {
+                                    currentTab = 4
+                                    menuSubScreen = MenuSubScreen.PROFILE
+                                },
+                                onNavigateToEarn = { currentTab = 2 },
+                                onNavigateToWithdraw = { currentTab = 3 },
+                            )
+                            1 -> ContestsScreen(
+                                state = state,
+                                onOpenFullLeafboard = { overlayPage = OverlayPage.LEAFBOARD },
+                                onOpenContentContest = { overlayPage = OverlayPage.CONTENT_CONTEST },
+                            )
+                            2 -> GamesScreen(
+                                state = state,
+                                initialGameIndex = gamesInitialGame,
+                                onClearInitialGame = { gamesInitialGame = null },
+                                onClaimCheckIn = vm::claimDailyCheckIn,
+                                onAdFinished = vm::markAdFinished,
+                                onClaimReward = vm::claimGameReward,
+                            )
+                            3 -> WalletScreen(
+                                state = state,
+                                getSavedAccount = vm::getSavedAccount,
+                                onRefreshRate = vm::refreshRateNow,
+                                onSubmitWithdraw = vm::submitWithdraw,
+                            )
                         else -> when (menuSubScreen) {
                             MenuSubScreen.PROFILE -> {
                                 BackHandler { menuSubScreen = MenuSubScreen.NONE }
@@ -600,14 +634,17 @@ private fun UserAppShell(
                                 state = state,
                                 onOpenProfile = { menuSubScreen = MenuSubScreen.PROFILE },
                                 onOpenActivities = { menuSubScreen = MenuSubScreen.ACTIVITIES },
+                                onOpenNews = { overlayPage = OverlayPage.NEWS },
+                                onOpenContests = { currentTab = 1 },
                                 onOpenSupport = { menuSubScreen = MenuSubScreen.SUPPORT },
-                                onOpenLeaderboard = { currentTab = 1 },
+                                onOpenLeaderboard = { overlayPage = OverlayPage.LEAFBOARD },
                                 onOpenWallet = { currentTab = 3 },
                                 onOpenNotifications = { showNotifs = true },
                                 onSetTheme = vm::setThemeMode,
                                 onSetLanguage = vm::setLanguage,
                                 onSignOut = onSignOut,
                             )
+                        }
                         }
                     }
                 }

@@ -148,7 +148,7 @@ fun AdminPanelScreen(
     vm: AdminViewModel,
     onSignOut: () -> Unit,
 ) {
-    val tabs = listOf("Overview", "Withdraws", "Users", "Tickets", "Notify", "Settings")
+    val tabs = listOf("Overview", "Withdraws", "Users", "Tickets", "Contests", "News", "Notify", "Settings")
     var selectedTab by remember { mutableIntStateOf(0) }
     var showAlertsSheet by remember { mutableStateOf(false) }
     var inspectTargetUser by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -342,7 +342,23 @@ fun AdminPanelScreen(
                             vm.loadTicketMessages(t.id)
                         },
                     )
-                    4 -> AdminBroadcastTab(
+                    4 -> AdminContestsTab(
+                        state = state,
+                        onUpdateSubmission = { sub, status, days, note, onDone ->
+                            vm.updateContentSubmission(sub, status, days, note, onDone)
+                        },
+                        onSaveConfig = vm::saveConfig,
+                    )
+                    5 -> AdminNewsTab(
+                        newsItems = state.newsItems,
+                        isBusy = state.isBusy,
+                        onCreateNews = { t, b, tag, pinned, sendPush, onDone ->
+                            vm.createNewsItem(t, b, tag, pinned, sendPush, onDone)
+                        },
+                        onTogglePin = vm::toggleNewsPin,
+                        onDeleteNews = vm::deleteNewsItem,
+                    )
+                    6 -> AdminBroadcastTab(
                         isBusy = state.isBusy,
                         onSendGlobal = { t, b, c -> vm.sendGlobalNotification(t, b, c) },
                     )

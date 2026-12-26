@@ -26,6 +26,10 @@ object AppConstants {
     const val REFERRAL_CODES_COLLECTION = "referralCodes"
     const val REFERRAL_REWARDS_COLLECTION = "referralRewards"
     const val RECENT_PAYOUTS_COLLECTION = "recentPayouts"
+    const val ACTIVE_REFERRALS_COLLECTION = "activeReferrals"
+    const val REFERRAL_CONTEST_COLLECTION = "referralContest"
+    const val CONTENT_SUBMISSIONS_COLLECTION = "contentSubmissions"
+    const val NEWS_COLLECTION = "news"
     const val AUDIT_COLLECTION = "auditLogs"
     const val FCM_TOPIC_GLOBAL = "coinmint_global"
 

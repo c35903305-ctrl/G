@@ -9,10 +9,15 @@ import com.example.core.ServerTimeProvider
 import com.example.core.handleFirestoreError
 import com.example.data.model.AppConfig
 import com.example.data.model.BalanceLog
+import com.example.data.model.ContentPlatform
+import com.example.data.model.ContentSubmission
+import com.example.data.model.ContentSubmissionStatus
 import com.example.data.model.LeaderboardEntry
+import com.example.data.model.NewsItem
 import com.example.data.model.NotificationCategory
 import com.example.data.model.NotificationItem
 import com.example.data.model.RecentPayout
+import com.example.data.model.ReferralContestEntry
 import com.example.data.model.ReferralReward
 import com.example.data.model.SupportTicket
 import com.example.data.model.TaskLog
@@ -649,6 +654,7 @@ class FirestoreRepository(context: Context) {
                     "userId" to uid,
                     "maskedName" to AppConstants.maskName(user.displayName),
                     "monthlyCoins" to nextMonthly,
+                    "totalEarned" to nextEarned,
                     "month" to currentMonth,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 ),
@@ -705,6 +711,8 @@ class FirestoreRepository(context: Context) {
 
         var referrerUidForComm = ""
         var displayNameForComm = ""
+        var nextNonCheckInEarned = 0L
+        var nextTotalEarned = 0L
         db.runTransaction { tx ->
             val snap = tx.get(uRef)
             val user = snap.toObject(UserProfile::class.java) ?: error("Profile not found")
@@ -734,12 +742,15 @@ class FirestoreRepository(context: Context) {
             val nextScratch = if (taskType == TaskType.SCRATCH) scToday + 1L else scToday
             val nextSpin = if (taskType == TaskType.SPIN) spToday + 1L else spToday
             val nextMonthly = if (user.earnedMonth == currentMonth) user.monthlyEarned + split.userCoins else split.userCoins
+            nextTotalEarned = user.totalEarned + split.userCoins
+            nextNonCheckInEarned = user.nonCheckInEarned + split.userCoins
 
             tx.update(
                 uRef,
                 mapOf(
                     "coins" to (user.coins + split.userCoins),
-                    "totalEarned" to (user.totalEarned + split.userCoins),
+                    "totalEarned" to nextTotalEarned,
+                    "nonCheckInEarned" to nextNonCheckInEarned,
                     "monthlyEarned" to nextMonthly,
                     "earnedMonth" to currentMonth,
                     "captchaToday" to nextCaptcha,
@@ -772,6 +783,7 @@ class FirestoreRepository(context: Context) {
                     "userId" to uid,
                     "maskedName" to AppConstants.maskName(user.displayName),
                     "monthlyCoins" to nextMonthly,
+                    "totalEarned" to nextTotalEarned,
                     "month" to currentMonth,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 ),
@@ -786,10 +798,44 @@ class FirestoreRepository(context: Context) {
             earnedCoins = split.userCoins,
             commissionPercent = config.referralCommissionPercent,
         )
+        tryMarkActiveReferralIfQualified(
+            fromUid = uid,
+            fromName = displayNameForComm,
+            referrerUid = referrerUidForComm,
+            nonCheckInEarned = nextNonCheckInEarned,
+            config = config,
+        )
         split.userCoins
     }
 
-    fun observeMonthlyLeaderboard(monthIso: String, limitCount: Long = 30L): Flow<List<LeaderboardEntry>> = callbackFlow {
+    suspend fun tryMarkActiveReferralIfQualified(
+        fromUid: String,
+        fromName: String,
+        referrerUid: String,
+        nonCheckInEarned: Long,
+        config: AppConfig,
+    ) {
+        val threshold = config.contestActiveRefMinEarned.coerceAtLeast(1L)
+        if (referrerUid.isBlank() || referrerUid == fromUid || nonCheckInEarned < threshold) return
+        try {
+            val docRef = db.collection(AppConstants.ACTIVE_REFERRALS_COLLECTION).document(fromUid)
+            val existing = docRef.get().await()
+            if (existing.exists()) return
+            docRef.set(
+                hashMapOf<String, Any>(
+                    "referrerUid" to referrerUid,
+                    "fromUid" to fromUid,
+                    "fromMaskedName" to AppConstants.maskName(fromName),
+                    "nonCheckInEarned" to nonCheckInEarned,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+        } catch (_: Exception) {
+            // Non-blocking: will retry on next sync
+        }
+    }
+
+    fun observeMonthlyLeaderboard(monthIso: String, limitCount: Long = 100L): Flow<List<LeaderboardEntry>> = callbackFlow {
         val reg = db.collection(AppConstants.LEADERBOARD_COLLECTION)
             .document(monthIso)
             .collection(AppConstants.ENTRIES_SUBCOLLECTION)
@@ -802,6 +848,176 @@ class FirestoreRepository(context: Context) {
                     return@addSnapshotListener
                 }
                 val list = snap?.documents?.mapNotNull { it.toObject(LeaderboardEntry::class.java) }.orEmpty()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    suspend fun fetchLeaderboardPercentile(monthIso: String, userMonthlyCoins: Long): Int? {
+        return try {
+            val col = db.collection(AppConstants.LEADERBOARD_COLLECTION)
+                .document(monthIso)
+                .collection(AppConstants.ENTRIES_SUBCOLLECTION)
+            val total = col.count().get(com.google.firebase.firestore.AggregateSource.SERVER).await().count
+            if (total <= 0L) return null
+            val higher = col.whereGreaterThan("monthlyCoins", userMonthlyCoins)
+                .count().get(com.google.firebase.firestore.AggregateSource.SERVER).await().count
+            val pct = (((higher + 1).toDouble() / total.toDouble()) * 100.0).toInt()
+            pct.coerceIn(1, 99)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun observeReferralContest(limitCount: Long = 100L): Flow<List<ReferralContestEntry>> = callbackFlow {
+        val reg = db.collection(AppConstants.REFERRAL_CONTEST_COLLECTION)
+            .orderBy("activeReferrals", Query.Direction.DESCENDING)
+            .limit(limitCount)
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    handleFirestoreError(error, OperationType.LIST, AppConstants.REFERRAL_CONTEST_COLLECTION)
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.mapNotNull { it.toObject(ReferralContestEntry::class.java) }
+                    .orEmpty()
+                    .sortedWith(compareByDescending<ReferralContestEntry> { it.activeReferrals }.thenByDescending { it.referralIncome })
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    suspend fun syncActiveReferralAndContestEntry(user: UserProfile, config: AppConfig): Long {
+        val uid = user.id.ifBlank { user.userId }
+        if (uid.isBlank()) return 0L
+        return try {
+            // 1) If this user was referred and qualified with non-check-in leaves, record activeReferrals/{uid}
+            tryMarkActiveReferralIfQualified(
+                fromUid = uid,
+                fromName = user.displayName,
+                referrerUid = user.referrerUid,
+                nonCheckInEarned = user.nonCheckInEarned,
+                config = config,
+            )
+            // 2) Count verified active referrals belonging to this user
+            val activeSnap = db.collection(AppConstants.ACTIVE_REFERRALS_COLLECTION)
+                .whereEqualTo("referrerUid", uid)
+                .limit(500)
+                .get()
+                .await()
+            val activeCount = activeSnap.size().toLong()
+            if (activeCount != user.activeReferralCount) {
+                runCatching {
+                    userRef(uid).update(
+                        mapOf(
+                            "activeReferralCount" to activeCount,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    ).await()
+                }
+            }
+            // 3) Publish privacy-safe entry to referralContest if user has any referrals or active count
+            if (activeCount > 0L || user.referralIncome > 0L) {
+                db.collection(AppConstants.REFERRAL_CONTEST_COLLECTION).document(uid).set(
+                    hashMapOf<String, Any>(
+                        "userId" to uid,
+                        "maskedName" to AppConstants.maskName(user.displayName),
+                        "activeReferrals" to activeCount,
+                        "referralIncome" to user.referralIncome.coerceAtLeast(0L),
+                        "totalEarned" to user.totalEarned.coerceAtLeast(0L),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            }
+            activeCount
+        } catch (_: Exception) {
+            user.activeReferralCount
+        }
+    }
+
+    fun observeMyContentSubmissions(uid: String): Flow<List<ContentSubmission>> = callbackFlow {
+        val reg = db.collection(AppConstants.CONTENT_SUBMISSIONS_COLLECTION)
+            .whereEqualTo("userId", uid)
+            .limit(20)
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    handleFirestoreError(error, OperationType.LIST, AppConstants.CONTENT_SUBMISSIONS_COLLECTION)
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.mapNotNull { it.toObject(ContentSubmission::class.java) }
+                    .orEmpty()
+                    .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    suspend fun submitContentCreation(
+        user: UserProfile,
+        platform: ContentPlatform,
+        profileUrl: String,
+        videoUrl: String,
+        note: String,
+        maxSubmissions: Long,
+    ): Result<Unit> = runCatchingFirestore {
+        val uid = currentUid() ?: error("Not signed in")
+        val cleanProfile = profileUrl.trim().take(300)
+        val cleanVideo = videoUrl.trim().take(300)
+        val cleanNote = note.trim().take(500)
+        require(cleanProfile.length >= 6 && (cleanProfile.startsWith("http://") || cleanProfile.startsWith("https://"))) {
+            "Enter a valid profile URL starting with https://"
+        }
+        require(cleanVideo.length >= 6 && (cleanVideo.startsWith("http://") || cleanVideo.startsWith("https://"))) {
+            "Enter a valid video URL starting with https://"
+        }
+        val existing = db.collection(AppConstants.CONTENT_SUBMISSIONS_COLLECTION)
+            .whereEqualTo("userId", uid)
+            .limit(20)
+            .get()
+            .await()
+        val maxAllowed = maxSubmissions.coerceIn(1L, 20L)
+        if (existing.size() >= maxAllowed) {
+            error("Maximum $maxAllowed submissions reached.")
+        }
+        val id = "cs_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}"
+        db.collection(AppConstants.CONTENT_SUBMISSIONS_COLLECTION).document(id).set(
+            hashMapOf<String, Any>(
+                "userId" to uid,
+                "userName" to user.displayName.take(80).ifBlank { "Creator" },
+                "userEmail" to user.email.take(200),
+                "userTotalEarned" to user.totalEarned.coerceAtLeast(0L),
+                "platform" to platform.name,
+                "profileUrl" to cleanProfile,
+                "videoUrl" to cleanVideo,
+                "note" to cleanNote,
+                "status" to ContentSubmissionStatus.OBSERVING.name,
+                "adminNote" to "",
+                "observeDays" to 7L,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+        ).await()
+        createOwnerAlert(
+            title = "New Contest Video (${platform.label})",
+            body = "${user.displayName.ifBlank { "Creator" }} submitted a video link for review.",
+            category = NotificationCategory.UPDATE,
+        )
+    }
+
+    fun observeNews(limitCount: Long = 50L): Flow<List<NewsItem>> = callbackFlow {
+        val reg = db.collection(AppConstants.NEWS_COLLECTION)
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(limitCount)
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    handleFirestoreError(error, OperationType.LIST, AppConstants.NEWS_COLLECTION)
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.mapNotNull { it.toObject(NewsItem::class.java) }
+                    .orEmpty()
+                    .sortedWith(compareByDescending<NewsItem> { it.pinned }.thenByDescending { it.createdAt?.toDate()?.time ?: 0L })
                 trySend(list)
             }
         awaitClose { reg.remove() }

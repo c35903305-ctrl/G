@@ -135,6 +135,18 @@ data class AppConfig(
     val securityEnforceRoot: Boolean = true,
     val securityEnforceMod: Boolean = true,
     val workerUrl: String = "",
+    val contestLeaderboardMinLevel: Long = 10L,
+    val contestLbPrize1Usd: Long = 15L,
+    val contestLbPrize2Usd: Long = 10L,
+    val contestLbPrize3Usd: Long = 5L,
+    val contestReferralMinActive: Long = 10L,
+    val contestReferralMinIncome: Long = 1000L,
+    val contestActiveRefMinEarned: Long = 100L,
+    val contestRefPrize1Usd: Long = 15L,
+    val contestRefPrize2Usd: Long = 10L,
+    val contestRefPrize3Usd: Long = 5L,
+    val contestContentPoolUsd: Long = 1000L,
+    val contestContentMaxSubmissions: Long = 5L,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
     fun toMap(): Map<String, Any> = mapOf(
@@ -176,6 +188,18 @@ data class AppConfig(
         "securityEnforceRoot" to securityEnforceRoot,
         "securityEnforceMod" to securityEnforceMod,
         "workerUrl" to workerUrl.trim().take(200),
+        "contestLeaderboardMinLevel" to contestLeaderboardMinLevel.coerceIn(1L, 10L),
+        "contestLbPrize1Usd" to contestLbPrize1Usd.coerceIn(0L, 100000L),
+        "contestLbPrize2Usd" to contestLbPrize2Usd.coerceIn(0L, 100000L),
+        "contestLbPrize3Usd" to contestLbPrize3Usd.coerceIn(0L, 100000L),
+        "contestReferralMinActive" to contestReferralMinActive.coerceIn(1L, 10000L),
+        "contestReferralMinIncome" to contestReferralMinIncome.coerceIn(0L, 1000000L),
+        "contestActiveRefMinEarned" to contestActiveRefMinEarned.coerceIn(1L, 100000L),
+        "contestRefPrize1Usd" to contestRefPrize1Usd.coerceIn(0L, 100000L),
+        "contestRefPrize2Usd" to contestRefPrize2Usd.coerceIn(0L, 100000L),
+        "contestRefPrize3Usd" to contestRefPrize3Usd.coerceIn(0L, 100000L),
+        "contestContentPoolUsd" to contestContentPoolUsd.coerceIn(0L, 1000000L),
+        "contestContentMaxSubmissions" to contestContentMaxSubmissions.coerceIn(1L, 20L),
         "updatedAt" to FieldValue.serverTimestamp(),
     )
 
@@ -231,6 +255,18 @@ data class AppConfig(
                 securityEnforceRoot = raw["securityEnforceRoot"] as? Boolean ?: true,
                 securityEnforceMod = raw["securityEnforceMod"] as? Boolean ?: true,
                 workerUrl = (raw["workerUrl"] as? String).orEmpty().trim(),
+                contestLeaderboardMinLevel = ((raw["contestLeaderboardMinLevel"] as? Number)?.toLong() ?: 10L).coerceIn(1L, 10L),
+                contestLbPrize1Usd = ((raw["contestLbPrize1Usd"] as? Number)?.toLong() ?: 15L).coerceAtLeast(0L),
+                contestLbPrize2Usd = ((raw["contestLbPrize2Usd"] as? Number)?.toLong() ?: 10L).coerceAtLeast(0L),
+                contestLbPrize3Usd = ((raw["contestLbPrize3Usd"] as? Number)?.toLong() ?: 5L).coerceAtLeast(0L),
+                contestReferralMinActive = ((raw["contestReferralMinActive"] as? Number)?.toLong() ?: 10L).coerceAtLeast(1L),
+                contestReferralMinIncome = ((raw["contestReferralMinIncome"] as? Number)?.toLong() ?: 1000L).coerceAtLeast(0L),
+                contestActiveRefMinEarned = ((raw["contestActiveRefMinEarned"] as? Number)?.toLong() ?: 100L).coerceAtLeast(1L),
+                contestRefPrize1Usd = ((raw["contestRefPrize1Usd"] as? Number)?.toLong() ?: 15L).coerceAtLeast(0L),
+                contestRefPrize2Usd = ((raw["contestRefPrize2Usd"] as? Number)?.toLong() ?: 10L).coerceAtLeast(0L),
+                contestRefPrize3Usd = ((raw["contestRefPrize3Usd"] as? Number)?.toLong() ?: 5L).coerceAtLeast(0L),
+                contestContentPoolUsd = ((raw["contestContentPoolUsd"] as? Number)?.toLong() ?: 1000L).coerceAtLeast(0L),
+                contestContentMaxSubmissions = ((raw["contestContentMaxSubmissions"] as? Number)?.toLong() ?: 5L).coerceIn(1L, 20L),
                 updatedAt = raw["updatedAt"] as? Timestamp,
             )
         }
@@ -249,6 +285,7 @@ data class UserProfile(
     val referrerUid: String = "",
     val coins: Long = 0L,
     val totalEarned: Long = 0L,
+    val nonCheckInEarned: Long = 0L,
     val captchaToday: Long = 0L,
     val quizToday: Long = 0L,
     val scratchToday: Long = 0L,
@@ -257,6 +294,7 @@ data class UserProfile(
     val streakDays: Long = 0L,
     val lastCheckInAt: Timestamp? = null,
     val referralCount: Long = 0L,
+    val activeReferralCount: Long = 0L,
     val referralIncome: Long = 0L,
     val monthlyEarned: Long = 0L,
     val earnedMonth: String = "",
@@ -387,3 +425,70 @@ data class AuditLog(
     val details: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
 )
+
+enum class ContentPlatform(val label: String) {
+    YOUTUBE("YouTube"),
+    TIKTOK("TikTok"),
+    INSTAGRAM("Instagram"),
+    FACEBOOK("Facebook"),
+    X("X / Twitter"),
+    OTHERS("Others"),
+}
+
+enum class ContentSubmissionStatus(val labelEn: String, val labelBn: String) {
+    OBSERVING("Observing", "পর্যবেক্ষণে"),
+    APPROVED("Approved", "অনুমোদিত"),
+    REJECTED("Rejected", "বাতিল"),
+}
+
+enum class NewsTag(val labelEn: String, val labelBn: String) {
+    NEWS("News", "নিউজ"),
+    ANNOUNCEMENT("Announcement", "ঘোষণা"),
+    CONTEST("Contest", "কনটেস্ট"),
+    UPDATE("Update", "আপডেট"),
+    PAYOUT("Payout", "পেমেন্ট"),
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ReferralContestEntry(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val maskedName: String = "",
+    val activeReferrals: Long = 0L,
+    val referralIncome: Long = 0L,
+    val totalEarned: Long = 0L,
+    val qualified: Boolean = false,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ContentSubmission(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val userName: String = "",
+    val userEmail: String = "",
+    val userTotalEarned: Long = 0L,
+    val platform: String = ContentPlatform.YOUTUBE.name,
+    val profileUrl: String = "",
+    val videoUrl: String = "",
+    val note: String = "",
+    val status: String = ContentSubmissionStatus.OBSERVING.name,
+    val observeDays: Long = 7L,
+    val adminNote: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class NewsItem(
+    @DocumentId val id: String = "",
+    val title: String = "",
+    val body: String = "",
+    val tag: String = NewsTag.ANNOUNCEMENT.name,
+    val pinned: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+)
+

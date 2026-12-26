@@ -14,12 +14,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -29,7 +29,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -40,6 +39,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.AppConstants
@@ -58,20 +58,19 @@ private data class DailyBucket(
 )
 
 /**
- * Sleek glowing earnings spline chart matching the obsidian dot-grid screenshot:
- * - Toggle between "7 days" and "30 days"
- * - Shows total USD equivalent + task count + Leaves earned
- * - Glowing smooth bezier stroke, soft vertical area gradient, bright endpoint dot
- * - Tap anywhere along the graph to inspect that day's earnings
+ * App-themed toggleable earnings spline chart designed to live INSIDE the Dashboard hero card.
+ * - Matches Leaf Rewards' emerald-mint palette
+ * - Toggle between "7 days" and "30 days" (48dp touch targets)
+ * - Tap anywhere along the spline to inspect that day's leaves, USD estimate, and task count
  */
 @Composable
-fun EarningsChartCard(
+fun EmbeddedEarningsChart(
     taskLogs: List<TaskLog>,
     coinsPerUsd: Long,
     isBengali: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    var selectedRange by remember { mutableIntStateOf(30) } // 7 or 30 days
+    var selectedRange by remember { mutableIntStateOf(7) } // Default 7d, toggleable to 30d
     var inspectedIndex by remember(selectedRange) { mutableStateOf<Int?>(null) }
 
     val buckets = remember(taskLogs, selectedRange) {
@@ -98,246 +97,238 @@ fun EarningsChartCard(
         else -> if (isBengali) "গত ৩০ দিন" else "LAST 30 DAYS"
     }
 
-    val cardBg = Brush.verticalGradient(
-        colors = listOf(Color(0xFF131117), Color(0xFF0E0C10), Color(0xFF1A1012)),
-    )
-    val glowStroke = Color(0xFFFF8F5C)
-    val glowCore = Color(0xFFFFC19A)
-    val borderStroke = Color.White.copy(alpha = 0.08f)
+    val glowMint = Color(0xFF7FE0B6)
+    val glowBright = Color(0xFFD5F9E8)
+    val containerTint = Color.White.copy(alpha = 0.08f)
+    val borderTint = Color.White.copy(alpha = 0.14f)
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .shadow(14.dp, RoundedCornerShape(24.dp), spotColor = Color(0xFF2B120C).copy(alpha = 0.5f))
-            .clip(RoundedCornerShape(24.dp))
-            .background(cardBg)
-            .border(1.dp, borderStroke, RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape(20.dp))
+            .background(containerTint)
+            .border(1.dp, borderTint, RoundedCornerShape(20.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp)
             .testTag("home_earnings_chart_card"),
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = headerLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 1.4.sp,
-                        color = Color(0xFFA0A0A8),
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Row(
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = "+$${String.format(Locale.US, "%.2f", displayUsd)}",
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White,
-                            maxLines = 1,
-                        )
-                        Text(
-                            text = if (isBengali) "$displayTasks টাস্ক" else "$displayTasks tasks",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = Color(0xFF9F9FA8),
-                            modifier = Modifier.padding(bottom = 3.dp),
-                            maxLines = 1,
-                        )
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        LeafTokenIcon(size = 13.dp)
-                        Text(
-                            text = "${AppConstants.formatCoins(displayLeaves)} ${if (isBengali) "পাতা" else "leaves"}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFFFC19A),
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                }
-
-                // Segmented "7 days" | "30 days" pill matching screenshot
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = Color(0xFF212026),
-                    modifier = Modifier
-                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp)),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = headerLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 1.1.sp,
+                    color = Color.White.copy(alpha = 0.72f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Row(modifier = Modifier.padding(3.dp)) {
-                        RangeTogglePill(
-                            label = if (isBengali) "৭ দিন" else "7 days",
-                            selected = selectedRange == 7,
-                            onClick = {
-                                selectedRange = 7
-                                inspectedIndex = null
-                            },
-                            testTag = "chart_toggle_7d",
-                        )
-                        RangeTogglePill(
-                            label = if (isBengali) "৩০ দিন" else "30 days",
-                            selected = selectedRange == 30,
-                            onClick = {
-                                selectedRange = 30
-                                inspectedIndex = null
-                            },
-                            testTag = "chart_toggle_30d",
-                        )
-                    }
+                    Text(
+                        text = "+$${String.format(Locale.US, "%.2f", displayUsd)}",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = if (isBengali) "• $displayTasks টাস্ক" else "• $displayTasks tasks",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.75f),
+                        modifier = Modifier.padding(bottom = 2.dp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    LeafTokenIcon(size = 12.dp)
+                    Text(
+                        text = "${AppConstants.formatCoins(displayLeaves)} ${if (isBengali) "পাতা" else "leaves"}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = glowMint,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.width(8.dp))
 
-            // Glowing Smooth Spline Chart over subtle dot-grid background
-            Canvas(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(126.dp)
-                    .pointerInput(buckets) {
-                        detectTapGestures { offset ->
-                            if (buckets.size > 1 && size.width > 0) {
-                                val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
-                                val idx = (frac * (buckets.lastIndex)).roundToInt().coerceIn(0, buckets.lastIndex)
-                                inspectedIndex = if (inspectedIndex == idx) null else idx
-                            }
-                        }
-                    },
+            // Segmented "7d" | "30d" toggle matching app emerald-mint theme
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = Color.Black.copy(alpha = 0.22f),
+                modifier = Modifier.border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp)),
             ) {
-                val w = size.width
-                val h = size.height
-                val topPad = 14.dp.toPx()
-                val bottomPad = 10.dp.toPx()
-                val chartH = (h - topPad - bottomPad).coerceAtLeast(10f)
-                val endPad = 10.dp.toPx()
-                val drawW = (w - endPad).coerceAtLeast(10f)
-
-                // Subtle dot-matrix grid matching screenshot
-                val cols = 10
-                val rows = 4
-                for (r in 0..rows) {
-                    val y = topPad + (chartH * r / rows)
-                    for (c in 0..cols) {
-                        val x = (drawW * c / cols)
-                        drawCircle(
-                            color = Color.White.copy(alpha = 0.08f),
-                            radius = 1.6.dp.toPx(),
-                            center = Offset(x, y),
-                        )
-                    }
+                Row(modifier = Modifier.padding(2.dp)) {
+                    HeroRangeTogglePill(
+                        label = if (isBengali) "৭ দিন" else "7d",
+                        selected = selectedRange == 7,
+                        onClick = {
+                            selectedRange = 7
+                            inspectedIndex = null
+                        },
+                        testTag = "chart_toggle_7d",
+                    )
+                    HeroRangeTogglePill(
+                        label = if (isBengali) "৩০ দিন" else "30d",
+                        selected = selectedRange == 30,
+                        onClick = {
+                            selectedRange = 30
+                            inspectedIndex = null
+                        },
+                        testTag = "chart_toggle_30d",
+                    )
                 }
-
-                if (buckets.isEmpty()) return@Canvas
-                val maxVal = buckets.maxOf { it.leaves }.coerceAtLeast(1L).toFloat()
-                val hasData = buckets.any { it.leaves > 0L }
-
-                val points = buckets.mapIndexed { idx, bucket ->
-                    val x = if (buckets.size == 1) drawW else (drawW * idx / buckets.lastIndex)
-                    val norm = if (hasData) (bucket.leaves.toFloat() / maxVal) else 0f
-                    val y = topPad + chartH - (norm * chartH)
-                    Offset(x, y)
-                }
-
-                // Build smooth cubic-bezier path
-                val linePath = Path().apply {
-                    moveTo(points.first().x, points.first().y)
-                    for (i in 0 until points.lastIndex) {
-                        val p0 = points[i]
-                        val p1 = points[i + 1]
-                        val midX = (p0.x + p1.x) / 2f
-                        cubicTo(midX, p0.y, midX, p1.y, p1.x, p1.y)
-                    }
-                }
-
-                // Soft translucent area fill beneath spline
-                val fillPath = Path().apply {
-                    addPath(linePath)
-                    lineTo(points.last().x, h)
-                    lineTo(points.first().x, h)
-                    close()
-                }
-                drawPath(
-                    path = fillPath,
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            glowStroke.copy(alpha = 0.24f),
-                            glowStroke.copy(alpha = 0.06f),
-                            Color.Transparent,
-                        ),
-                        startY = topPad,
-                        endY = h,
-                    ),
-                )
-
-                // Multi-layer glowing stroke
-                drawPath(
-                    path = linePath,
-                    color = glowStroke.copy(alpha = 0.20f),
-                    style = Stroke(width = 11.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-                )
-                drawPath(
-                    path = linePath,
-                    color = glowStroke.copy(alpha = 0.45f),
-                    style = Stroke(width = 5.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-                )
-                drawPath(
-                    path = linePath,
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(glowStroke, Color(0xFFFFA575), glowCore),
-                    ),
-                    style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-                )
-
-                // Highlight inspected point OR rightmost latest point
-                val activeIdx = inspectedIndex?.coerceIn(0, points.lastIndex) ?: points.lastIndex
-                val activePt = points[activeIdx]
-
-                // Soft glow halo around active dot
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(glowStroke.copy(alpha = 0.55f), Color.Transparent),
-                        center = activePt,
-                        radius = 15.dp.toPx(),
-                    ),
-                    radius = 15.dp.toPx(),
-                    center = activePt,
-                )
-                drawCircle(
-                    color = Color(0xFFFF8F5C).copy(alpha = 0.35f),
-                    radius = 9.dp.toPx(),
-                    center = activePt,
-                )
-                drawCircle(
-                    color = Color.White,
-                    radius = 4.6.dp.toPx(),
-                    center = activePt,
-                )
             }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(92.dp)
+                .pointerInput(buckets) {
+                    detectTapGestures { offset ->
+                        if (buckets.size > 1 && size.width > 0) {
+                            val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                            val idx = (frac * buckets.lastIndex).roundToInt().coerceIn(0, buckets.lastIndex)
+                            inspectedIndex = if (inspectedIndex == idx) null else idx
+                        }
+                    }
+                },
+        ) {
+            val w = size.width
+            val h = size.height
+            val topPad = 10.dp.toPx()
+            val bottomPad = 8.dp.toPx()
+            val chartH = (h - topPad - bottomPad).coerceAtLeast(10f)
+            val endPad = 8.dp.toPx()
+            val drawW = (w - endPad).coerceAtLeast(10f)
+
+            // Subtle dot-matrix grid
+            val cols = 9
+            val rows = 3
+            for (r in 0..rows) {
+                val y = topPad + (chartH * r / rows)
+                for (c in 0..cols) {
+                    val x = drawW * c / cols
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.12f),
+                        radius = 1.4.dp.toPx(),
+                        center = Offset(x, y),
+                    )
+                }
+            }
+
+            if (buckets.isEmpty()) return@Canvas
+            val maxVal = buckets.maxOf { it.leaves }.coerceAtLeast(1L).toFloat()
+            val hasData = buckets.any { it.leaves > 0L }
+
+            val points = buckets.mapIndexed { idx, bucket ->
+                val x = if (buckets.size == 1) drawW else (drawW * idx / buckets.lastIndex)
+                val norm = if (hasData) (bucket.leaves.toFloat() / maxVal) else 0f
+                val y = topPad + chartH - (norm * chartH)
+                Offset(x, y)
+            }
+
+            val linePath = Path().apply {
+                moveTo(points.first().x, points.first().y)
+                for (i in 0 until points.lastIndex) {
+                    val p0 = points[i]
+                    val p1 = points[i + 1]
+                    val midX = (p0.x + p1.x) / 2f
+                    cubicTo(midX, p0.y, midX, p1.y, p1.x, p1.y)
+                }
+            }
+
+            val fillPath = Path().apply {
+                addPath(linePath)
+                lineTo(points.last().x, h)
+                lineTo(points.first().x, h)
+                close()
+            }
+            drawPath(
+                path = fillPath,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        glowMint.copy(alpha = 0.34f),
+                        glowMint.copy(alpha = 0.08f),
+                        Color.Transparent,
+                    ),
+                    startY = topPad,
+                    endY = h,
+                ),
+            )
+
+            // Multi-layer glowing emerald-mint stroke
+            drawPath(
+                path = linePath,
+                color = glowMint.copy(alpha = 0.24f),
+                style = Stroke(width = 8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+            )
+            drawPath(
+                path = linePath,
+                brush = Brush.horizontalGradient(
+                    colors = listOf(glowMint, glowBright),
+                ),
+                style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+            )
+
+            val activeIdx = inspectedIndex?.coerceIn(0, points.lastIndex) ?: points.lastIndex
+            val activePt = points[activeIdx]
+
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(glowMint.copy(alpha = 0.65f), Color.Transparent),
+                    center = activePt,
+                    radius = 13.dp.toPx(),
+                ),
+                radius = 13.dp.toPx(),
+                center = activePt,
+            )
+            drawCircle(
+                color = Color.White,
+                radius = 4.2.dp.toPx(),
+                center = activePt,
+            )
         }
     }
 }
 
 @Composable
-private fun RangeTogglePill(
+private fun HeroRangeTogglePill(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
     testTag: String,
 ) {
     val bg by animateColorAsState(
-        targetValue = if (selected) Color(0xFF434149) else Color.Transparent,
+        targetValue = if (selected) Color(0xFF7FE0B6) else Color.Transparent,
         label = "chart_toggle_bg",
+    )
+    val fg by animateColorAsState(
+        targetValue = if (selected) Color(0xFF0A3928) else Color.White.copy(alpha = 0.85f),
+        label = "chart_toggle_fg",
     )
     Box(
         modifier = Modifier
+            .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(11.dp))
             .background(bg)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
             .testTag(testTag),
         contentAlignment = Alignment.Center,
     ) {
@@ -345,7 +336,7 @@ private fun RangeTogglePill(
             text = label,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) Color.White else Color(0xFFA0A0A8),
+            color = fg,
             maxLines = 1,
         )
     }

@@ -977,3 +977,219 @@ test("balanceLogs, notification deep-link fields, and ticket close/reopen enforc
   }));
 });
 
+test("Contests, active referrals, nonCheckInEarned, contentSubmissions, and news enforce strict rules", async () => {
+  const ts = new Date(Date.now() - 4000);
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID, { email: OWNER_EMAIL, email_verified: true }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+
+  // Seed config with contest rules
+  const cfg = validConfig(ts);
+  cfg.contestLeaderboardMinLevel = 10;
+  cfg.contestLbPrize1Usd = 15;
+  cfg.contestLbPrize2Usd = 10;
+  cfg.contestLbPrize3Usd = 5;
+  cfg.contestReferralMinActive = 10;
+  cfg.contestReferralMinIncome = 1000;
+  cfg.contestActiveRefMinEarned = 100;
+  cfg.contestRefPrize1Usd = 15;
+  cfg.contestRefPrize2Usd = 10;
+  cfg.contestRefPrize3Usd = 5;
+  cfg.contestContentPoolUsd = 1000;
+  cfg.contestContentMaxSubmissions = 5;
+  await assertSucceeds(ownerDb.collection("appConfig").doc("public").set(cfg));
+
+  // Seed Alice & Bob profiles
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validUser(ALICE_UID, "alice@example.com", ts)));
+  const bobProfile = validUser(BOB_UID, "bob@example.com", ts);
+  bobProfile.displayName = "Bob";
+  bobProfile.referralCode = "CMBOB01";
+  await assertSucceeds(bobDb.collection("users").doc(BOB_UID).set(bobProfile));
+
+  // 1) leaderboard entry with optional totalEarned succeeds
+  await assertSucceeds(
+    aliceDb.collection("leaderboard").doc("2026-12").collection("entries").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      maskedName: "Al***ce",
+      monthlyCoins: 150,
+      totalEarned: 2500,
+      month: "2026-12",
+      updatedAt: ts,
+    })
+  );
+
+  // 2) nonCheckInEarned increments properly on game reward
+  await assertSucceeds(
+    bobDb.collection("users").doc(BOB_UID).update({
+      coins: 120,
+      totalEarned: 120,
+      nonCheckInEarned: 120,
+      captchaToday: 1,
+      todayDate: "2026-12-26",
+      lastTaskAt: new Date(Date.now() - 2000),
+      riskFlag: false,
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+
+  // 3) activeReferrals/{fromUid}: Bob qualifies (>= 100 nonCheckInEarned), cannot spoof self or exceed own nonCheckInEarned
+  await assertFails(
+    bobDb.collection("activeReferrals").doc(BOB_UID).set({
+      referrerUid: BOB_UID,
+      fromUid: BOB_UID,
+      fromMaskedName: "B*b",
+      nonCheckInEarned: 120,
+      createdAt: ts,
+    })
+  );
+  await assertFails(
+    bobDb.collection("activeReferrals").doc(BOB_UID).set({
+      referrerUid: ALICE_UID,
+      fromUid: BOB_UID,
+      fromMaskedName: "B*b",
+      nonCheckInEarned: 500,
+      createdAt: ts,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("activeReferrals").doc(BOB_UID).set({
+      referrerUid: ALICE_UID,
+      fromUid: BOB_UID,
+      fromMaskedName: "B*b",
+      nonCheckInEarned: 120,
+      createdAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("activeReferrals").where("referrerUid", "==", ALICE_UID).get()
+  );
+
+  // 4) referralContest/{userId}: own entry succeeds without extra 'qualified' field, spoofing fails
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(ALICE_UID).update({
+      referralIncome: 1200,
+      totalEarned: 2500,
+    });
+  });
+  await assertSucceeds(
+    aliceDb.collection("referralContest").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      maskedName: "Al***ce",
+      activeReferrals: 10,
+      referralIncome: 1200,
+      totalEarned: 2500,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("referralContest").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      maskedName: "Al***ce",
+      activeReferrals: 10,
+      referralIncome: 1200,
+      totalEarned: 2500,
+      qualified: true,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    bobDb.collection("referralContest").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      maskedName: "Ha***er",
+      activeReferrals: 99,
+      referralIncome: 99999,
+      totalEarned: 99999,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(bobDb.collection("referralContest").get());
+
+  // 5) contentSubmissions/{id}: user creates OBSERVING 7d, cannot self-approve; owner approves/extends 30d
+  await assertSucceeds(
+    aliceDb.collection("contentSubmissions").doc("sub_1").set({
+      userId: ALICE_UID,
+      userName: "Alice",
+      userEmail: "alice@example.com",
+      userTotalEarned: 2500,
+      platform: "YOUTUBE",
+      profileUrl: "https://youtube.com/@alice",
+      videoUrl: "https://youtube.com/watch?v=abc123",
+      note: "Review video",
+      status: "OBSERVING",
+      observeDays: 7,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("contentSubmissions").doc("sub_bad").set({
+      userId: ALICE_UID,
+      userName: "Alice",
+      userEmail: "alice@example.com",
+      userTotalEarned: 2500,
+      platform: "YOUTUBE",
+      profileUrl: "https://youtube.com/@alice",
+      videoUrl: "https://youtube.com/watch?v=abc123",
+      note: "Auto approve",
+      status: "APPROVED",
+      observeDays: 7,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("contentSubmissions").doc("sub_1").update({
+      status: "APPROVED",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(bobDb.collection("contentSubmissions").doc("sub_1").get());
+  await assertSucceeds(
+    ownerDb.collection("contentSubmissions").doc("sub_1").update({
+      status: "OBSERVING",
+      observeDays: 30,
+      adminNote: "Checking retention for 30 days",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(
+    ownerDb.collection("contentSubmissions").doc("sub_1").update({
+      status: "APPROVED",
+      observeDays: 30,
+      adminNote: "Great video!",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // 6) news/{newsId}: owner creates, pins, deletes; signed-in user reads only
+  await assertSucceeds(
+    ownerDb.collection("news").doc("nw_1").set({
+      title: "Contest Live!",
+      body: "Join Leafboard, Content, and Referral contests now.",
+      tag: "CONTEST",
+      pinned: false,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(aliceDb.collection("news").get());
+  await assertFails(
+    aliceDb.collection("news").doc("nw_fake").set({
+      title: "Fake News",
+      body: "Should be blocked",
+      tag: "NEWS",
+      pinned: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    ownerDb.collection("news").doc("nw_1").update({
+      pinned: true,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertSucceeds(ownerDb.collection("news").doc("nw_1").delete());
+});
+
+

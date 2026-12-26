@@ -11,6 +11,10 @@ import com.example.core.ThemeMode
 import com.example.core.toUserFriendlyMessage
 import com.example.data.model.AppConfig
 import com.example.data.model.BalanceLog
+import com.example.data.model.ContentSubmission
+import com.example.data.model.ContentSubmissionStatus
+import com.example.data.model.NewsItem
+import com.example.data.model.NewsTag
 import com.example.data.model.NotificationCategory
 import com.example.data.model.NotificationItem
 import com.example.data.model.SupportTicket
@@ -51,6 +55,8 @@ data class AdminUiState(
     val activeTicketMessages: List<TicketMessage> = emptyList(),
     val ownerNotifications: List<NotificationItem> = emptyList(),
     val unreadAlertsCount: Int = 0,
+    val contentSubmissions: List<ContentSubmission> = emptyList(),
+    val newsItems: List<NewsItem> = emptyList(),
     val inspectedUserLogs: List<TaskLog> = emptyList(),
     val userDetail: UserDetailBundle? = null,
     val usdtToBdtRate: Double = 120.0,
@@ -150,6 +156,16 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(ownerNotifications = filtered, unreadAlertsCount = filtered.count { n -> !n.read })
                 }
                 dispatchOwnerPushAlerts(filtered)
+            }
+        }
+        jobs += viewModelScope.launch {
+            repository.observeAllContentSubmissions().catch { }.collect { list ->
+                _uiState.update { it.copy(contentSubmissions = list) }
+            }
+        }
+        jobs += viewModelScope.launch {
+            repository.observeNews().catch { }.collect { list ->
+                _uiState.update { it.copy(newsItems = list) }
             }
         }
     }
@@ -393,6 +409,70 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                     refreshTickets()
                     onReopened()
                 }
+                .onFailure { err -> _uiState.update { it.copy(isBusy = false, errorMessage = err.toUserFriendlyMessage()) } }
+        }
+    }
+
+    fun updateContentSubmission(
+        submission: ContentSubmission,
+        status: ContentSubmissionStatus,
+        observeDays: Long,
+        adminNote: String,
+        onDone: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            repository.updateContentSubmission(submission, status, observeDays, adminNote)
+                .onSuccess {
+                    val label = when (status) {
+                        ContentSubmissionStatus.APPROVED -> "Submission approved & user notified!"
+                        ContentSubmissionStatus.REJECTED -> "Submission rejected & user notified."
+                        ContentSubmissionStatus.OBSERVING -> "Observation updated to ${observeDays}d & user notified."
+                    }
+                    _uiState.update { it.copy(isBusy = false, bannerMessage = label) }
+                    onDone()
+                }
+                .onFailure { err -> _uiState.update { it.copy(isBusy = false, errorMessage = err.toUserFriendlyMessage()) } }
+        }
+    }
+
+    fun createNewsItem(
+        title: String,
+        body: String,
+        tag: NewsTag,
+        pinned: Boolean,
+        sendPush: Boolean,
+        onDone: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            repository.createNewsItem(title, body, tag, pinned, sendPush)
+                .onSuccess {
+                    val msg = if (sendPush) "News published & pushed to all users!" else "News published!"
+                    _uiState.update { it.copy(isBusy = false, bannerMessage = msg) }
+                    onDone()
+                }
+                .onFailure { err -> _uiState.update { it.copy(isBusy = false, errorMessage = err.toUserFriendlyMessage()) } }
+        }
+    }
+
+    fun toggleNewsPin(item: NewsItem) {
+        val nextPinned = !item.pinned
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            repository.toggleNewsPin(item, nextPinned)
+                .onSuccess {
+                    _uiState.update { it.copy(isBusy = false, bannerMessage = if (nextPinned) "News pinned to top" else "News unpinned") }
+                }
+                .onFailure { err -> _uiState.update { it.copy(isBusy = false, errorMessage = err.toUserFriendlyMessage()) } }
+        }
+    }
+
+    fun deleteNewsItem(id: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            repository.deleteNewsItem(id)
+                .onSuccess { _uiState.update { it.copy(isBusy = false, bannerMessage = "News item deleted") } }
                 .onFailure { err -> _uiState.update { it.copy(isBusy = false, errorMessage = err.toUserFriendlyMessage()) } }
         }
     }

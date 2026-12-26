@@ -31,6 +31,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -303,6 +304,21 @@ fun WalletScreen(
                     placeholder = ruleMinLeaves.toString(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
+                    trailingIcon = {
+                        TextButton(
+                            onClick = { coinsInput = balance.coerceAtLeast(0L).toString() },
+                            enabled = balance > 0L,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            modifier = Modifier.testTag("withdraw_max_btn"),
+                        ) {
+                            Text(
+                                text = "MAX",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (balance > 0L) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
                     testTag = "withdraw_coins_input",
                     modifier = Modifier.fillMaxWidth(),
                 )

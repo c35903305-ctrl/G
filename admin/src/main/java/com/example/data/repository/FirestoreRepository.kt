@@ -9,6 +9,10 @@ import com.example.core.ServerTimeProvider
 import com.example.core.handleFirestoreError
 import com.example.data.model.AppConfig
 import com.example.data.model.BalanceLog
+import com.example.data.model.ContentSubmission
+import com.example.data.model.ContentSubmissionStatus
+import com.example.data.model.NewsItem
+import com.example.data.model.NewsTag
 import com.example.data.model.NotificationCategory
 import com.example.data.model.NotificationItem
 import com.example.data.model.SupportTicket
@@ -1007,6 +1011,129 @@ class FirestoreRepository(context: Context) {
             if (raw.containsKey(key)) migrate[key] = FieldValue.delete()
         }
         return migrate
+    }
+
+    // --- Content Creation Contest & News Moderation ---
+
+    fun observeAllContentSubmissions(): Flow<List<ContentSubmission>> = callbackFlow {
+        val reg = db.collection(AppConstants.CONTENT_SUBMISSIONS_COLLECTION)
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(100)
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    handleFirestoreError(error, OperationType.LIST, AppConstants.CONTENT_SUBMISSIONS_COLLECTION)
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.mapNotNull { it.toObject(ContentSubmission::class.java) }.orEmpty()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    suspend fun updateContentSubmission(
+        submission: ContentSubmission,
+        status: ContentSubmissionStatus,
+        observeDays: Long,
+        adminNote: String,
+    ): Result<Unit> = runCatchingFirestore {
+        val safeDays = if (observeDays == 30L) 30L else 7L
+        val cleanNote = adminNote.trim().take(300)
+        db.collection(AppConstants.CONTENT_SUBMISSIONS_COLLECTION)
+            .document(submission.id)
+            .update(
+                mapOf(
+                    "status" to status.name,
+                    "observeDays" to safeDays,
+                    "adminNote" to cleanNote,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+
+        val (title, body) = when (status) {
+            ContentSubmissionStatus.APPROVED -> "Content Submission Approved!" to
+                "Your ${submission.platform} video submission was approved for the Content Creation Contest. ${cleanNote}".trim()
+            ContentSubmissionStatus.REJECTED -> "Content Submission Rejected" to
+                "Your ${submission.platform} video submission was rejected. ${cleanNote}".trim()
+            ContentSubmissionStatus.OBSERVING -> "Observation Extended (${safeDays}d)" to
+                "Your ${submission.platform} video submission is under ${safeDays}-day observation. ${cleanNote}".trim()
+        }
+        sendUserNotification(
+            targetUid = submission.userId,
+            title = title,
+            body = body.take(600),
+            category = NotificationCategory.UPDATE,
+            targetScreen = "CONTENT_CONTEST",
+            targetId = submission.id,
+        )
+    }
+
+    fun observeNews(): Flow<List<NewsItem>> = callbackFlow {
+        val reg = db.collection(AppConstants.NEWS_COLLECTION)
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(50)
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    handleFirestoreError(error, OperationType.LIST, AppConstants.NEWS_COLLECTION)
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.mapNotNull { it.toObject(NewsItem::class.java) }
+                    .orEmpty()
+                    .sortedWith(
+                        compareByDescending<NewsItem> { it.pinned }
+                            .thenByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                    )
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    suspend fun createNewsItem(
+        title: String,
+        body: String,
+        tag: NewsTag,
+        pinned: Boolean,
+        sendPush: Boolean,
+    ): Result<Unit> = runCatchingFirestore {
+        val cleanTitle = title.trim().take(120)
+        val cleanBody = body.trim().take(1200)
+        require(cleanTitle.length >= 2) { "Title must be at least 2 characters" }
+        require(cleanBody.length >= 2) { "Body must be at least 2 characters" }
+        val id = "nw_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}"
+        db.collection(AppConstants.NEWS_COLLECTION).document(id).set(
+            hashMapOf<String, Any>(
+                "title" to cleanTitle,
+                "body" to cleanBody,
+                "tag" to tag.name,
+                "pinned" to pinned,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+        ).await()
+
+        if (sendPush) {
+            sendGlobalNotification(
+                title = cleanTitle.take(100),
+                body = cleanBody.take(600),
+                category = NotificationCategory.UPDATE,
+                targetScreen = "NEWS",
+                targetId = id,
+            )
+        }
+    }
+
+    suspend fun toggleNewsPin(item: NewsItem, pinned: Boolean): Result<Unit> = runCatchingFirestore {
+        db.collection(AppConstants.NEWS_COLLECTION).document(item.id).update(
+            mapOf(
+                "pinned" to pinned,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+        ).await()
+    }
+
+    suspend fun deleteNewsItem(id: String): Result<Unit> = runCatchingFirestore {
+        db.collection(AppConstants.NEWS_COLLECTION).document(id).delete().await()
     }
 
     private suspend fun <T> runCatchingFirestore(block: suspend () -> T): Result<T> {

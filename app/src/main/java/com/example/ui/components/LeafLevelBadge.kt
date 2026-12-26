@@ -51,6 +51,7 @@ fun LeafLevelBadge(
     level: LeafLevel,
     size: Dp = 56.dp,
     unlocked: Boolean = true,
+    showLevelPill: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     Box(
@@ -211,21 +212,23 @@ fun LeafLevelBadge(
             }
         }
         // Subtle tiny level number pill at the bottom
-        Surface(
-            shape = CircleShape,
-            color = if (unlocked) level.secondaryColor else Color(0xFF3E4543),
-            shadowElevation = 2.dp,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 0.dp),
-        ) {
-            Text(
-                text = "L${level.level}",
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.ExtraBold,
-                color = if (unlocked) level.rimColor else Color(0xFFAEB5B2),
-                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-            )
+        if (showLevelPill) {
+            Surface(
+                shape = CircleShape,
+                color = if (unlocked) level.secondaryColor else Color(0xFF3E4543),
+                shadowElevation = 2.dp,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 0.dp),
+            ) {
+                Text(
+                    text = "L${level.level}",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (unlocked) level.rimColor else Color(0xFFAEB5B2),
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                )
+            }
         }
     }
 }
@@ -327,7 +330,7 @@ fun LeafLevelChip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            LeafLevelBadge(level = level, size = 26.dp)
+            LeafLevelBadge(level = level, size = 26.dp, showLevelPill = false)
             Column {
                 Text(
                     text = "Lv ${level.level} • ${level.displayName(isBengali)}",
@@ -365,19 +368,25 @@ fun LeafLevelProgressBar(
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
                 color = textColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
             )
+            Spacer(Modifier.width(8.dp))
             Text(
                 text = if (next != null) {
                     if (isBengali) {
                         "পরবর্তী: ${AppConstants.formatCoins(progress.leavesToNext)} পাতা"
                     } else {
-                        "${AppConstants.formatCoins(progress.leavesToNext)} leaves to Lv ${next.level}"
+                        "${AppConstants.formatCoins(progress.leavesToNext)} to Lv ${next.level}"
                     }
                 } else {
                     if (isBengali) "সর্বোচ্চ লেভেল!" else "MAX LEVEL"
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = mutedColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         Spacer(Modifier.height(6.dp))

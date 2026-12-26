@@ -14,9 +14,13 @@ import com.example.core.ThemeMode
 import com.example.core.toUserFriendlyMessage
 import com.example.data.model.AppConfig
 import com.example.data.model.BalanceLog
+import com.example.data.model.ContentPlatform
+import com.example.data.model.ContentSubmission
 import com.example.data.model.LeaderboardEntry
+import com.example.data.model.NewsItem
 import com.example.data.model.NotificationItem
 import com.example.data.model.RecentPayout
+import com.example.data.model.ReferralContestEntry
 import com.example.data.model.ReferralReward
 import com.example.data.model.SupportTicket
 import com.example.data.model.TaskLog
@@ -64,8 +68,14 @@ data class MainUiState(
     val cooldownByGame: Map<TaskType, Long> = emptyMap(),
     val nextCheckInRemainingSec: Long = 0L,
     val leaderboard: List<LeaderboardEntry> = emptyList(),
+    val leaderboardPercentile: Int? = null,
+    val referralContest: List<ReferralContestEntry> = emptyList(),
+    val verifiedActiveReferrals: Long = 0L,
+    val contentSubmissions: List<ContentSubmission> = emptyList(),
+    val newsItems: List<NewsItem> = emptyList(),
     val currentMonthIso: String = ServerTimeProvider.currentMonthIso(),
     val isLoadingLeaderboard: Boolean = false,
+    val isLoadingNews: Boolean = false,
     val serverTimeSynced: Boolean = false,
     val clockTampered: Boolean = false,
     val securityReport: SecurityReport = SecurityReport(),
@@ -105,6 +115,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var globalNotifJob: Job? = null
     private var userNotifJob: Job? = null
     private var leaderboardJob: Job? = null
+    private var referralContestJob: Job? = null
+    private var contentSubJob: Job? = null
+    private var newsJob: Job? = null
     private var recentPayoutsJob: Job? = null
     private var referralRewardsJob: Job? = null
     private var ratePollJob: Job? = null
@@ -245,10 +258,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(currentMonthIso = monthIso, isLoadingLeaderboard = true) }
         leaderboardJob?.cancel()
         leaderboardJob = viewModelScope.launch {
-            repository.observeMonthlyLeaderboard(monthIso)
+            repository.observeMonthlyLeaderboard(monthIso, limitCount = 100L)
                 .catch { _uiState.update { it.copy(isLoadingLeaderboard = false) } }
                 .collect { entries ->
                     _uiState.update { it.copy(leaderboard = entries, isLoadingLeaderboard = false) }
+                    val me = _uiState.value.user
+                    if (me != null && entries.none { it.userId == uid }) {
+                        val pct = repository.fetchLeaderboardPercentile(monthIso, me.monthlyEarned)
+                        _uiState.update { it.copy(leaderboardPercentile = pct) }
+                    } else if (entries.any { it.userId == uid }) {
+                        _uiState.update { it.copy(leaderboardPercentile = null) }
+                    }
+                }
+        }
+
+        referralContestJob?.cancel()
+        referralContestJob = viewModelScope.launch {
+            repository.observeReferralContest(limitCount = 100L)
+                .catch { }
+                .collect { entries ->
+                    _uiState.update { it.copy(referralContest = entries) }
+                }
+        }
+
+        contentSubJob?.cancel()
+        contentSubJob = viewModelScope.launch {
+            repository.observeMyContentSubmissions(uid)
+                .catch { }
+                .collect { subs ->
+                    _uiState.update { it.copy(contentSubmissions = subs) }
+                }
+        }
+
+        newsJob?.cancel()
+        _uiState.update { it.copy(isLoadingNews = true) }
+        newsJob = viewModelScope.launch {
+            repository.observeNews()
+                .catch { _uiState.update { it.copy(isLoadingNews = false) } }
+                .collect { items ->
+                    _uiState.update { it.copy(newsItems = items, isLoadingNews = false) }
                 }
         }
 
@@ -288,6 +336,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         globalNotifJob?.cancel()
         userNotifJob?.cancel()
         leaderboardJob?.cancel()
+        referralContestJob?.cancel()
+        contentSubJob?.cancel()
+        newsJob?.cancel()
         recentPayoutsJob?.cancel()
         referralRewardsJob?.cancel()
         cachedGlobalNotifs = emptyList()
@@ -429,6 +480,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             refreshSecurityCheck()
             updateCountdowns()
             claimPendingReferralsNow()
+            syncContestsNow()
+        }
+    }
+
+    fun syncContestsNow() {
+        val user = _uiState.value.user ?: return
+        val cfg = _uiState.value.config
+        viewModelScope.launch {
+            val active = repository.syncActiveReferralAndContestEntry(user, cfg)
+            _uiState.update { it.copy(verifiedActiveReferrals = active) }
+            val uid = currentUid ?: return@launch
+            val state = _uiState.value
+            if (state.leaderboard.none { it.userId == uid }) {
+                val pct = repository.fetchLeaderboardPercentile(state.currentMonthIso, user.monthlyEarned)
+                _uiState.update { it.copy(leaderboardPercentile = pct) }
+            }
+        }
+    }
+
+    fun submitContentCreation(
+        platform: ContentPlatform,
+        profileUrl: String,
+        videoUrl: String,
+        note: String,
+        onSuccess: () -> Unit = {},
+    ) {
+        val state = _uiState.value
+        val user = state.user ?: return
+        if (state.isBusy) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            repository.submitContentCreation(
+                user = user,
+                platform = platform,
+                profileUrl = profileUrl,
+                videoUrl = videoUrl,
+                note = note,
+                maxSubmissions = state.config.contestContentMaxSubmissions,
+            ).onSuccess {
+                _uiState.update {
+                    it.copy(isBusy = false, bannerMessage = "Submission sent! Status: Observing (7 days)")
+                }
+                onSuccess()
+            }.onFailure { err ->
+                _uiState.update { it.copy(isBusy = false, errorMessage = err.toUserFriendlyMessage()) }
+            }
         }
     }
 

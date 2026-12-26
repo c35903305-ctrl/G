@@ -29,10 +29,14 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CardGiftcard
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -79,6 +83,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.core.AppConstants
 import com.example.core.LocalStrings
 import com.example.core.ProfitCalculator
 import com.example.core.ServerTimeProvider
@@ -122,6 +127,7 @@ fun GamesScreen(
     state: MainUiState,
     initialGameIndex: Int?,
     onClearInitialGame: () -> Unit,
+    onClaimCheckIn: () -> Unit,
     onAdFinished: (TaskType) -> Unit,
     onClaimReward: (TaskType, Long) -> Unit,
 ) {
@@ -167,6 +173,82 @@ fun GamesScreen(
     ) {
         if (currentGame == null) {
             SectionHeader(title = strings.gamesTitle, subtitle = strings.gamesSubtitle)
+
+            // Prominent Daily Check-In Card moved from Home to Earn page
+            val lastCheckInMs = user?.lastCheckInAt?.toDate()?.time
+            val checkedInToday = lastCheckInMs != null && ServerTimeProvider.sameUtcDay(lastCheckInMs, ServerTimeProvider.nowUtcMs())
+            val checkInUserCoins = ProfitCalculator.calculate(cfg.dailyCheckInCoins, cfg.ownerMarginPercent).userCoins
+
+            GlassCard(
+                accentBorder = if (checkedInToday) ElectricEmerald else AmberGold,
+                elevation = 8.dp,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Box(
+                            modifier = Modifier
+                                .size(46.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background((if (checkedInToday) ElectricEmerald else AmberGold).copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = if (checkedInToday) Icons.Filled.CheckCircle else Icons.Filled.VerifiedUser,
+                                contentDescription = null,
+                                tint = if (checkedInToday) ElectricEmerald else AmberGold,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = strings.dailyCheckIn,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (checkedInToday) {
+                                    "${strings.checkInNextIn} ${AppConstants.formatCountdown(state.nextCheckInRemainingSec)}"
+                                } else {
+                                    strings.checkInReady
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    CoinPill("+$checkInUserCoins")
+                }
+                Spacer(Modifier.height(12.dp))
+                Button(
+                    onClick = onClaimCheckIn,
+                    enabled = !checkedInToday && !state.isBusy,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("daily_checkin_btn"),
+                ) {
+                    Icon(
+                        imageVector = if (checkedInToday) Icons.Filled.Schedule else Icons.Filled.CheckCircle,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (checkedInToday) strings.checkInDone else strings.checkInClaimBtn)
+                }
+            }
 
             val captchaNet = ProfitCalculator.calculate(cfg.captchaCoins, cfg.ownerMarginPercent).userCoins
             val quizNet = ProfitCalculator.calculate(cfg.quizCoins, cfg.ownerMarginPercent).userCoins

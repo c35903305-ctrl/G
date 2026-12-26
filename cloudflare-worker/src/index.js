@@ -539,6 +539,7 @@ export default {
             userId: auth.uid,
             maskedName: maskName(user.displayName),
             monthlyCoins: nextMonthly,
+            totalEarned: (user.totalEarned || 0) + split.userCoins,
             month: currentMonth,
             updatedAt: now,
           }),
@@ -614,6 +615,7 @@ export default {
           fsUpdateWrite(cfg, `users/${auth.uid}`, {
             coins: (user.coins || 0) + split.userCoins,
             totalEarned: (user.totalEarned || 0) + split.userCoins,
+            nonCheckInEarned: (user.nonCheckInEarned || 0) + split.userCoins,
             monthlyEarned: nextMonthly,
             earnedMonth: currentMonth,
             captchaToday: counterKey === "captchaToday" ? cToday + 1 : cToday,
@@ -639,6 +641,7 @@ export default {
             userId: auth.uid,
             maskedName: maskName(user.displayName),
             monthlyCoins: nextMonthly,
+            totalEarned: (user.totalEarned || 0) + split.userCoins,
             month: currentMonth,
             updatedAt: now,
           }),

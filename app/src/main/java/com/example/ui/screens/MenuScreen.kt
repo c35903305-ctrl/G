@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Article
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.History
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SupportAgent
+import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -65,6 +67,8 @@ fun MenuScreen(
     state: MainUiState,
     onOpenProfile: () -> Unit,
     onOpenActivities: () -> Unit,
+    onOpenNews: () -> Unit,
+    onOpenContests: () -> Unit,
     onOpenSupport: () -> Unit,
     onOpenLeaderboard: () -> Unit,
     onOpenWallet: () -> Unit,
@@ -168,6 +172,26 @@ fun MenuScreen(
             subtitle = if (strings.isBengali) "আয়, অ্যাডজাস্টমেন্ট, উইথড্র ও রেফারেল" else "Earnings, adjustments, withdrawals & referrals",
             onClick = onOpenActivities,
             testTag = "menu_item_activities",
+        )
+
+        MenuLinkCard(
+            icon = Icons.Filled.Article,
+            tint = ElectricEmerald,
+            title = if (strings.isBengali) "নিউজ ও ঘোষণা" else "News & Announcements",
+            subtitle = if (strings.isBengali) "নতুন আপডেট, কনটেস্ট ও ঘোষণা" else "Latest updates, contests & announcements",
+            badgeText = if (state.newsItems.isNotEmpty()) "${state.newsItems.size}" else null,
+            badgeColor = ElectricEmerald,
+            onClick = onOpenNews,
+            testTag = "menu_item_news",
+        )
+
+        MenuLinkCard(
+            icon = Icons.Filled.WorkspacePremium,
+            tint = AmberGold,
+            title = strings.navContests,
+            subtitle = if (strings.isBengali) "লিফবোর্ড, ভিডিও ও রেফারেল কনটেস্ট" else "Leafboard, Video & Referral contests",
+            onClick = onOpenContests,
+            testTag = "menu_item_contests",
         )
 
         MenuLinkCard(
