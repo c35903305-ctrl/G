@@ -136,6 +136,7 @@ fun GamesScreen(
     onOpenOfferwall: () -> Unit = {},
     onOpenSocialLikes: () -> Unit = {},
     onOpenSocialFollows: () -> Unit = {},
+    onOpenReferMarketplace: () -> Unit = {},
 ) {
     val strings = LocalStrings.current
     val cfg = state.config
@@ -371,6 +372,21 @@ fun GamesScreen(
                     testTag = "earn_card_offerwall",
                 )
             }
+
+            EarnSectionGraphicCard(
+                title = if (strings.isBengali) "রেফার টাস্ক (Refer Tasks)" else "Refer Tasks",
+                description = if (strings.isBengali) "অন্যদের রেফারেল ক্যাম্পেইন সম্পন্ন করে Leaves আয় করুন" else "Complete peer referral campaigns & earn Leaves",
+                badgeText = if (strings.isBengali) "P2P মার্কেটপ্লেস" else "Marketplace",
+                actionText = if (strings.isBengali) "দেখুন" else "Browse",
+                icon = Icons.Filled.AutoAwesome,
+                drawableRes = R.drawable.img_earn_checkin_bg,
+                baseColor = Color(0xFF0E3B2B),
+                scrimColors = listOf(Color(0xF00A2D21), Color(0xCC114756), Color(0x380E3B2B)),
+                accentColor = Color(0xFFA7F3D0),
+                accentPillBg = Color(0xD9115E59),
+                onClick = onOpenReferMarketplace,
+                testTag = "earn_card_refer_marketplace",
+            )
 
             val captchaNet = cfg.captchaCoins.coerceAtLeast(1L)
             val quizNet = cfg.quizCoins.coerceAtLeast(1L)

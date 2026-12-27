@@ -23,6 +23,15 @@ enum class AppLanguage(val key: String) {
     }
 }
 
+enum class DashboardMode(val key: String) {
+    WORKER("worker"),
+    ADVERTISER("advertiser");
+
+    companion object {
+        fun fromKey(raw: String?): DashboardMode = entries.firstOrNull { it.key == raw } ?: WORKER
+    }
+}
+
 class AppPreferences(context: Context) {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences("coinmint_prefs_v2", Context.MODE_PRIVATE)
@@ -37,6 +46,13 @@ class AppPreferences(context: Context) {
 
     fun setLanguage(language: AppLanguage) {
         prefs.edit().putString(KEY_LANG, language.key).apply()
+    }
+
+    fun getDashboardMode(): DashboardMode =
+        DashboardMode.fromKey(prefs.getString(KEY_DASHBOARD_MODE, DashboardMode.WORKER.key))
+
+    fun setDashboardMode(mode: DashboardMode) {
+        prefs.edit().putString(KEY_DASHBOARD_MODE, mode.key).apply()
     }
 
     fun getReadGlobalNotifIds(): Set<String> {
@@ -151,6 +167,7 @@ class AppPreferences(context: Context) {
         private val pushLock = Any()
         private const val KEY_THEME = "theme_mode"
         private const val KEY_LANG = "app_language"
+        private const val KEY_DASHBOARD_MODE = "dashboard_mode"
         private const val KEY_READ_GLOBAL_NOTIFS = "read_global_notifs"
         private const val KEY_READ_NEWS_IDS = "read_news_ids"
         private const val KEY_LAST_AD_ELAPSED_MS = "last_ad_elapsed_ms"

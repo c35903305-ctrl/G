@@ -1261,4 +1261,58 @@ test("Contests, active referrals, nonCheckInEarned, contentSubmissions, and news
   await assertSucceeds(ownerDb.collection("news").doc("nw_1").delete());
 });
 
+test("Referral Marketplace collections enforce zero-trust Worker-only writes and strict read scoping", async () => {
+  const ts = new Date(Date.now() - 2000);
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID, { email: OWNER_EMAIL, email_verified: true }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
 
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("advertiserWallets").doc(ALICE_UID).set({ userId: ALICE_UID, availableUsd: 5, reservedUsd: 1, frozenUsd: 0, spentUsd: 0, updatedAt: ts });
+    await db.collection("advertiserLedger").doc("tx1").set({ userId: ALICE_UID, type: "DEPOSIT", amountUsd: 5, createdAt: ts });
+    await db.collection("marketplaceDeposits").doc("mpd_1").set({ userId: ALICE_UID, provider: "BINANCE_PAY", amountUsd: 5, status: "VERIFIED", createdAt: ts });
+    await db.collection("marketplaceCampaigns").doc("cmp_active").set({ advertiserId: ALICE_UID, status: "ACTIVE", name: "Test App", createdAt: ts });
+    await db.collection("marketplaceCampaigns").doc("cmp_paused").set({ advertiserId: ALICE_UID, status: "PAUSED", name: "Hidden App", createdAt: ts });
+    await db.collection("marketplaceSubmissions").doc("sub_1").set({ campaignId: "cmp_active", advertiserId: ALICE_UID, workerId: BOB_UID, status: "PENDING", createdAt: ts });
+    await db.collection("marketplaceDisputes").doc("dsp_1").set({ submissionId: "sub_1", advertiserId: ALICE_UID, workerId: BOB_UID, type: "APPEAL", status: "OPEN", createdAt: ts });
+    await db.collection("marketplaceBlocks").doc(`${ALICE_UID}_${BOB_UID}`).set({ advertiserId: ALICE_UID, workerId: BOB_UID, createdAt: ts });
+    await db.collection("marketplaceReports").doc("rpt_1").set({ reporterId: BOB_UID, targetType: "CAMPAIGN", targetId: "cmp_active", status: "OPEN", createdAt: ts });
+  });
+
+  // All client writes MUST fail
+  await assertFails(aliceDb.collection("advertiserWallets").doc(ALICE_UID).set({ userId: ALICE_UID, availableUsd: 999 }));
+  await assertFails(aliceDb.collection("advertiserLedger").doc("fake").set({ userId: ALICE_UID, amountUsd: 100 }));
+  await assertFails(aliceDb.collection("marketplaceDeposits").doc("fake").set({ userId: ALICE_UID, status: "VERIFIED" }));
+  await assertFails(aliceDb.collection("marketplaceCampaigns").doc("fake").set({ advertiserId: ALICE_UID, status: "ACTIVE" }));
+  await assertFails(bobDb.collection("marketplaceSubmissions").doc("sub_1").update({ status: "APPROVED" }));
+  await assertFails(bobDb.collection("marketplaceDisputes").doc("dsp_1").update({ status: "RESOLVED" }));
+  await assertFails(aliceDb.collection("marketplaceBlocks").doc("b2").set({ advertiserId: ALICE_UID, workerId: BOB_UID }));
+  await assertFails(bobDb.collection("marketplaceReports").doc("r2").set({ reporterId: BOB_UID }));
+
+  // Read isolation
+  await assertSucceeds(aliceDb.collection("advertiserWallets").doc(ALICE_UID).get());
+  await assertFails(bobDb.collection("advertiserWallets").doc(ALICE_UID).get());
+  await assertSucceeds(ownerDb.collection("advertiserWallets").doc(ALICE_UID).get());
+
+  await assertSucceeds(aliceDb.collection("advertiserLedger").doc("tx1").get());
+  await assertFails(bobDb.collection("advertiserLedger").doc("tx1").get());
+
+  await assertSucceeds(aliceDb.collection("marketplaceDeposits").doc("mpd_1").get());
+  await assertFails(bobDb.collection("marketplaceDeposits").doc("mpd_1").get());
+
+  await assertSucceeds(bobDb.collection("marketplaceCampaigns").doc("cmp_active").get());
+  await assertFails(bobDb.collection("marketplaceCampaigns").doc("cmp_paused").get());
+  await assertSucceeds(aliceDb.collection("marketplaceCampaigns").doc("cmp_paused").get());
+
+  await assertSucceeds(aliceDb.collection("marketplaceSubmissions").doc("sub_1").get());
+  await assertSucceeds(bobDb.collection("marketplaceSubmissions").doc("sub_1").get());
+
+  await assertSucceeds(aliceDb.collection("marketplaceDisputes").doc("dsp_1").get());
+  await assertSucceeds(bobDb.collection("marketplaceDisputes").doc("dsp_1").get());
+
+  await assertSucceeds(aliceDb.collection("marketplaceBlocks").doc(`${ALICE_UID}_${BOB_UID}`).get());
+  await assertSucceeds(bobDb.collection("marketplaceReports").doc("rpt_1").get());
+  await assertFails(aliceDb.collection("marketplaceReports").doc("rpt_1").get());
+  await assertSucceeds(ownerDb.collection("marketplaceReports").doc("rpt_1").get());
+});

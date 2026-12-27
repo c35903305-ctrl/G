@@ -22,6 +22,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Article
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.History
@@ -29,10 +30,12 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SupportAgent
+import androidx.compose.material.icons.filled.Work
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -47,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.AppConstants
 import com.example.core.AppLanguage
+import com.example.core.DashboardMode
 import com.example.core.LeafLevels
 import com.example.core.LocalStrings
 import com.example.core.ThemeMode
@@ -75,6 +79,7 @@ fun MenuScreen(
     onOpenNotifications: () -> Unit,
     onSetTheme: (ThemeMode) -> Unit,
     onSetLanguage: (AppLanguage) -> Unit,
+    onSetDashboardMode: (DashboardMode) -> Unit = {},
     onSignOut: () -> Unit,
 ) {
     val strings = LocalStrings.current
@@ -152,6 +157,83 @@ fun MenuScreen(
                     contentDescription = strings.navProfile,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+        }
+
+        // Dashboard Mode Switcher (Worker <-> Advertiser, persisted locally)
+        GlassCard(
+            accentBorder = if (state.dashboardMode == DashboardMode.ADVERTISER) CyberCyan else ElectricEmerald,
+            elevation = 7.dp,
+            contentPadding = PaddingValues(14.dp),
+            modifier = Modifier.testTag("menu_dashboard_switcher"),
+        ) {
+            Text(
+                text = if (strings.isBengali) "ড্যাশবোর্ড মোড পরিবর্তন করুন" else "Switch Dashboard",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val workerActive = state.dashboardMode == DashboardMode.WORKER
+                Surface(
+                    onClick = { onSetDashboardMode(DashboardMode.WORKER) },
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (workerActive) ElectricEmerald else MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("menu_mode_worker_btn"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Work,
+                            contentDescription = null,
+                            tint = if (workerActive) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (strings.isBengali) "ওয়ার্কার" else "Worker",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = if (workerActive) Color.White else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                val advActive = state.dashboardMode == DashboardMode.ADVERTISER
+                Surface(
+                    onClick = { onSetDashboardMode(DashboardMode.ADVERTISER) },
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (advActive) CyberCyan else MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("menu_mode_advertiser_btn"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Campaign,
+                            contentDescription = null,
+                            tint = if (advActive) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (strings.isBengali) "অ্যাডভার্টাইজার" else "Advertiser",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = if (advActive) Color.White else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
         }
 
@@ -238,9 +320,17 @@ fun MenuScreen(
 
         MenuLinkCard(
             icon = Icons.Filled.AccountBalanceWallet,
-            tint = ElectricEmerald,
-            title = strings.walletTitle,
-            subtitle = if (strings.isBengali) "উইথড্র ও পেমেন্ট ইতিহাস" else "Withdraw & payout history",
+            tint = if (state.dashboardMode == DashboardMode.ADVERTISER) CyberCyan else ElectricEmerald,
+            title = if (state.dashboardMode == DashboardMode.ADVERTISER) {
+                if (strings.isBengali) "অ্যাডভার্টাইজার ওয়ালেট" else "Advertiser Wallet"
+            } else {
+                strings.walletTitle
+            },
+            subtitle = if (state.dashboardMode == DashboardMode.ADVERTISER) {
+                if (strings.isBengali) "USD ডিপোজিট ও এসক্রো লেজার" else "USD deposit & escrow ledger"
+            } else {
+                if (strings.isBengali) "উইথড্র ও পেমেন্ট ইতিহাস" else "Withdraw & payout history"
+            },
             onClick = onOpenWallet,
             testTag = "menu_item_wallet",
         )

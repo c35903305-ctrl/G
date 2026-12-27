@@ -871,7 +871,435 @@ function extractServiceAvailableCount(svc) {
   return 0;
 }
 
+// --- Referral Marketplace (Peer-to-Peer Escrow & Dual Wallet) Helpers ---
+
+const MP_MIN_DEPOSIT_USD = 0.10;
+const MP_MIN_BUDGET_USD = 0.10;
+const MP_MIN_REWARD_USD = 0.01;
+const MP_COMMISSION_RATE = 0.10;
+const MP_RESERVE_MS = 3 * 3600_000;
+const MP_AUTO_APPROVE_MS = 48 * 3600_000;
+const MP_DISPUTE_WINDOW_MS = 24 * 3600_000;
+const MP_ALLOWED_TAGS = new Set([
+  "SIGNUP", "APP INSTALL", "KYC", "EMAIL VERIFY", "PHONE VERIFY",
+  "BONUS CLAIM", "DEPOSIT", "PURCHASE", "SUBSCRIPTION", "TASK COMPLETE",
+  "SOCIAL", "OTHER",
+]);
+
+function usdRound(val) {
+  const n = Number(val) || 0;
+  return Math.round(n * 10000) / 10000;
+}
+
+function safeHttpUrl(raw, maxLen = 500) {
+  const s = String(raw || "").trim();
+  if (!s || s.length > maxLen) return "";
+  try {
+    const u = new URL(s);
+    if (u.protocol !== "https:" && u.protocol !== "http:") return "";
+    return u.toString();
+  } catch {
+    return "";
+  }
+}
+
+async function sha256Hex(str) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(str)));
+  return bytesToHex(new Uint8Array(buf));
+}
+
+async function hmacSha512Hex(message, secret) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(secret),
+    { name: "HMAC", hash: "SHA-512" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(message));
+  return bytesToHex(new Uint8Array(sig)).toUpperCase();
+}
+
+function randomNonce(len = 32) {
+  const chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  const arr = new Uint8Array(len);
+  crypto.getRandomValues(arr);
+  return Array.from(arr, (b) => chars[b % chars.length]).join("");
+}
+
+function defaultAdvWallet(uid) {
+  return {
+    userId: uid,
+    availableUsd: 0,
+    reservedUsd: 0,
+    frozenUsd: 0,
+    spentUsd: 0,
+    totalDepositedUsd: 0,
+    totalPurchasedReferrals: 0,
+  };
+}
+
+function mpGatewayStatus(env, appCfg = {}) {
+  const epsConfigured = Boolean(
+    String(env.EPS_STORE_ID || "").trim() &&
+    String(env.EPS_PASSWORD || env.EPS_SECRET_KEY || "").trim()
+  );
+  const binanceConfigured = Boolean(
+    String(env.BINANCE_PAY_API_KEY || "").trim() &&
+    String(env.BINANCE_PAY_SECRET_KEY || "").trim()
+  );
+  const imgbbConfigured = Boolean(String(env.IMGBB_API_KEY || "").trim());
+  const coinsPerUsd = Math.max(10, Math.min(100000, Number(appCfg.coinsPerUsd ?? 1000) || 1000));
+  const usdToBdtRate = Math.max(10, Math.min(500, Number(appCfg.usdToBdtRate ?? 120) || 120));
+  return {
+    epsConfigured,
+    binanceConfigured,
+    imgbbConfigured,
+    minDepositUsd: MP_MIN_DEPOSIT_USD,
+    minBudgetUsd: MP_MIN_BUDGET_USD,
+    minRewardUsd: MP_MIN_REWARD_USD,
+    commissionPercent: Math.round(MP_COMMISSION_RATE * 100),
+    coinsPerUsd,
+    usdToBdtRate,
+  };
+}
+
+async function fsQuery(cfg, token, collectionId, whereFilters = [], limit = 60) {
+  const structuredQuery = {
+    from: [{ collectionId }],
+    limit,
+  };
+  if (whereFilters.length === 1) {
+    structuredQuery.where = { fieldFilter: whereFilters[0] };
+  } else if (whereFilters.length > 1) {
+    structuredQuery.where = {
+      compositeFilter: {
+        op: "AND",
+        filters: whereFilters.map((f) => ({ fieldFilter: f })),
+      },
+    };
+  }
+  const res = await fetch(`${fsBaseUrl(cfg)}:runQuery`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ structuredQuery }),
+  });
+  const json = await res.json().catch(() => []);
+  if (!res.ok || !Array.isArray(json)) return [];
+  return json
+    .filter((row) => row && row.document)
+    .map((row) => {
+      const fullName = String(row.document.name || "");
+      const docId = fullName.split("/").pop() || "";
+      const path = fullName.split("/documents/")[1] || `${collectionId}/${docId}`;
+      return {
+        id: docId,
+        path,
+        updateTime: row.document.updateTime,
+        data: fromFsFields(row.document.fields || {}),
+      };
+    });
+}
+
+function fieldFilterEq(fieldPath, val) {
+  return { field: { fieldPath }, op: "EQUAL", value: toFsValue(val) };
+}
+
+function ledgerWrite(cfg, uid, type, amountUsd, meta = {}, now = new Date()) {
+  const txId = `mpl_${type.toLowerCase()}_${uid.slice(0, 6)}_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+  return fsSetWrite(cfg, `advertiserLedger/${txId}`, {
+    userId: uid,
+    type,
+    amountUsd: usdRound(amountUsd),
+    campaignId: String(meta.campaignId || ""),
+    submissionId: String(meta.submissionId || ""),
+    depositOrderId: String(meta.depositOrderId || ""),
+    note: String(meta.note || "").slice(0, 200),
+    balanceAfterUsd: usdRound(meta.balanceAfterUsd ?? 0),
+    createdAt: now,
+  });
+}
+
+async function approveSubmissionAtomic(cfg, accessToken, subDoc, appCfg, isAuto = false) {
+  const sub = subDoc.data;
+  const nowMs = Date.now();
+  const now = new Date(nowMs);
+  const rewardUsd = usdRound(sub.rewardUsd || 0);
+  const commissionUsd = usdRound(sub.commissionUsd || rewardUsd * MP_COMMISSION_RATE);
+  const workerNetUsd = usdRound(sub.workerNetUsd || (rewardUsd - commissionUsd));
+  const coinsPerUsd = Math.max(10, Math.min(100000, Number(appCfg.coinsPerUsd ?? 1000) || 1000));
+  const workerLeaves = Math.max(1, Math.round(workerNetUsd * coinsPerUsd));
+
+  const [campDoc, advWalletDoc, workerDoc] = await Promise.all([
+    fsGet(cfg, accessToken, `marketplaceCampaigns/${sub.campaignId}`),
+    fsGet(cfg, accessToken, `advertiserWallets/${sub.advertiserId}`),
+    fsGet(cfg, accessToken, `users/${sub.workerId}`),
+  ]);
+  if (!workerDoc) return { ok: false, error: "Worker account not found." };
+
+  const w = advWalletDoc?.data || defaultAdvWallet(sub.advertiserId);
+  const nextReserved = usdRound(Math.max(0, Number(w.reservedUsd || 0) - rewardUsd));
+  const nextSpent = usdRound(Number(w.spentUsd || 0) + rewardUsd);
+  const nextPurchased = Number(w.totalPurchasedReferrals || 0) + 1;
+  const user = workerDoc.data;
+  const currentMonth = monthUtcIso(now);
+  const nextCoins = Number(user.coins || 0) + workerLeaves;
+  const nextTotalEarned = Number(user.totalEarned || 0) + workerLeaves;
+  const nextNonCheckIn = Number(user.nonCheckInEarned || 0) + workerLeaves;
+  const nextMonthly = user.earnedMonth === currentMonth
+    ? Number(user.monthlyEarned || 0) + workerLeaves
+    : workerLeaves;
+
+  const submittedAtMs = Number(sub.submittedAtMs || nowMs);
+  const approvalSec = Math.max(1, Math.floor((nowMs - submittedAtMs) / 1000));
+  const writes = [
+    fsUpdateWrite(cfg, subDoc.path, {
+      status: isAuto ? "AUTO_APPROVED" : "APPROVED",
+      workerLeaves,
+      decidedAtMs: nowMs,
+      decidedAt: now,
+      updatedAt: now,
+    }, subDoc.updateTime),
+    fsSetWrite(cfg, `advertiserWallets/${sub.advertiserId}`, {
+      ...w,
+      userId: sub.advertiserId,
+      reservedUsd: nextReserved,
+      spentUsd: nextSpent,
+      totalPurchasedReferrals: nextPurchased,
+      updatedAt: now,
+    }),
+    ledgerWrite(cfg, sub.advertiserId, "SUBMISSION_PAYOUT", -workerNetUsd, {
+      campaignId: sub.campaignId,
+      submissionId: subDoc.id,
+      note: isAuto ? "Auto-approved after 48h" : "Approved submission payout",
+      balanceAfterUsd: Number(w.availableUsd || 0),
+    }, now),
+    ledgerWrite(cfg, sub.advertiserId, "PLATFORM_FEE", -commissionUsd, {
+      campaignId: sub.campaignId,
+      submissionId: subDoc.id,
+      note: "10% platform commission (deducted from reward)",
+      balanceAfterUsd: Number(w.availableUsd || 0),
+    }, now),
+    fsUpdateWrite(cfg, `users/${sub.workerId}`, {
+      coins: nextCoins,
+      totalEarned: nextTotalEarned,
+      nonCheckInEarned: nextNonCheckIn,
+      monthlyEarned: nextMonthly,
+      earnedMonth: currentMonth,
+      updatedAt: now,
+    }, workerDoc.updateTime),
+    fsSetWrite(cfg, `users/${sub.workerId}/taskLogs/${subDoc.id}`, {
+      userId: sub.workerId,
+      taskType: "MARKETPLACE",
+      referenceId: subDoc.id,
+      grossCoins: Math.round(rewardUsd * coinsPerUsd),
+      ownerMarginPercent: 10,
+      ownerProfitCoins: Math.round(commissionUsd * coinsPerUsd),
+      userCoins: workerLeaves,
+      adVerified: true,
+      createdAt: now,
+    }),
+    fsSetWrite(cfg, `leaderboard/${currentMonth}/entries/${sub.workerId}`, {
+      userId: sub.workerId,
+      maskedName: maskName(user.displayName),
+      monthlyCoins: nextMonthly,
+      totalEarned: nextTotalEarned,
+      month: currentMonth,
+      updatedAt: now,
+    }),
+    fsSetWrite(cfg, `users/${sub.workerId}/notifications/n_mp_app_${nowMs}`, {
+      title: isAuto ? "Referral Task Auto-Approved!" : "Referral Task Approved!",
+      body: `You earned +${workerLeaves} leaves from ${campDoc?.data?.name || "a campaign"}.`,
+      category: "GENERAL",
+      read: false,
+      targetScreen: "ACTIVITIES",
+      targetId: subDoc.id,
+      createdAt: now,
+    }),
+  ];
+
+  if (campDoc) {
+    const c = campDoc.data;
+    const prevApproved = Number(c.approvedCount || 0);
+    const nextApproved = prevApproved + 1;
+    const prevAvg = Number(c.avgApprovalSec || 0);
+    const nextAvg = prevApproved === 0
+      ? approvalSec
+      : Math.round(((prevAvg * prevApproved) + approvalSec) / nextApproved);
+    const nextCompleted = Number(c.completedCount || 0) + 1;
+    const campDone = nextCompleted >= Number(c.totalSlots || 0);
+    writes.push(fsUpdateWrite(cfg, `marketplaceCampaigns/${sub.campaignId}`, {
+      approvedCount: nextApproved,
+      completedCount: nextCompleted,
+      avgApprovalSec: nextAvg,
+      status: campDone && c.status === "ACTIVE" ? "COMPLETED" : c.status,
+      updatedAt: now,
+    }, campDoc.updateTime));
+  }
+
+  await addReferralCommissionWrite(cfg, accessToken, writes, {
+    fromUid: sub.workerId,
+    fromName: user.displayName,
+    referrerUid: user.referrerUid,
+    sourceTask: "MARKETPLACE",
+    earnedCoins: workerLeaves,
+    commissionPercent: appCfg.referralCommissionPercent ?? 10,
+  });
+
+  await fsCommit(cfg, accessToken, writes);
+
+  if (user.fcmToken) {
+    await sendFcm(cfg, accessToken, {
+      token: user.fcmToken,
+      title: isAuto ? "Referral Task Auto-Approved!" : "Referral Task Approved!",
+      body: `You earned +${workerLeaves} leaves from Referral Marketplace.`,
+      category: "GENERAL",
+      notifId: `n_mp_app_${nowMs}`,
+      targetScreen: "ACTIVITIES",
+      targetId: subDoc.id,
+    }).catch(() => {});
+  }
+  return { ok: true, workerLeaves };
+}
+
+async function reconcileMarketplace(cfg, accessToken, appCfg = {}) {
+  const nowMs = Date.now();
+  const now = new Date(nowMs);
+  let expiredSlots = 0;
+  let autoApproved = 0;
+  let finalizedRejects = 0;
+
+  // 1) Expire 3h unsubmitted reservations -> release slots
+  const reservedDocs = await fsQuery(cfg, accessToken, "marketplaceSubmissions", [fieldFilterEq("status", "RESERVED")], 40);
+  for (const sDoc of reservedDocs) {
+    if (Number(sDoc.data.reservedUntilMs || 0) > 0 && nowMs > Number(sDoc.data.reservedUntilMs)) {
+      const cDoc = await fsGet(cfg, accessToken, `marketplaceCampaigns/${sDoc.data.campaignId}`).catch(() => null);
+      const writes = [
+        fsUpdateWrite(cfg, sDoc.path, { status: "EXPIRED", updatedAt: now }, sDoc.updateTime),
+      ];
+      if (cDoc) {
+        const nextAct = Math.max(0, Number(cDoc.data.activeReservations || 0) - 1);
+        writes.push(fsUpdateWrite(cfg, `marketplaceCampaigns/${sDoc.data.campaignId}`, {
+          activeReservations: nextAct,
+          updatedAt: now,
+        }, cDoc.updateTime));
+      }
+      await fsCommit(cfg, accessToken, writes).catch(() => {});
+      expiredSlots++;
+    }
+  }
+
+  // 2) Auto-approve PENDING and RECHECK_PENDING submissions past 48h reviewDeadline
+  const [pendingDocs, recheckDocs] = await Promise.all([
+    fsQuery(cfg, accessToken, "marketplaceSubmissions", [fieldFilterEq("status", "PENDING")], 30),
+    fsQuery(cfg, accessToken, "marketplaceSubmissions", [fieldFilterEq("status", "RECHECK_PENDING")], 20),
+  ]);
+  for (const sDoc of [...pendingDocs, ...recheckDocs]) {
+    if (Number(sDoc.data.reviewDeadlineMs || 0) > 0 && nowMs > Number(sDoc.data.reviewDeadlineMs)) {
+      const res = await approveSubmissionAtomic(cfg, accessToken, sDoc, appCfg, true).catch(() => null);
+      if (res?.ok) autoApproved++;
+    }
+  }
+
+  // 3) Finalize REJECTED_OPEN past 24h disputeDeadline -> release Frozen funds back to Available
+  const rejectedDocs = await fsQuery(cfg, accessToken, "marketplaceSubmissions", [fieldFilterEq("status", "REJECTED_OPEN")], 30);
+  for (const sDoc of rejectedDocs) {
+    if (Number(sDoc.data.disputeDeadlineMs || 0) > 0 && nowMs > Number(sDoc.data.disputeDeadlineMs)) {
+      const rewardUsd = usdRound(sDoc.data.rewardUsd || 0);
+      const [wDoc, cDoc] = await Promise.all([
+        fsGet(cfg, accessToken, `advertiserWallets/${sDoc.data.advertiserId}`),
+        fsGet(cfg, accessToken, `marketplaceCampaigns/${sDoc.data.campaignId}`),
+      ]);
+      const w = wDoc?.data || defaultAdvWallet(sDoc.data.advertiserId);
+      const nextFrozen = usdRound(Math.max(0, Number(w.frozenUsd || 0) - rewardUsd));
+      const nextAvail = usdRound(Number(w.availableUsd || 0) + rewardUsd);
+      const writes = [
+        fsUpdateWrite(cfg, sDoc.path, { status: "FINAL_REJECTED", decidedAtMs: nowMs, updatedAt: now }, sDoc.updateTime),
+        fsSetWrite(cfg, `advertiserWallets/${sDoc.data.advertiserId}`, {
+          ...w,
+          userId: sDoc.data.advertiserId,
+          frozenUsd: nextFrozen,
+          availableUsd: nextAvail,
+          updatedAt: now,
+        }),
+        ledgerWrite(cfg, sDoc.data.advertiserId, "FREEZE_RELEASE", rewardUsd, {
+          campaignId: sDoc.data.campaignId,
+          submissionId: sDoc.id,
+          note: "24h dispute window ended — refunded to Available",
+          balanceAfterUsd: nextAvail,
+        }, now),
+      ];
+      if (cDoc) {
+        writes.push(fsUpdateWrite(cfg, `marketplaceCampaigns/${sDoc.data.campaignId}`, {
+          finalRejectedCount: Number(cDoc.data.finalRejectedCount || 0) + 1,
+          updatedAt: now,
+        }, cDoc.updateTime));
+      }
+      await fsCommit(cfg, accessToken, writes).catch(() => {});
+      finalizedRejects++;
+    }
+  }
+  return { expiredSlots, autoApproved, finalizedRejects };
+}
+
+async function creditVerifiedDeposit(cfg, accessToken, depDoc, gatewayTxId) {
+  const dep = depDoc.data;
+  if (dep.status === "VERIFIED") return { ok: true, alreadyVerified: true };
+  const cleanTx = String(gatewayTxId || "").trim();
+  if (!cleanTx) return { ok: false, error: "Missing gateway transaction ID" };
+
+  // Anti-duplicate transaction ID check across all deposits
+  const dupes = await fsQuery(cfg, accessToken, "marketplaceDeposits", [fieldFilterEq("gatewayTxId", cleanTx)], 2);
+  if (dupes.some((d) => d.id !== depDoc.id && d.data.status === "VERIFIED")) {
+    return { ok: false, error: "Duplicate transaction ID rejected" };
+  }
+
+  const now = new Date();
+  const amountUsd = usdRound(dep.amountUsd || 0);
+  const wDoc = await fsGet(cfg, accessToken, `advertiserWallets/${dep.userId}`);
+  const w = wDoc?.data || defaultAdvWallet(dep.userId);
+  const nextAvail = usdRound(Number(w.availableUsd || 0) + amountUsd);
+  const nextTotalDep = usdRound(Number(w.totalDepositedUsd || 0) + amountUsd);
+
+  await fsCommit(cfg, accessToken, [
+    fsUpdateWrite(cfg, depDoc.path, {
+      status: "VERIFIED",
+      gatewayTxId: cleanTx,
+      verifiedAt: now,
+      updatedAt: now,
+    }, depDoc.updateTime),
+    fsSetWrite(cfg, `advertiserWallets/${dep.userId}`, {
+      ...w,
+      userId: dep.userId,
+      availableUsd: nextAvail,
+      totalDepositedUsd: nextTotalDep,
+      updatedAt: now,
+    }),
+    ledgerWrite(cfg, dep.userId, "DEPOSIT", amountUsd, {
+      depositOrderId: depDoc.id,
+      note: `Verified ${dep.provider} deposit (${cleanTx.slice(0, 24)})`,
+      balanceAfterUsd: nextAvail,
+    }, now),
+  ]);
+  return { ok: true, amountUsd, availableUsd: nextAvail };
+}
+
 export default {
+  async scheduled(_event, env, ctx) {
+    ctx.waitUntil((async () => {
+      try {
+        const cfg = getEnvConfig(env);
+        const accessToken = await getGoogleAccessToken(env);
+        const appCfgDoc = await fsGet(cfg, accessToken, "appConfig/public");
+        await reconcileMarketplace(cfg, accessToken, appCfgDoc?.data || {});
+      } catch {}
+    })());
+  },
+
   async fetch(request, env) {
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
@@ -1074,6 +1502,109 @@ export default {
         return textResponse("ok", 200);
       } catch (err) {
         return textResponse(`ERROR: ${err?.message || "Server error"}`, 500);
+      }
+    }
+
+    // Public Webhooks: Binance Pay (RSA-SHA256 signature verification over raw body)
+    if (path === "/api/marketplace/webhook/binance" && request.method === "POST") {
+      const binanceKey = String(env.BINANCE_PAY_API_KEY || "").trim();
+      const binanceSecret = String(env.BINANCE_PAY_SECRET_KEY || "").trim();
+      if (!binanceKey || !binanceSecret) {
+        return jsonResponse({ returnCode: "FAIL", returnMessage: "Gateway secrets not configured" }, 503);
+      }
+      const rawBody = await request.text();
+      const ts = request.headers.get("BinancePay-Timestamp") || "";
+      const nonce = request.headers.get("BinancePay-Nonce") || "";
+      const sigB64 = request.headers.get("BinancePay-Signature") || request.headers.get("BinancePay-Signature-New") || "";
+      const certSn = request.headers.get("BinancePay-Certificate-SN") || request.headers.get("BinancePay-Certificate-SN-New") || "";
+      if (!ts || !nonce || !sigB64 || !certSn) {
+        return jsonResponse({ returnCode: "FAIL", returnMessage: "Missing signature headers" }, 400);
+      }
+      try {
+        // Fetch official Binance Pay public certificate
+        const certNonce = randomNonce(32);
+        const certTs = String(Date.now());
+        const certBody = "{}";
+        const certSig = await hmacSha512Hex(`${certTs}\n${certNonce}\n${certBody}\n`, binanceSecret);
+        const certRes = await fetch("https://bpay.binanceapi.com/binancepay/openapi/certificates", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "BinancePay-Timestamp": certTs,
+            "BinancePay-Nonce": certNonce,
+            "BinancePay-Certificate-SN": binanceKey,
+            "BinancePay-Signature": certSig,
+          },
+          body: certBody,
+        });
+        const certJson = await certRes.json().catch(() => ({}));
+        const matched = (certJson?.data || []).find((c) => c.certSerial === certSn);
+        if (!matched?.certPublic) {
+          return jsonResponse({ returnCode: "FAIL", returnMessage: "Unknown certificate serial" }, 403);
+        }
+        const pubKey = await crypto.subtle.importKey(
+          "spki",
+          pemToArrayBuffer(matched.certPublic),
+          { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+          false,
+          ["verify"],
+        );
+        const sigBytes = Uint8Array.from(atob(sigB64), (c) => c.charCodeAt(0));
+        const valid = await crypto.subtle.verify(
+          "RSASSA-PKCS1-v1_5",
+          pubKey,
+          sigBytes,
+          new TextEncoder().encode(`${ts}\n${nonce}\n${rawBody}\n`),
+        );
+        if (!valid) {
+          return jsonResponse({ returnCode: "FAIL", returnMessage: "Invalid signature" }, 403);
+        }
+        const payload = JSON.parse(rawBody);
+        const inner = typeof payload.data === "string" ? JSON.parse(payload.data) : (payload.data || {});
+        if (payload.bizStatus === "PAY_SUCCESS" && inner.merchantTradeNo) {
+          const accessToken = await getGoogleAccessToken(env);
+          const depDoc = await fsGet(cfg, accessToken, `marketplaceDeposits/${inner.merchantTradeNo}`);
+          if (depDoc && Math.abs(Number(inner.orderAmount || 0) - Number(depDoc.data.amountUsd || 0)) <= 0.001) {
+            await creditVerifiedDeposit(cfg, accessToken, depDoc, inner.transactionId || inner.prepayId || payload.bizIdStr);
+          }
+        }
+        return jsonResponse({ returnCode: "SUCCESS", returnMessage: null }, 200);
+      } catch (err) {
+        return jsonResponse({ returnCode: "FAIL", returnMessage: err?.message || "Webhook error" }, 500);
+      }
+    }
+
+    // Public Webhook: EPS Pay IPN (S2S verify required — never trusts bare browser redirect)
+    if (path === "/api/marketplace/webhook/eps" && (request.method === "POST" || request.method === "GET")) {
+      const epsStore = String(env.EPS_STORE_ID || "").trim();
+      const epsSecret = String(env.EPS_PASSWORD || env.EPS_SECRET_KEY || "").trim();
+      if (!epsStore || !epsSecret) {
+        return jsonResponse({ error: "EPS Pay secrets not configured" }, 503);
+      }
+      try {
+        const j = request.method === "POST" ? await request.json().catch(() => ({})) : {};
+        const orderId = String(j.merchantTransactionId || j.tran_id || url.searchParams.get("tran_id") || "").trim();
+        if (!orderId) return jsonResponse({ error: "Missing orderId" }, 400);
+        const verifyBase = String(env.EPS_VERIFY_URL || "https://api.eps.com.bd/v1/transaction/verify").trim();
+        const vRes = await fetch(`${verifyBase}?store_id=${encodeURIComponent(epsStore)}&tran_id=${encodeURIComponent(orderId)}`, {
+          headers: { Accept: "application/json" },
+        });
+        const vJson = await vRes.json().catch(() => ({}));
+        const statusStr = String(vJson?.Status || vJson?.status || "").toUpperCase();
+        if (statusStr !== "SUCCESS" && statusStr !== "VALID") {
+          return jsonResponse({ ok: false, status: statusStr || "UNVERIFIED" }, 400);
+        }
+        const accessToken = await getGoogleAccessToken(env);
+        const depDoc = await fsGet(cfg, accessToken, `marketplaceDeposits/${orderId}`);
+        if (!depDoc) return jsonResponse({ error: "Deposit not found" }, 404);
+        const paidBdt = Number(vJson?.TotalAmount || vJson?.amount || 0);
+        if (paidBdt + 0.5 < Number(depDoc.data.amountBdt || 0)) {
+          return jsonResponse({ error: "Paid amount mismatch" }, 400);
+        }
+        await creditVerifiedDeposit(cfg, accessToken, depDoc, vJson?.EpsTransactionId || vJson?.eps_tran_id || orderId);
+        return jsonResponse({ ok: true });
+      } catch (err) {
+        return jsonResponse({ error: err?.message || "EPS verify failed" }, 500);
       }
     }
 
@@ -2373,6 +2904,705 @@ export default {
           activeOrderSaved: parseActiveOrderFromAccount(acct, Date.now()),
           confirmRaw,
         }));
+      }
+
+      // ============================================================
+      // 16) Referral Marketplace (Dual Wallet, Escrow, Campaigns, Disputes)
+      // ============================================================
+
+      if (path === "/api/marketplace/gateways") {
+        const appCfgDoc = await fsGet(cfg, accessToken, "appConfig/public");
+        return jsonResponse({ ok: true, ...mpGatewayStatus(env, appCfgDoc?.data || {}) });
+      }
+
+      if (path === "/api/marketplace/upload-image") {
+        const imgbbKey = String(env.IMGBB_API_KEY || "").trim();
+        if (!imgbbKey) {
+          return jsonResponse({
+            ok: false,
+            configured: false,
+            code: "imgbb_not_configured",
+            error: "Image upload key (IMGBB_API_KEY) is not set on Cloudflare Worker yet. You can paste an image URL instead.",
+          }, 200);
+        }
+        const rawB64 = String(body.base64Image || "").replace(/^data:image\/[a-z+]+;base64,/i, "").trim();
+        if (!rawB64) return jsonResponse({ error: "Missing image data" }, 400);
+        if (rawB64.length > 7_000_000) return jsonResponse({ error: "Image too large (max 5 MB)" }, 400);
+        const form = new FormData();
+        form.append("image", rawB64);
+        form.append("name", `leaf_${String(body.purpose || "proof").toLowerCase()}_${Date.now()}`);
+        const upRes = await fetch(`https://api.imgbb.com/1/upload?key=${encodeURIComponent(imgbbKey)}`, {
+          method: "POST",
+          body: form,
+        });
+        const upJson = await upRes.json().catch(() => ({}));
+        const outUrl = safeHttpUrl(upJson?.data?.display_url || upJson?.data?.url || "");
+        if (!upRes.ok || !outUrl) {
+          return jsonResponse({ error: upJson?.error?.message || "Image upload failed" }, 502);
+        }
+        return jsonResponse({ ok: true, url: outUrl });
+      }
+
+      if (path === "/api/marketplace/deposit/init") {
+        const appCfgDoc = await fsGet(cfg, accessToken, "appConfig/public");
+        const gw = mpGatewayStatus(env, appCfgDoc?.data || {});
+        const provider = String(body.provider || "").toUpperCase();
+        if (provider !== "EPS" && provider !== "BINANCE_PAY") {
+          return jsonResponse({ error: "Unsupported payment gateway" }, 400);
+        }
+        const amountUsd = usdRound(Number(body.amountUsd));
+        if (!Number.isFinite(amountUsd) || amountUsd < MP_MIN_DEPOSIT_USD || amountUsd > 5000) {
+          return jsonResponse({ error: `Minimum deposit is $${MP_MIN_DEPOSIT_USD.toFixed(2)} USD.` }, 400);
+        }
+        const amountBdt = Math.round(amountUsd * gw.usdToBdtRate * 100) / 100;
+        if ((provider === "EPS" && !gw.epsConfigured) || (provider === "BINANCE_PAY" && !gw.binanceConfigured)) {
+          return jsonResponse({
+            ok: false,
+            configured: false,
+            code: "gateway_not_configured",
+            error: provider === "EPS"
+              ? "EPS Pay merchant credentials are not configured on Cloudflare Worker yet."
+              : "Binance Pay merchant API keys are not configured on Cloudflare Worker yet.",
+          }, 200);
+        }
+        const orderId = `mpd_${provider.toLowerCase()}_${Date.now()}_${Math.floor(Math.random() * 9999)}`;
+        const now = new Date();
+        let checkoutUrl = "";
+        let gatewayRef = "";
+        if (provider === "BINANCE_PAY") {
+          const bKey = String(env.BINANCE_PAY_API_KEY).trim();
+          const bSec = String(env.BINANCE_PAY_SECRET_KEY).trim();
+          const payload = JSON.stringify({
+            env: { terminalType: "APP" },
+            merchantTradeNo: orderId,
+            orderAmount: amountUsd.toFixed(2),
+            currency: "USDT",
+            goods: {
+              goodsType: "02",
+              goodsCategory: "Z000",
+              referenceGoodsId: "adv_deposit",
+              goodsName: "Leaf Rewards Advertiser Deposit",
+            },
+            webhookUrl: `${url.origin}/api/marketplace/webhook/binance`,
+          });
+          const ts = String(Date.now());
+          const nonce = randomNonce(32);
+          const sig = await hmacSha512Hex(`${ts}\n${nonce}\n${payload}\n`, bSec);
+          const res = await fetch("https://bpay.binanceapi.com/binancepay/openapi/v2/order", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "BinancePay-Timestamp": ts,
+              "BinancePay-Nonce": nonce,
+              "BinancePay-Certificate-SN": bKey,
+              "BinancePay-Signature": sig,
+            },
+            body: payload,
+          });
+          const j = await res.json().catch(() => ({}));
+          if (j.status !== "SUCCESS" || !j?.data?.checkoutUrl) {
+            return jsonResponse({ error: j?.errorMessage || "Binance Pay order creation failed." }, 502);
+          }
+          checkoutUrl = j.data.checkoutUrl;
+          gatewayRef = String(j.data.prepayId || "");
+        } else {
+          // EPS Pay init (requires EPS_INIT_URL, EPS_STORE_ID, EPS_PASSWORD / EPS_SECRET_KEY)
+          const initUrl = String(env.EPS_INIT_URL || "").trim();
+          if (!initUrl) {
+            return jsonResponse({
+              ok: false,
+              configured: false,
+              code: "gateway_not_configured",
+              error: "EPS_INIT_URL is not configured on Cloudflare Worker yet.",
+            }, 200);
+          }
+          const epsRes = await fetch(initUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              store_id: String(env.EPS_STORE_ID).trim(),
+              tran_id: orderId,
+              total_amount: amountBdt,
+              currency: "BDT",
+              cus_email: auth.email || "advertiser@leafrewards.app",
+              success_url: `${url.origin}/api/marketplace/webhook/eps?tran_id=${encodeURIComponent(orderId)}`,
+              fail_url: `${url.origin}/`,
+              cancel_url: `${url.origin}/`,
+            }),
+          });
+          const epsJson = await epsRes.json().catch(() => ({}));
+          checkoutUrl = safeHttpUrl(epsJson?.RedirectURL || epsJson?.gateway_url || "");
+          if (!epsRes.ok || !checkoutUrl) {
+            return jsonResponse({ error: epsJson?.ErrorMessage || "EPS Pay initialization failed." }, 502);
+          }
+          gatewayRef = String(epsJson?.TransactionId || "");
+        }
+        await fsCommit(cfg, accessToken, [
+          fsSetWrite(cfg, `marketplaceDeposits/${orderId}`, {
+            orderId,
+            userId: auth.uid,
+            provider,
+            amountUsd,
+            amountBdt,
+            exchangeRate: gw.usdToBdtRate,
+            status: "PENDING",
+            gatewayRef,
+            gatewayTxId: "",
+            checkoutUrl,
+            createdAt: now,
+            updatedAt: now,
+          }),
+        ]);
+        return jsonResponse({ ok: true, configured: true, orderId, checkoutUrl, amountUsd, amountBdt, exchangeRate: gw.usdToBdtRate });
+      }
+
+      if (path === "/api/marketplace/overview") {
+        const appCfgDoc = await fsGet(cfg, accessToken, "appConfig/public");
+        const appCfg = appCfgDoc?.data || {};
+        await reconcileMarketplace(cfg, accessToken, appCfg).catch(() => {});
+        const [wDoc, activeCamps, myCamps, mySubs, advSubs, ledger, deposits] = await Promise.all([
+          fsGet(cfg, accessToken, `advertiserWallets/${auth.uid}`),
+          fsQuery(cfg, accessToken, "marketplaceCampaigns", [fieldFilterEq("status", "ACTIVE")], 60),
+          fsQuery(cfg, accessToken, "marketplaceCampaigns", [fieldFilterEq("advertiserId", auth.uid)], 50),
+          fsQuery(cfg, accessToken, "marketplaceSubmissions", [fieldFilterEq("workerId", auth.uid)], 80),
+          fsQuery(cfg, accessToken, "marketplaceSubmissions", [fieldFilterEq("advertiserId", auth.uid)], 80),
+          fsQuery(cfg, accessToken, "advertiserLedger", [fieldFilterEq("userId", auth.uid)], 40),
+          fsQuery(cfg, accessToken, "marketplaceDeposits", [fieldFilterEq("userId", auth.uid)], 20),
+        ]);
+        const wallet = wDoc?.data || defaultAdvWallet(auth.uid);
+        const gw = mpGatewayStatus(env, appCfg);
+
+        const workerStats = {
+          completed: 0,
+          pending: 0,
+          pendingLeaves: 0,
+          approved: 0,
+          rejected: 0,
+          rejectedOpen: 0,
+          recheckCount: 0,
+          appealCount: 0,
+        };
+        for (const s of mySubs) {
+          const d = s.data;
+          const st = String(d.status || "");
+          if (st === "APPROVED" || st === "AUTO_APPROVED") {
+            workerStats.approved++;
+            workerStats.completed++;
+          } else if (st === "PENDING" || st === "RECHECK_PENDING" || st === "RESERVED") {
+            workerStats.pending++;
+            if (st !== "RESERVED") {
+              workerStats.pendingLeaves += Math.max(1, Math.round(Number(d.workerNetUsd || 0) * gw.coinsPerUsd));
+            }
+          } else if (st === "REJECTED_OPEN") {
+            workerStats.rejectedOpen++;
+          } else if (st === "FINAL_REJECTED") {
+            workerStats.rejected++;
+          }
+          if (d.recheckUsed || st === "RECHECK_PENDING") workerStats.recheckCount++;
+          if (st === "APPEALED") workerStats.appealCount++;
+        }
+
+        const advStats = {
+          activeCampaigns: myCamps.filter((c) => c.data.status === "ACTIVE").length,
+          completedCampaigns: myCamps.filter((c) => c.data.status === "COMPLETED").length,
+          totalPurchased: Number(wallet.totalPurchasedReferrals || 0),
+          approved: advSubs.filter((s) => s.data.status === "APPROVED" || s.data.status === "AUTO_APPROVED").length,
+          pending: advSubs.filter((s) => s.data.status === "PENDING" || s.data.status === "RECHECK_PENDING").length,
+          rejected: advSubs.filter((s) => s.data.status === "FINAL_REJECTED").length,
+        };
+
+        const sortNewest = (arr) =>
+          arr.map((x) => ({ id: x.id, ...x.data }))
+            .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+
+        return jsonResponse({
+          ok: true,
+          gateways: gw,
+          wallet,
+          workerStats,
+          advStats,
+          activeCampaigns: sortNewest(activeCamps),
+          myCampaigns: sortNewest(myCamps),
+          mySubmissions: sortNewest(mySubs),
+          advSubmissions: sortNewest(advSubs),
+          ledger: sortNewest(ledger),
+          deposits: sortNewest(deposits),
+        });
+      }
+
+      if (path === "/api/marketplace/campaign/create") {
+        const name = String(body.name || "").trim().slice(0, 80);
+        const description = String(body.description || "").trim().slice(0, 600);
+        const instructions = String(body.instructions || "").trim().slice(0, 2000);
+        const logoUrl = body.logoUrl ? safeHttpUrl(body.logoUrl) : "";
+        const videoUrl = body.videoUrl ? safeHttpUrl(body.videoUrl) : "";
+        const mediaUrls = Array.isArray(body.mediaUrls)
+          ? body.mediaUrls.map((u) => safeHttpUrl(u)).filter(Boolean).slice(0, 5)
+          : [];
+        const tags = Array.isArray(body.tags)
+          ? [...new Set(body.tags.map((t) => String(t).trim().toUpperCase()).filter((t) => MP_ALLOWED_TAGS.has(t)))].slice(0, 5)
+          : ["SIGNUP"];
+        const rewardUsd = usdRound(Number(body.rewardUsd));
+        const totalSlots = Math.floor(Number(body.totalSlots));
+        const budgetUsd = usdRound(rewardUsd * totalSlots);
+        const dailyLimit = Math.max(0, Math.floor(Number(body.dailyLimit || 0)));
+        const durationDays = Math.max(0, Math.min(365, Math.floor(Number(body.durationDays || 0))));
+        const allowedCountries = String(body.allowedCountries || "ALL").trim().slice(0, 120) || "ALL";
+        const allowedDevices = String(body.allowedDevices || "ALL").trim().slice(0, 80) || "ALL";
+        const allowRepeat = Boolean(body.allowRepeat);
+        const allowRecheck = body.allowRecheck !== false;
+        const proofType = ["TEXT", "SINGLE_IMAGE", "MULTI_IMAGE"].includes(String(body.proofType || "").toUpperCase())
+          ? String(body.proofType).toUpperCase()
+          : "SINGLE_IMAGE";
+
+        if (name.length < 3) return jsonResponse({ error: "Campaign name must be at least 3 characters." }, 400);
+        if (instructions.length < 5) return jsonResponse({ error: "Task instructions are required." }, 400);
+        if (!Number.isFinite(rewardUsd) || rewardUsd < MP_MIN_REWARD_USD) {
+          return jsonResponse({ error: `Minimum reward per referral is $${MP_MIN_REWARD_USD.toFixed(2)}.` }, 400);
+        }
+        if (!Number.isFinite(totalSlots) || totalSlots < 1 || totalSlots > 100000) {
+          return jsonResponse({ error: "Total referrals must be at least 1." }, 400);
+        }
+        if (budgetUsd < MP_MIN_BUDGET_USD) {
+          return jsonResponse({ error: `Minimum campaign budget is $${MP_MIN_BUDGET_USD.toFixed(2)} USD.` }, 400);
+        }
+
+        const wDoc = await fsGet(cfg, accessToken, `advertiserWallets/${auth.uid}`);
+        const w = wDoc?.data || defaultAdvWallet(auth.uid);
+        if (Number(w.availableUsd || 0) + 0.00001 < budgetUsd) {
+          return jsonResponse({ error: `Insufficient Advertiser balance. Need $${budgetUsd.toFixed(2)} USD available.` }, 400);
+        }
+
+        const nowMs = Date.now();
+        const now = new Date(nowMs);
+        const cid = `cmp_${auth.uid.slice(0, 6)}_${nowMs}`;
+        const nextAvail = usdRound(Math.max(0, Number(w.availableUsd || 0) - budgetUsd));
+        const nextRes = usdRound(Number(w.reservedUsd || 0) + budgetUsd);
+        const commissionUsd = usdRound(rewardUsd * MP_COMMISSION_RATE);
+
+        await fsCommit(cfg, accessToken, [
+          fsSetWrite(cfg, `advertiserWallets/${auth.uid}`, {
+            ...w,
+            userId: auth.uid,
+            availableUsd: nextAvail,
+            reservedUsd: nextRes,
+            updatedAt: now,
+          }),
+          fsSetWrite(cfg, `marketplaceCampaigns/${cid}`, {
+            advertiserId: auth.uid,
+            name,
+            description,
+            instructions,
+            logoUrl,
+            videoUrl,
+            mediaUrls,
+            tags: tags.length > 0 ? tags : ["SIGNUP"],
+            rewardUsd,
+            commissionUsd,
+            workerNetUsd: usdRound(rewardUsd - commissionUsd),
+            totalSlots,
+            usedSlots: 0,
+            activeReservations: 0,
+            completedCount: 0,
+            approvedCount: 0,
+            finalRejectedCount: 0,
+            avgApprovalSec: 0,
+            budgetUsd,
+            dailyLimit,
+            todayDate: todayUtcIso(now),
+            todayCount: 0,
+            allowedCountries,
+            allowedDevices,
+            allowRepeat,
+            allowRecheck,
+            proofType,
+            durationDays,
+            expiresAtMs: durationDays > 0 ? nowMs + durationDays * 86_400_000 : 0,
+            status: "ACTIVE",
+            createdAt: now,
+            updatedAt: now,
+          }),
+          ledgerWrite(cfg, auth.uid, "CAMPAIGN_LOCK", -budgetUsd, {
+            campaignId: cid,
+            note: `Escrow locked for "${name}" (${totalSlots} slots)`,
+            balanceAfterUsd: nextAvail,
+          }, now),
+        ]);
+        return jsonResponse({ ok: true, campaignId: cid, availableUsd: nextAvail, reservedUsd: nextRes });
+      }
+
+      if (path === "/api/marketplace/campaign/action") {
+        const cid = String(body.campaignId || "").trim();
+        const act = String(body.action || "").toUpperCase(); // PAUSE | RESUME | CANCEL
+        if (!cid || !["PAUSE", "RESUME", "CANCEL"].includes(act)) {
+          return jsonResponse({ error: "Invalid campaign action." }, 400);
+        }
+        const cDoc = await fsGet(cfg, accessToken, `marketplaceCampaigns/${cid}`);
+        if (!cDoc) return jsonResponse({ error: "Campaign not found." }, 404);
+        const c = cDoc.data;
+        if (c.advertiserId !== auth.uid) return jsonResponse({ error: "Not your campaign." }, 403);
+        const now = new Date();
+        if (act === "PAUSE" || act === "RESUME") {
+          if (c.status === "CANCELLED" || c.status === "COMPLETED") {
+            return jsonResponse({ error: "Campaign already ended." }, 400);
+          }
+          await fsCommit(cfg, accessToken, [
+            fsUpdateWrite(cfg, `marketplaceCampaigns/${cid}`, {
+              status: act === "PAUSE" ? "PAUSED" : "ACTIVE",
+              updatedAt: now,
+            }, cDoc.updateTime),
+          ]);
+          return jsonResponse({ ok: true, status: act === "PAUSE" ? "PAUSED" : "ACTIVE" });
+        }
+        // CANCEL -> refund unreserved, unused slots immediately
+        if (c.status === "CANCELLED" || c.status === "COMPLETED") {
+          return jsonResponse({ error: "Campaign already closed." }, 400);
+        }
+        const unusedSlots = Math.max(0, Number(c.totalSlots || 0) - Number(c.usedSlots || 0) - Number(c.activeReservations || 0));
+        const refundUsd = usdRound(unusedSlots * Number(c.rewardUsd || 0));
+        const wDoc = await fsGet(cfg, accessToken, `advertiserWallets/${auth.uid}`);
+        const w = wDoc?.data || defaultAdvWallet(auth.uid);
+        const nextAvail = usdRound(Number(w.availableUsd || 0) + refundUsd);
+        const nextRes = usdRound(Math.max(0, Number(w.reservedUsd || 0) - refundUsd));
+        const writes = [
+          fsUpdateWrite(cfg, `marketplaceCampaigns/${cid}`, { status: "CANCELLED", updatedAt: now }, cDoc.updateTime),
+          fsSetWrite(cfg, `advertiserWallets/${auth.uid}`, {
+            ...w,
+            userId: auth.uid,
+            availableUsd: nextAvail,
+            reservedUsd: nextRes,
+            updatedAt: now,
+          }),
+        ];
+        if (refundUsd > 0) {
+          writes.push(ledgerWrite(cfg, auth.uid, "CAMPAIGN_REFUND", refundUsd, {
+            campaignId: cid,
+            note: `Refunded ${unusedSlots} unused slot(s) on cancel`,
+            balanceAfterUsd: nextAvail,
+          }, now));
+        }
+        await fsCommit(cfg, accessToken, writes);
+        return jsonResponse({ ok: true, status: "CANCELLED", refundUsd });
+      }
+
+      if (path === "/api/marketplace/task/reserve") {
+        const cid = String(body.campaignId || "").trim();
+        if (!cid) return jsonResponse({ error: "campaignId required" }, 400);
+        const cDoc = await fsGet(cfg, accessToken, `marketplaceCampaigns/${cid}`);
+        if (!cDoc) return jsonResponse({ error: "Campaign not found." }, 404);
+        const c = cDoc.data;
+        if (c.advertiserId === auth.uid) {
+          return jsonResponse({ error: "You cannot complete your own campaign." }, 403);
+        }
+        const blockDoc = await fsGet(cfg, accessToken, `marketplaceBlocks/${c.advertiserId}_${auth.uid}`);
+        if (blockDoc) {
+          return jsonResponse({ error: "You are blocked from this advertiser's campaigns." }, 403);
+        }
+        const nowMs = Date.now();
+        const now = new Date(nowMs);
+        if (c.status !== "ACTIVE") return jsonResponse({ error: "Campaign is not active." }, 400);
+        if (Number(c.expiresAtMs || 0) > 0 && nowMs > Number(c.expiresAtMs)) {
+          return jsonResponse({ error: "Campaign has expired." }, 400);
+        }
+        const today = todayUtcIso(now);
+        const todayCnt = c.todayDate === today ? Number(c.todayCount || 0) : 0;
+        if (Number(c.dailyLimit || 0) > 0 && todayCnt >= Number(c.dailyLimit)) {
+          return jsonResponse({ error: "Daily limit reached for this campaign." }, 429);
+        }
+        const avail = Number(c.totalSlots || 0) - Number(c.usedSlots || 0) - Number(c.activeReservations || 0);
+        if (avail <= 0) return jsonResponse({ error: "No slots available right now." }, 409);
+
+        const existing = await fsQuery(cfg, accessToken, "marketplaceSubmissions", [
+          fieldFilterEq("campaignId", cid),
+          fieldFilterEq("workerId", auth.uid),
+        ], 20);
+        const activeRes = existing.find((s) => s.data.status === "RESERVED" && Number(s.data.reservedUntilMs || 0) > nowMs);
+        if (activeRes) {
+          return jsonResponse({ ok: true, submission: { id: activeRes.id, ...activeRes.data } });
+        }
+        if (!c.allowRepeat && existing.some((s) => ["PENDING", "APPROVED", "AUTO_APPROVED", "RECHECK_PENDING", "APPEALED"].includes(s.data.status))) {
+          return jsonResponse({ error: "You already participated in this campaign." }, 409);
+        }
+
+        const sid = `sub_${cid.slice(-6)}_${auth.uid.slice(0, 6)}_${nowMs}`;
+        const reservedUntilMs = nowMs + MP_RESERVE_MS;
+        const workerUserDoc = await fsGet(cfg, accessToken, `users/${auth.uid}`).catch(() => null);
+        const subObj = {
+          campaignId: cid,
+          campaignName: String(c.name || ""),
+          campaignLogoUrl: String(c.logoUrl || ""),
+          advertiserId: c.advertiserId,
+          workerId: auth.uid,
+          workerName: String(workerUserDoc?.data?.displayName || "Worker").slice(0, 80),
+          workerEmail: auth.email || "",
+          status: "RESERVED",
+          proofType: String(c.proofType || "SINGLE_IMAGE"),
+          allowRecheck: c.allowRecheck !== false,
+          proofText: "",
+          proofImageUrls: [],
+          proofHash: "",
+          deviceFingerprint: String(body.deviceFingerprint || "").slice(0, 128),
+          rewardUsd: usdRound(c.rewardUsd),
+          commissionUsd: usdRound(c.commissionUsd || Number(c.rewardUsd) * MP_COMMISSION_RATE),
+          workerNetUsd: usdRound(c.workerNetUsd || Number(c.rewardUsd) * (1 - MP_COMMISSION_RATE)),
+          workerLeaves: 0,
+          rejectReason: "",
+          rejectNote: "",
+          recheckUsed: false,
+          reservedUntilMs,
+          reviewDeadlineMs: 0,
+          disputeDeadlineMs: 0,
+          submittedAtMs: 0,
+          decidedAtMs: 0,
+          createdAt: now,
+          updatedAt: now,
+        };
+        await fsCommit(cfg, accessToken, [
+          fsUpdateWrite(cfg, `marketplaceCampaigns/${cid}`, {
+            activeReservations: Number(c.activeReservations || 0) + 1,
+            updatedAt: now,
+          }, cDoc.updateTime),
+          fsSetWrite(cfg, `marketplaceSubmissions/${sid}`, subObj),
+        ]);
+        return jsonResponse({ ok: true, submission: { id: sid, ...subObj } });
+      }
+
+      if (path === "/api/marketplace/task/submit") {
+        const sid = String(body.submissionId || "").trim();
+        if (!sid) return jsonResponse({ error: "submissionId required" }, 400);
+        const sDoc = await fsGet(cfg, accessToken, `marketplaceSubmissions/${sid}`);
+        if (!sDoc) return jsonResponse({ error: "Submission not found." }, 404);
+        const s = sDoc.data;
+        if (s.workerId !== auth.uid) return jsonResponse({ error: "Forbidden." }, 403);
+        const nowMs = Date.now();
+        const now = new Date(nowMs);
+        if (s.status !== "RESERVED") return jsonResponse({ error: "Task already submitted or closed." }, 400);
+        if (Number(s.reservedUntilMs || 0) > 0 && nowMs > Number(s.reservedUntilMs)) {
+          return jsonResponse({ error: "3-hour reservation expired. Please reserve again." }, 409);
+        }
+
+        const proofText = String(body.proofText || "").trim().slice(0, 1500);
+        const proofImageUrls = Array.isArray(body.proofImageUrls)
+          ? body.proofImageUrls.map((u) => safeHttpUrl(u)).filter(Boolean).slice(0, 5)
+          : [];
+        const deviceFp = String(body.deviceFingerprint || s.deviceFingerprint || "").trim().slice(0, 128);
+
+        if (s.proofType === "TEXT" && proofText.length < 3) {
+          return jsonResponse({ error: "Please enter proof text." }, 400);
+        }
+        if ((s.proofType === "SINGLE_IMAGE" || s.proofType === "MULTI_IMAGE") && proofImageUrls.length < 1) {
+          return jsonResponse({ error: "Please attach at least 1 screenshot proof." }, 400);
+        }
+
+        const proofHash = await sha256Hex(`${proofText.toLowerCase()}|${proofImageUrls.slice().sort().join(",")}`);
+        const dupProofs = await fsQuery(cfg, accessToken, "marketplaceSubmissions", [
+          fieldFilterEq("campaignId", s.campaignId),
+          fieldFilterEq("proofHash", proofHash),
+        ], 3);
+        if (dupProofs.some((d) => d.id !== sid && d.data.status !== "EXPIRED")) {
+          return jsonResponse({ error: "Duplicate proof detected for this campaign." }, 409);
+        }
+
+        const cDoc = await fsGet(cfg, accessToken, `marketplaceCampaigns/${s.campaignId}`);
+        if (!cDoc) return jsonResponse({ error: "Campaign not found." }, 404);
+        const c = cDoc.data;
+        const today = todayUtcIso(now);
+        const nextTodayCnt = c.todayDate === today ? Number(c.todayCount || 0) + 1 : 1;
+
+        await fsCommit(cfg, accessToken, [
+          fsUpdateWrite(cfg, sDoc.path, {
+            status: "PENDING",
+            proofText,
+            proofImageUrls,
+            proofHash,
+            deviceFingerprint: deviceFp,
+            submittedAtMs: nowMs,
+            reviewDeadlineMs: nowMs + MP_AUTO_APPROVE_MS,
+            updatedAt: now,
+          }, sDoc.updateTime),
+          fsUpdateWrite(cfg, `marketplaceCampaigns/${s.campaignId}`, {
+            activeReservations: Math.max(0, Number(c.activeReservations || 0) - 1),
+            usedSlots: Number(c.usedSlots || 0) + 1,
+            todayDate: today,
+            todayCount: nextTodayCnt,
+            updatedAt: now,
+          }, cDoc.updateTime),
+        ]);
+        return jsonResponse({ ok: true, status: "PENDING", reviewDeadlineMs: nowMs + MP_AUTO_APPROVE_MS });
+      }
+
+      if (path === "/api/marketplace/submission/review") {
+        const sid = String(body.submissionId || "").trim();
+        const decision = String(body.decision || "").toUpperCase(); // APPROVE | REJECT
+        if (!sid || !["APPROVE", "REJECT"].includes(decision)) {
+          return jsonResponse({ error: "Invalid review request." }, 400);
+        }
+        const [appCfgDoc, sDoc] = await Promise.all([
+          fsGet(cfg, accessToken, "appConfig/public"),
+          fsGet(cfg, accessToken, `marketplaceSubmissions/${sid}`),
+        ]);
+        if (!sDoc) return jsonResponse({ error: "Submission not found." }, 404);
+        const s = sDoc.data;
+        if (s.advertiserId !== auth.uid) return jsonResponse({ error: "Not authorized to review this submission." }, 403);
+        if (s.status !== "PENDING" && s.status !== "RECHECK_PENDING") {
+          return jsonResponse({ error: "Submission is not awaiting review." }, 409);
+        }
+        if (decision === "APPROVE") {
+          const out = await approveSubmissionAtomic(cfg, accessToken, sDoc, appCfgDoc?.data || {}, false);
+          return jsonResponse(out);
+        }
+        // REJECT -> hold funds in Frozen for 24h so Worker can Recheck (1x) or Appeal!
+        const reason = String(body.rejectReason || "Proof invalid").trim().slice(0, 100);
+        const note = String(body.rejectNote || "").trim().slice(0, 400);
+        const nowMs = Date.now();
+        const now = new Date(nowMs);
+        const rewardUsd = usdRound(s.rewardUsd || 0);
+        const wDoc = await fsGet(cfg, accessToken, `advertiserWallets/${auth.uid}`);
+        const w = wDoc?.data || defaultAdvWallet(auth.uid);
+        const nextRes = usdRound(Math.max(0, Number(w.reservedUsd || 0) - rewardUsd));
+        const nextFrozen = usdRound(Number(w.frozenUsd || 0) + rewardUsd);
+        const disputeDeadlineMs = nowMs + MP_DISPUTE_WINDOW_MS;
+
+        await fsCommit(cfg, accessToken, [
+          fsUpdateWrite(cfg, sDoc.path, {
+            status: "REJECTED_OPEN",
+            rejectReason: reason,
+            rejectNote: note,
+            disputeDeadlineMs,
+            decidedAtMs: nowMs,
+            updatedAt: now,
+          }, sDoc.updateTime),
+          fsSetWrite(cfg, `advertiserWallets/${auth.uid}`, {
+            ...w,
+            userId: auth.uid,
+            reservedUsd: nextRes,
+            frozenUsd: nextFrozen,
+            updatedAt: now,
+          }),
+          ledgerWrite(cfg, auth.uid, "FREEZE_HOLD", rewardUsd, {
+            campaignId: s.campaignId,
+            submissionId: sid,
+            note: `24h freeze after rejection (${reason})`,
+            balanceAfterUsd: Number(w.availableUsd || 0),
+          }, now),
+        ]);
+        return jsonResponse({ ok: true, status: "REJECTED_OPEN", disputeDeadlineMs });
+      }
+
+      if (path === "/api/marketplace/submission/dispute") {
+        const sid = String(body.submissionId || "").trim();
+        const dtype = String(body.type || "").toUpperCase(); // RECHECK | APPEAL
+        if (!sid || !["RECHECK", "APPEAL"].includes(dtype)) {
+          return jsonResponse({ error: "Invalid dispute type." }, 400);
+        }
+        const sDoc = await fsGet(cfg, accessToken, `marketplaceSubmissions/${sid}`);
+        if (!sDoc) return jsonResponse({ error: "Submission not found." }, 404);
+        const s = sDoc.data;
+        if (s.workerId !== auth.uid) return jsonResponse({ error: "Forbidden." }, 403);
+        const nowMs = Date.now();
+        const now = new Date(nowMs);
+        if (s.status !== "REJECTED_OPEN") return jsonResponse({ error: "Only rejected submissions can be disputed." }, 409);
+        if (Number(s.disputeDeadlineMs || 0) > 0 && nowMs > Number(s.disputeDeadlineMs)) {
+          return jsonResponse({ error: "24-hour dispute window has expired." }, 409);
+        }
+        const cDoc = await fsGet(cfg, accessToken, `marketplaceCampaigns/${s.campaignId}`);
+        const allowRecheck = cDoc?.data?.allowRecheck !== false;
+        const note = String(body.note || "").trim().slice(0, 800);
+        const newProofUrls = Array.isArray(body.newProofUrls)
+          ? body.newProofUrls.map((u) => safeHttpUrl(u)).filter(Boolean).slice(0, 5)
+          : [];
+        const dispId = `dsp_${sid.slice(-8)}_${nowMs}`;
+
+        if (dtype === "RECHECK") {
+          if (!allowRecheck) return jsonResponse({ error: "Recheck is disabled for this campaign. Please Appeal to Admin." }, 400);
+          if (s.recheckUsed) return jsonResponse({ error: "Recheck can only be used once. Please Appeal to Admin." }, 400);
+          const rewardUsd = usdRound(s.rewardUsd || 0);
+          const wDoc = await fsGet(cfg, accessToken, `advertiserWallets/${s.advertiserId}`);
+          const w = wDoc?.data || defaultAdvWallet(s.advertiserId);
+          await fsCommit(cfg, accessToken, [
+            fsUpdateWrite(cfg, sDoc.path, {
+              status: "RECHECK_PENDING",
+              recheckUsed: true,
+              proofText: note ? `${s.proofText}\n[Recheck Note]: ${note}` : s.proofText,
+              proofImageUrls: newProofUrls.length > 0 ? newProofUrls : s.proofImageUrls,
+              reviewDeadlineMs: nowMs + MP_AUTO_APPROVE_MS,
+              updatedAt: now,
+            }, sDoc.updateTime),
+            fsSetWrite(cfg, `advertiserWallets/${s.advertiserId}`, {
+              ...w,
+              userId: s.advertiserId,
+              frozenUsd: usdRound(Math.max(0, Number(w.frozenUsd || 0) - rewardUsd)),
+              reservedUsd: usdRound(Number(w.reservedUsd || 0) + rewardUsd),
+              updatedAt: now,
+            }),
+            fsSetWrite(cfg, `marketplaceDisputes/${dispId}`, {
+              submissionId: sid,
+              campaignId: s.campaignId,
+              workerId: auth.uid,
+              advertiserId: s.advertiserId,
+              type: "RECHECK",
+              workerNote: note,
+              newProofUrls,
+              status: "OPEN",
+              lockedFinal: false,
+              createdAt: now,
+              updatedAt: now,
+            }),
+          ]);
+          return jsonResponse({ ok: true, status: "RECHECK_PENDING" });
+        }
+
+        // APPEAL -> escalates directly to Admin (funds stay Frozen)
+        await fsCommit(cfg, accessToken, [
+          fsUpdateWrite(cfg, sDoc.path, { status: "APPEALED", updatedAt: now }, sDoc.updateTime),
+          fsSetWrite(cfg, `marketplaceDisputes/${dispId}`, {
+            submissionId: sid,
+            campaignId: s.campaignId,
+            workerId: auth.uid,
+            advertiserId: s.advertiserId,
+            type: "APPEAL",
+            workerNote: note,
+            newProofUrls,
+            status: "OPEN",
+            lockedFinal: false,
+            createdAt: now,
+            updatedAt: now,
+          }),
+        ]);
+        return jsonResponse({ ok: true, status: "APPEALED", disputeId: dispId });
+      }
+
+      if (path === "/api/marketplace/block-user") {
+        const workerId = String(body.workerId || "").trim();
+        if (!workerId || workerId === auth.uid) return jsonResponse({ error: "Invalid workerId." }, 400);
+        await fsCommit(cfg, accessToken, [
+          fsSetWrite(cfg, `marketplaceBlocks/${auth.uid}_${workerId}`, {
+            advertiserId: auth.uid,
+            workerId,
+            reason: String(body.reason || "Blocked by advertiser").slice(0, 200),
+            createdAt: new Date(),
+          }),
+        ]);
+        return jsonResponse({ ok: true });
+      }
+
+      if (path === "/api/marketplace/report") {
+        const targetType = String(body.targetType || "CAMPAIGN").toUpperCase();
+        const targetId = String(body.targetId || "").trim();
+        const reason = String(body.reason || "").trim().slice(0, 400);
+        if (!targetId || reason.length < 3) return jsonResponse({ error: "Target and reason are required." }, 400);
+        const rid = `rpt_${auth.uid.slice(0, 6)}_${Date.now()}`;
+        await fsCommit(cfg, accessToken, [
+          fsSetWrite(cfg, `marketplaceReports/${rid}`, {
+            reporterId: auth.uid,
+            targetType: targetType === "USER" ? "USER" : "CAMPAIGN",
+            targetId,
+            reason,
+            status: "OPEN",
+            createdAt: new Date(),
+          }),
+        ]);
+        return jsonResponse({ ok: true, reportId: rid });
       }
 
       return jsonResponse({ error: "Not found" }, 404);

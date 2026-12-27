@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.AppLanguage
 import com.example.core.AppPreferences
+import com.example.core.DashboardMode
 import com.example.core.NotificationSyncWorker
 import com.example.core.SecurityGuard
 import com.example.core.SecurityReport
@@ -62,6 +63,7 @@ data class MainUiState(
     val pendingDeepLink: NotificationDeepLink? = null,
     val themeMode: ThemeMode = ThemeMode.LIGHT,
     val language: AppLanguage = AppLanguage.AUTO,
+    val dashboardMode: DashboardMode = DashboardMode.WORKER,
     val pushEnabled: Boolean = true,
     val usdtToBdtRate: Double = 120.0,
     val rateSource: String = "Default",
@@ -103,6 +105,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         MainUiState(
             themeMode = prefs.getThemeMode(),
             language = prefs.getLanguage(),
+            dashboardMode = prefs.getDashboardMode(),
             pushEnabled = prefs.isPushEnabled(),
             readNewsIds = prefs.getReadNewsIds(),
         )
@@ -150,6 +153,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setLanguage(language: AppLanguage) {
         prefs.setLanguage(language)
         _uiState.update { it.copy(language = language) }
+    }
+
+    fun setDashboardMode(mode: DashboardMode) {
+        prefs.setDashboardMode(mode)
+        _uiState.update { it.copy(dashboardMode = mode) }
     }
 
     fun setPushEnabled(enabled: Boolean) {

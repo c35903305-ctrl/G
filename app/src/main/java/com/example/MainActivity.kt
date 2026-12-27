@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Menu
@@ -72,6 +73,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.core.DashboardMode
 import com.example.core.LocalStrings
 import com.example.core.NotificationHelper
 import com.example.core.NotificationSyncWorker
@@ -88,12 +90,15 @@ import com.example.ui.components.MaintenanceOverlay
 import com.example.ui.components.NotificationsSheet
 import com.example.ui.components.SecurityBlockOverlay
 import com.example.ui.screens.ActivitiesScreen
+import com.example.ui.screens.AdvertiserWalletScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ContentContestScreen
 import com.example.ui.screens.ContestsScreen
 import com.example.ui.screens.GamesScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LeaderboardScreen
+import com.example.ui.screens.MarketplaceAdvertiserScreen
+import com.example.ui.screens.MarketplaceWorkerScreen
 import com.example.ui.screens.MenuScreen
 import com.example.ui.screens.NewsScreen
 import com.example.ui.screens.OfferwallScreen
@@ -314,7 +319,7 @@ private fun CoinMintRoot(
 }
 
 private enum class MenuSubScreen { NONE, PROFILE, SUPPORT, ACTIVITIES }
-private enum class OverlayPage { NONE, NEWS, LEAFBOARD, CONTENT_CONTEST, OFFERWALL, SOCIAL_LIKE, SOCIAL_FOLLOW }
+private enum class OverlayPage { NONE, NEWS, LEAFBOARD, CONTENT_CONTEST, OFFERWALL, SOCIAL_LIKE, SOCIAL_FOLLOW, MARKETPLACE_WORKER }
 
 private fun resolveNotificationRoute(
     targetScreen: String,
@@ -420,11 +425,20 @@ private fun UserAppShell(
         vm.consumeDeepLink()
     }
 
+    val isAdvMode = state.dashboardMode == DashboardMode.ADVERTISER
     val navItems = listOf(
-        Triple(strings.navHome, Icons.Filled.Home, "nav_home"),
+        Triple(
+            if (isAdvMode) (if (strings.isBengali) "ড্যাশবোর্ড" else "Dashboard") else strings.navHome,
+            if (isAdvMode) Icons.Filled.Campaign else Icons.Filled.Home,
+            "nav_home",
+        ),
         Triple(strings.navContests, Icons.Filled.WorkspacePremium, "nav_contests"),
         Triple(strings.navEarn, Icons.Filled.MonetizationOn, "nav_earn"),
-        Triple(strings.navWallet, Icons.Filled.AccountBalanceWallet, "nav_wallet"),
+        Triple(
+            if (isAdvMode) (if (strings.isBengali) "ওয়ালেট" else "Adv Wallet") else strings.navWallet,
+            Icons.Filled.AccountBalanceWallet,
+            "nav_wallet",
+        ),
         Triple(strings.navMenu, Icons.Filled.Menu, "nav_menu"),
     )
 
@@ -567,27 +581,36 @@ private fun UserAppShell(
                                 overlayPage = OverlayPage.NONE
                             },
                         )
+                        OverlayPage.MARKETPLACE_WORKER -> MarketplaceWorkerScreen(
+                            onBack = { overlayPage = OverlayPage.NONE },
+                        )
                         OverlayPage.NONE -> when (currentTab) {
-                            0 -> HomeScreen(
-                                state = state,
-                                onToggleTheme = {
-                                    val next = if (state.themeMode == ThemeMode.DARK) ThemeMode.LIGHT else ThemeMode.DARK
-                                    vm.setThemeMode(next)
-                                },
-                                onOpenNotifications = { showNotifs = true },
-                                onOpenNews = { overlayPage = OverlayPage.NEWS },
-                                onOpenLeaderboard = { overlayPage = OverlayPage.LEAFBOARD },
-                                onOpenProfile = {
-                                    currentTab = 4
-                                    menuSubScreen = MenuSubScreen.PROFILE
-                                },
-                                onNavigateToEarn = { currentTab = 2 },
-                                onNavigateToWithdraw = { currentTab = 3 },
-                                onOpenSocialPage = { page, serviceId ->
-                                    socialInitialServiceId = serviceId
-                                    overlayPage = if (page == SocialTaskPage.FOLLOW) OverlayPage.SOCIAL_FOLLOW else OverlayPage.SOCIAL_LIKE
-                                },
-                            )
+                            0 -> if (isAdvMode) {
+                                MarketplaceAdvertiserScreen(
+                                    onOpenAdvertiserWallet = { currentTab = 3 },
+                                )
+                            } else {
+                                HomeScreen(
+                                    state = state,
+                                    onToggleTheme = {
+                                        val next = if (state.themeMode == ThemeMode.DARK) ThemeMode.LIGHT else ThemeMode.DARK
+                                        vm.setThemeMode(next)
+                                    },
+                                    onOpenNotifications = { showNotifs = true },
+                                    onOpenNews = { overlayPage = OverlayPage.NEWS },
+                                    onOpenLeaderboard = { overlayPage = OverlayPage.LEAFBOARD },
+                                    onOpenProfile = {
+                                        currentTab = 4
+                                        menuSubScreen = MenuSubScreen.PROFILE
+                                    },
+                                    onNavigateToEarn = { currentTab = 2 },
+                                    onNavigateToWithdraw = { currentTab = 3 },
+                                    onOpenSocialPage = { page, serviceId ->
+                                        socialInitialServiceId = serviceId
+                                        overlayPage = if (page == SocialTaskPage.FOLLOW) OverlayPage.SOCIAL_FOLLOW else OverlayPage.SOCIAL_LIKE
+                                    },
+                                )
+                            }
                             1 -> ContestsScreen(
                                 state = state,
                                 onOpenFullLeafboard = { overlayPage = OverlayPage.LEAFBOARD },
@@ -609,13 +632,21 @@ private fun UserAppShell(
                                     socialInitialServiceId = null
                                     overlayPage = OverlayPage.SOCIAL_FOLLOW
                                 },
+                                onOpenReferMarketplace = { overlayPage = OverlayPage.MARKETPLACE_WORKER },
                             )
-                            3 -> WalletScreen(
-                                state = state,
-                                getSavedAccount = vm::getSavedAccount,
-                                onRefreshRate = vm::refreshRateNow,
-                                onSubmitWithdraw = vm::submitWithdraw,
-                            )
+                            3 -> if (isAdvMode) {
+                                AdvertiserWalletScreen(
+                                    state = state,
+                                    onRefreshRate = vm::refreshRateNow,
+                                )
+                            } else {
+                                WalletScreen(
+                                    state = state,
+                                    getSavedAccount = vm::getSavedAccount,
+                                    onRefreshRate = vm::refreshRateNow,
+                                    onSubmitWithdraw = vm::submitWithdraw,
+                                )
+                            }
                         else -> when (menuSubScreen) {
                             MenuSubScreen.PROFILE -> {
                                 BackHandler { menuSubScreen = MenuSubScreen.NONE }
@@ -689,6 +720,12 @@ private fun UserAppShell(
                                 onOpenNotifications = { showNotifs = true },
                                 onSetTheme = vm::setThemeMode,
                                 onSetLanguage = vm::setLanguage,
+                                onSetDashboardMode = { mode ->
+                                    vm.setDashboardMode(mode)
+                                    overlayPage = OverlayPage.NONE
+                                    menuSubScreen = MenuSubScreen.NONE
+                                    currentTab = 0
+                                },
                                 onSignOut = onSignOut,
                             )
                         }

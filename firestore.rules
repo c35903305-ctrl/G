@@ -705,5 +705,47 @@ service cloud.firestore {
         && incoming().actorEmail.lower() == request.auth.token.email.lower();
       allow update, delete: if false;
     }
+
+    // 16. Referral Marketplace (Zero-trust: ALL writes strictly via Cloudflare Worker Admin SDK)
+    match /advertiserWallets/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isOwner());
+      allow list: if isOwner();
+      allow create, update, delete: if false;
+    }
+
+    match /advertiserLedger/{txId} {
+      allow get, list: if isSignedIn() && (resource.data.userId == request.auth.uid || isOwner());
+      allow create, update, delete: if false;
+    }
+
+    match /marketplaceDeposits/{orderId} {
+      allow get, list: if isSignedIn() && (resource.data.userId == request.auth.uid || isOwner());
+      allow create, update, delete: if false;
+    }
+
+    match /marketplaceCampaigns/{campaignId} {
+      allow get, list: if isSignedIn() && (resource.data.status == 'ACTIVE' || resource.data.advertiserId == request.auth.uid || isOwner());
+      allow create, update, delete: if false;
+    }
+
+    match /marketplaceSubmissions/{submissionId} {
+      allow get, list: if isSignedIn() && (resource.data.workerId == request.auth.uid || resource.data.advertiserId == request.auth.uid || isOwner());
+      allow create, update, delete: if false;
+    }
+
+    match /marketplaceDisputes/{disputeId} {
+      allow get, list: if isSignedIn() && (resource.data.workerId == request.auth.uid || resource.data.advertiserId == request.auth.uid || isOwner());
+      allow create, update, delete: if false;
+    }
+
+    match /marketplaceBlocks/{blockId} {
+      allow get, list: if isSignedIn() && (resource.data.advertiserId == request.auth.uid || resource.data.workerId == request.auth.uid || isOwner());
+      allow create, update, delete: if false;
+    }
+
+    match /marketplaceReports/{reportId} {
+      allow get, list: if isSignedIn() && (resource.data.reporterId == request.auth.uid || isOwner());
+      allow create, update, delete: if false;
+    }
   }
 }
