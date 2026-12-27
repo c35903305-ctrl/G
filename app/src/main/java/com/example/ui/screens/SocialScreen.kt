@@ -90,6 +90,7 @@ private val SocialAccentRose = Color(0xFFE0569C)
 private data class SocialActiveOrder(
     val orderId: String,
     val url: String,
+    val targetKind: String,
     val serviceId: String,
     val serviceType: String,
     val rate: Double,
@@ -109,23 +110,20 @@ private data class SocialAccountState(
     val activeOrder: SocialActiveOrder?,
 )
 
-private data class SocialServiceItem(
-    val serviceId: String,
-    val name: String,
-    val serviceType: String,
-    val rate: Double,
-    val rewardLeaves: Long,
-    val available: Long,
-    val delaySec: Long,
-)
-
 private fun parseSocialOrder(obj: JSONObject?): SocialActiveOrder? {
     if (obj == null) return null
     val oid = obj.optString("orderId").trim()
     if (oid.isBlank()) return null
+    val rawUrl = obj.optString("url")
+    val detectedKind = when {
+        obj.optString("targetKind").isNotBlank() -> obj.optString("targetKind").uppercase()
+        Regex("/(p|reel|reels|tv)/", RegexOption.IGNORE_CASE).containsMatchIn(rawUrl) -> "POST"
+        else -> "PROFILE"
+    }
     return SocialActiveOrder(
         orderId = oid,
-        url = obj.optString("url"),
+        url = rawUrl,
+        targetKind = detectedKind,
         serviceId = obj.optString("serviceId"),
         serviceType = obj.optString("serviceType", "LIKE"),
         rate = obj.optDouble("rate", 0.0),
@@ -153,6 +151,7 @@ private fun parseSocialAccount(obj: JSONObject?): SocialAccountState? {
 
 @Composable
 fun SocialScreen(
+    initialServiceId: String? = null,
     onBack: () -> Unit,
 ) {
     val strings = LocalStrings.current
@@ -160,6 +159,7 @@ fun SocialScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val isPreview = LocalInspectionMode.current
+    var highlightedServiceId by remember(initialServiceId) { mutableStateOf(initialServiceId?.takeIf { it.isNotBlank() }) }
 
     var isLoading by remember { mutableStateOf(true) }
     var isBusy by remember { mutableStateOf(false) }
@@ -199,23 +199,7 @@ fun SocialScreen(
                 if (retry > 0) globalCooldownSec = retry.coerceAtMost(300)
                 return@onSuccess
             }
-            val arr = json.optJSONArray("services")
-            val parsed = mutableListOf<SocialServiceItem>()
-            if (arr != null) {
-                for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    parsed += SocialServiceItem(
-                        serviceId = o.optString("serviceId"),
-                        name = o.optString("name"),
-                        serviceType = o.optString("serviceType", "LIKE"),
-                        rate = o.optDouble("rate", 0.0),
-                        rewardLeaves = o.optLong("rewardLeaves", 1L),
-                        available = o.optLong("available", 0L),
-                        delaySec = o.optLong("delaySec", 0L),
-                    )
-                }
-            }
-            services = parsed
+            services = parseSocialServicesJson(json)
         }
     }
 
@@ -690,14 +674,54 @@ fun SocialScreen(
                                     CoinPill("+${curOrder.rewardLeaves}")
                                 }
                             }
+                            Spacer(Modifier.height(6.dp))
+                            val targetMismatch = (curOrder.serviceType == "LIKE" || curOrder.serviceType == "EXAM_POST") && curOrder.targetKind == "PROFILE"
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant) {
+                                    Text(
+                                        text = "#${curOrder.orderId}",
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Surface(shape = CircleShape, color = (if (curOrder.targetKind == "POST") ElectricEmerald else AmberGold).copy(alpha = 0.16f)) {
+                                    Text(
+                                        text = if (curOrder.targetKind == "POST") {
+                                            if (isBn) "পোস্ট / রিল লিংক" else "Post / Reel"
+                                        } else {
+                                            if (isBn) "প্রোফাইল লিংক" else "Profile Link"
+                                        },
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (curOrder.targetKind == "POST") ElectricEmerald else AmberGold,
+                                    )
+                                }
+                            }
+                            if (targetMismatch) {
+                                Spacer(Modifier.height(8.dp))
+                                Surface(shape = RoundedCornerShape(12.dp), color = RoseError.copy(alpha = 0.14f)) {
+                                    Text(
+                                        text = if (isBn) {
+                                            "সতর্কতা: এটি লাইক টাস্ক হলেও লিংকটি প্রোফাইল দেখাচ্ছে! ফলো না করে 'ভাঙা লিংক' চাপুন যাতে PR.Social লিংকটি বাদ দিয়ে নতুন টাস্ক দেয়।"
+                                        } else {
+                                            "Warning: This Like task points to a profile URL! Tap Broken Link to report & skip it instead of following."
+                                        },
+                                        modifier = Modifier.padding(10.dp),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = RoseError,
+                                    )
+                                }
+                            }
                             Spacer(Modifier.height(8.dp))
                             Text(
                                 text = if (isOnCheck) {
                                     if (isBn) "PR.Social আপনার কাজ যাচাই করছে। কনফার্ম হলেই পাতা অটো যোগ হবে।"
                                     else "PR.Social is verifying your action. Leaves credit automatically once confirmed."
                                 } else {
-                                    if (isBn) "Instagram খুলে কাজটি সম্পন্ন করুন, তারপর ফিরে এসে ভেরিফাই করুন।"
-                                    else "Open Instagram, complete the action, then come back to verify."
+                                    if (isBn) "Instagram খুলে কাজটি সম্পন্ন করুন, তারপর ফিরে এসে ভেরিফাই করুন। লিংক না খুললে 'ভাঙা লিংক' চাপুন।"
+                                    else "Open Instagram, complete the exact action, then verify. Tap Broken Link if the link is dead."
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -808,6 +832,7 @@ fun SocialScreen(
                                                     account = parseSocialAccount(json.optJSONObject("account"))
                                                     autoRetryRemainingSec = 0
                                                     autoCheckAttempts = 0
+                                                    feedbackMsg = if (isBn) "ভাঙা লিংক PR.Social-এ রিপোর্ট করা হয়েছে। নতুন টাস্ক নিতে পারেন।" else "Broken link reported to PR.Social. Pick another task."
                                                 }
                                             isBusy = false
                                         }
@@ -899,8 +924,10 @@ fun SocialScreen(
                             }
                         }
 
-                        val shownServices = remember(services, filterMode) {
-                            if (filterMode == "ALL") services else services.filter { it.serviceType == filterMode }
+                        val shownServices = remember(services, filterMode, highlightedServiceId) {
+                            val filtered = if (filterMode == "ALL") services else services.filter { it.serviceType == filterMode }
+                            val hi = highlightedServiceId
+                            if (hi == null) filtered else filtered.sortedByDescending { it.serviceId == hi }
                         }
 
                         if (shownServices.isEmpty()) {
@@ -916,9 +943,12 @@ fun SocialScreen(
                         } else {
                             shownServices.forEach { svc ->
                                 val isLike = svc.serviceType == "LIKE"
+                                val accent = if (isLike) SocialAccentRose else ElectricEmerald
+                                val isHighlighted = svc.serviceId == highlightedServiceId
+                                val hasSpots = svc.available > 0L
                                 GlassCard(
-                                    accentBorder = if (isLike) SocialAccentRose.copy(alpha = 0.65f) else ElectricEmerald.copy(alpha = 0.65f),
-                                    elevation = 5.dp,
+                                    accentBorder = if (isHighlighted) AmberGold else accent.copy(alpha = 0.65f),
+                                    elevation = if (isHighlighted) 9.dp else 5.dp,
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -928,16 +958,16 @@ fun SocialScreen(
                                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                                             Box(
                                                 modifier = Modifier
-                                                    .size(42.dp)
+                                                    .size(44.dp)
                                                     .clip(RoundedCornerShape(12.dp))
-                                                    .background((if (isLike) SocialAccentRose else ElectricEmerald).copy(alpha = 0.16f)),
+                                                    .background(accent.copy(alpha = 0.16f)),
                                                 contentAlignment = Alignment.Center,
                                             ) {
                                                 Icon(
                                                     imageVector = if (isLike) Icons.Filled.Favorite else Icons.Filled.PersonAdd,
                                                     contentDescription = null,
-                                                    tint = if (isLike) SocialAccentRose else ElectricEmerald,
-                                                    modifier = Modifier.size(20.dp),
+                                                    tint = accent,
+                                                    modifier = Modifier.size(22.dp),
                                                 )
                                             }
                                             Spacer(Modifier.width(10.dp))
@@ -946,25 +976,108 @@ fun SocialScreen(
                                                     text = svc.name,
                                                     style = MaterialTheme.typography.titleSmall,
                                                     fontWeight = FontWeight.Bold,
-                                                    maxLines = 1,
+                                                    maxLines = 2,
                                                     overflow = TextOverflow.Ellipsis,
                                                 )
-                                                Text(
-                                                    text = buildString {
-                                                        append(if (isBn) "উপলব্ধ: ${svc.available}" else "Available: ${svc.available}")
-                                                        if (svc.delaySec > 0L) append(" • ${svc.delaySec}s pause")
-                                                    },
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
+                                                Spacer(Modifier.height(2.dp))
+                                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                    Surface(shape = CircleShape, color = accent.copy(alpha = 0.14f)) {
+                                                        Text(
+                                                            text = if (isLike) (if (isBn) "লাইক" else "Like") else (if (isBn) "ফলো" else "Follow"),
+                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = accent,
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = "ID #${svc.serviceId}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
                                             }
                                         }
                                         Spacer(Modifier.width(8.dp))
                                         CoinPill("+${svc.rewardLeaves}")
                                     }
                                     Spacer(Modifier.height(10.dp))
+                                    // Clear task details row: Available Spots, Price (USD & Leaves), Delay
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = (if (hasSpots) ElectricEmerald else RoseError).copy(alpha = 0.12f),
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                                                Text(
+                                                    text = if (isBn) "খালি স্পট" else "Available",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                                Text(
+                                                    text = if (hasSpots) "${svc.available}" else (if (isBn) "০ (নেই)" else "0 (Empty)"),
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (hasSpots) ElectricEmerald else RoseError,
+                                                )
+                                            }
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = AmberGold.copy(alpha = 0.14f),
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                                                Text(
+                                                    text = if (isBn) "প্রাইস / কাজ" else "Price / Task",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                                Text(
+                                                    text = formatSocialUsdRate(svc.rate),
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = AmberGold,
+                                                )
+                                            }
+                                        }
+                                        if (svc.delaySec > 0L) {
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                                modifier = Modifier.weight(0.85f),
+                                            ) {
+                                                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                                                    Text(
+                                                        text = if (isBn) "বিরতি" else "Delay",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                    Text(
+                                                        text = "${svc.delaySec}s",
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (svc.description.isNotBlank()) {
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            text = svc.description,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Spacer(Modifier.height(10.dp))
                                     Button(
                                         onClick = {
+                                            highlightedServiceId = null
                                             scope.launch {
                                                 isBusy = true
                                                 errorMsg = null
@@ -974,12 +1087,13 @@ fun SocialScreen(
                                                     .put("serviceType", svc.serviceType)
                                                     .put("estimatedRate", svc.rate)
                                                     .put("isExam", !acct.status.equals("CONFIRMED", true))
+                                                    .put("preferExamPost", false)
                                                 BackendApiClient.post("/api/social/order", body)
                                                     .onSuccess { json ->
                                                         if (json.has("error")) {
                                                             errorMsg = json.optString("error")
                                                             val retry = json.optInt("retryAfter", 0)
-                                                            if (retry > 0) globalCooldownSec = retry.coerceAtMost(300)
+                                                            if (retry > 0) globalCooldownSec = maxOf(globalCooldownSec, retry.coerceAtMost(60))
                                                         } else {
                                                             account = parseSocialAccount(json.optJSONObject("account"))
                                                             autoCheckAttempts = 0
@@ -990,19 +1104,21 @@ fun SocialScreen(
                                                 isBusy = false
                                             }
                                         },
-                                        enabled = !isBusy && globalCooldownSec == 0,
+                                        enabled = !isBusy && globalCooldownSec == 0 && hasSpots,
                                         shape = RoundedCornerShape(14.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = accent),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(48.dp)
                                             .testTag("social_start_service_${svc.serviceId}"),
                                     ) {
                                         Text(
-                                            if (globalCooldownSec > 0) {
-                                                if (isBn) "${globalCooldownSec} সেকেন্ড অপেক্ষা করুন" else "Wait ${globalCooldownSec}s"
-                                            } else {
-                                                if (isBn) "টাস্ক নিন" else "Start Task"
-                                            }
+                                            when {
+                                                !hasSpots -> if (isBn) "এখন কোনো স্পট নেই" else "No Spots Available"
+                                                globalCooldownSec > 0 -> if (isBn) "${globalCooldownSec} সেকেন্ড অপেক্ষা করুন" else "Wait ${globalCooldownSec}s"
+                                                else -> if (isBn) "এই টাস্ক নিন (+${svc.rewardLeaves} পাতা)" else "Take Task (+${svc.rewardLeaves} leaves)"
+                                            },
+                                            fontWeight = FontWeight.Bold,
                                         )
                                     }
                                 }

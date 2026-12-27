@@ -359,6 +359,7 @@ private fun UserAppShell(
     var currentTab by remember { mutableIntStateOf(0) }
     var menuSubScreen by remember { mutableStateOf(MenuSubScreen.NONE) }
     var overlayPage by remember { mutableStateOf(OverlayPage.NONE) }
+    var socialInitialServiceId by remember { mutableStateOf<String?>(null) }
     var deepLinkTicketId by remember { mutableStateOf<String?>(null) }
     var gamesInitialGame by remember { mutableStateOf<Int?>(null) }
     var showNotifs by remember { mutableStateOf(false) }
@@ -540,7 +541,11 @@ private fun UserAppShell(
                             onBack = { overlayPage = OverlayPage.NONE },
                         )
                         OverlayPage.SOCIAL -> SocialScreen(
-                            onBack = { overlayPage = OverlayPage.NONE },
+                            initialServiceId = socialInitialServiceId,
+                            onBack = {
+                                socialInitialServiceId = null
+                                overlayPage = OverlayPage.NONE
+                            },
                         )
                         OverlayPage.NONE -> when (currentTab) {
                             0 -> HomeScreen(
@@ -558,6 +563,10 @@ private fun UserAppShell(
                                 },
                                 onNavigateToEarn = { currentTab = 2 },
                                 onNavigateToWithdraw = { currentTab = 3 },
+                                onOpenSocial = { serviceId ->
+                                    socialInitialServiceId = serviceId
+                                    overlayPage = OverlayPage.SOCIAL
+                                },
                             )
                             1 -> ContestsScreen(
                                 state = state,

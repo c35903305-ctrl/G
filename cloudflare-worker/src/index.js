@@ -529,19 +529,29 @@ function normalizeIgUsername(raw) {
 }
 
 function classifyInstagramService(svc) {
+  const platformStr = String(svc?.platform ?? svc?.network ?? "").trim().toLowerCase();
+  const actionStr = String(svc?.action ?? svc?.type ?? "").trim().toLowerCase();
   const hay = [
-    svc?.platform,
-    svc?.network,
+    platformStr,
     svc?.category,
-    svc?.type,
+    actionStr,
     svc?.name,
     svc?.title,
   ].filter(Boolean).join(" ").toLowerCase();
-  const isIg = hay.includes("instagram") || /\big\b/.test(hay) || hay.startsWith("ig_");
+  const isIg = platformStr.includes("instagram") || hay.includes("instagram") || /\big\b/.test(hay) || hay.startsWith("ig_");
   if (!isIg) return null;
+  if (actionStr.includes("follow") || actionStr.includes("subscrib")) return "FOLLOW";
+  if (actionStr.includes("like") || actionStr.includes("heart")) return "LIKE";
   if (hay.includes("follow") || hay.includes("subscrib")) return "FOLLOW";
   if (hay.includes("like") || hay.includes("heart")) return "LIKE";
   return null;
+}
+
+function detectInstagramTargetKind(rawUrl) {
+  const u = String(rawUrl || "").toLowerCase();
+  if (/\/(p|reel|reels|tv)\//.test(u)) return "POST";
+  if (/(instagram\.com|instagr\.am)\/[a-z0-9._]+/.test(u)) return "PROFILE";
+  return "UNKNOWN";
 }
 
 function friendlyPrSocialError(code, retryAfter = 0) {
@@ -568,7 +578,7 @@ function friendlyPrSocialError(code, retryAfter = 0) {
     case "completion_not_registered":
       return "The task closed before your action was verified.";
     case "order_not_taken":
-      return "This task assignment expired. Please grab a new task.";
+      return "Assignment expired or released by PR.Social (10-min limit). Please grab a new task.";
     case "service_id_invalid":
       return "This task service is no longer active. Please refresh tasks.";
     case "api_token_invalid":
@@ -763,6 +773,7 @@ function parseActiveOrderFromAccount(acct, nowMs = Date.now()) {
   return {
     orderId: String(acct.activeOrderId),
     url: String(acct.activeOrderUrl || ""),
+    targetKind: String(acct.activeOrderTargetKind || detectInstagramTargetKind(acct.activeOrderUrl)),
     serviceId: String(acct.activeServiceId || ""),
     serviceType: String(acct.activeServiceType || "LIKE"),
     rate: Number(acct.activeOrderRate || 0),
@@ -1604,7 +1615,7 @@ export default {
         if (prServicesMemCache.services && nowMs - prServicesMemCache.ts < PR_SOCIAL_SERVICES_CACHE_MS) {
           rawList = prServicesMemCache.services;
         } else {
-          const cacheKey = new Request("https://internal.leafrewards.local/pr-social-services-v1");
+          const cacheKey = new Request("https://internal.leafrewards.local/pr-social-services-v2");
           const cfCache = typeof caches !== "undefined" ? caches.default : null;
           if (cfCache) {
             const cachedResp = await cfCache.match(cacheKey).catch(() => null);
@@ -1654,19 +1665,35 @@ export default {
           const sid = String(svc.service_id ?? svc.id ?? "").trim();
           if (!sid) continue;
           const rate = Number(svc.reward ?? svc.rate ?? svc.price ?? svc.pay_rate ?? 0) || 0;
-          const available = Number(svc.available ?? svc.orders ?? svc.count ?? svc.waiting ?? 0) || 0;
+          const available = Number(
+            svc.available ??
+            svc.orders_count ??
+            svc.orders ??
+            svc.count ??
+            svc.waiting ??
+            svc.remaining ??
+            svc.free ??
+            svc.tasks ??
+            svc.queue ??
+            0
+          ) || 0;
           const delaySec = Number(svc.delay ?? 0) || 0;
+          const holdDays = Number(svc.hold_days ?? 0) || 0;
           igServices.push({
             serviceId: sid,
             name: String(svc.name || svc.title || `Instagram ${kind === "LIKE" ? "Like" : "Follow"}`),
             serviceType: kind,
+            action: String(svc.action || kind.toLowerCase()),
+            description: String(svc.description || ""),
             rate,
             rewardLeaves: Math.max(1, Math.round(rate * multiplier)),
             available,
             delaySec,
+            holdDays,
           });
         }
         igServices.sort((a, b) => {
+          if ((a.available > 0) !== (b.available > 0)) return a.available > 0 ? -1 : 1;
           if (a.serviceType !== b.serviceType) return a.serviceType === "LIKE" ? -1 : 1;
           return b.available - a.available;
         });
@@ -1907,9 +1934,11 @@ export default {
           ? "EXAM_POST"
           : (resolvedAction.includes("follow") ? "FOLLOW" : (resolvedAction.includes("like") ? "LIKE" : requestedType));
         const expiresAtMs = confirmUntilMs > nowMs ? confirmUntilMs : (nowMs + 600_000); // PR.Social 10-minute assignment lock
+        const targetKind = detectInstagramTargetKind(orderUrl);
         const nextFields = {
           activeOrderId: orderId,
           activeOrderUrl: orderUrl,
+          activeOrderTargetKind: targetKind,
           activeServiceId: String(orderPayload.service_id ?? requestedServiceId ?? (usedExamPost ? "exam" : "")),
           activeServiceType: resolvedServiceType,
           activeOrderRate: rate,
