@@ -635,11 +635,16 @@ function safeSnippet(payload) {
 
 function extractConfirmTask(payload) {
   if (!payload || typeof payload !== "object") {
-    return { url: "", orderId: "", state: "", retryAfter: 0, untilMs: 0 };
+    return { url: "", orderId: "", state: "", retryAfter: 0, untilMs: 0, notLinked: [], accountsCount: -1 };
   }
-  const confirmObj = payload.confirm && typeof payload.confirm === "object" ? payload.confirm : null;
+  const acctEntry = Array.isArray(payload.accounts) && payload.accounts.length > 0 && typeof payload.accounts[0] === "object"
+    ? payload.accounts[0]
+    : null;
+  const confirmObj = (acctEntry?.confirm && typeof acctEntry.confirm === "object" ? acctEntry.confirm : null)
+    || (payload.confirm && typeof payload.confirm === "object" ? payload.confirm : null);
   const candidates = [
     confirmObj,
+    acctEntry,
     payload,
     payload.like_task,
     payload.post,
@@ -650,6 +655,9 @@ function extractConfirmTask(payload) {
     confirmObj?.post,
     confirmObj?.task,
   ].filter((obj) => obj && typeof obj === "object");
+
+  const notLinked = Array.isArray(payload.not_linked) ? payload.not_linked : [];
+  const accountsCount = Array.isArray(payload.accounts) ? payload.accounts.length : -1;
 
   let state = "";
   let url = "";
@@ -684,7 +692,7 @@ function extractConfirmTask(payload) {
   if (!url) {
     url = findFirstInstagramUrl(payload);
   }
-  return { url, orderId, state, retryAfter, untilMs };
+  return { url, orderId, state, retryAfter, untilMs, notLinked, accountsCount };
 }
 
 async function prSocialRequest(apiToken, method, endpoint, { query = {}, body = null } = {}) {
@@ -1712,16 +1720,44 @@ export default {
         let usedExamPost = false;
         let confirmUntilMs = 0;
 
-        // When starting the first-like exam, call ONLY /accounts/confirm?post=1 first to avoid double-hitting PR.Social!
+        // Call /accounts/confirm using `usernames` (PR.Social /accounts/* schema returns { ok, required, accounts[], not_linked[] })
         if (preferExamPost) {
-          const examRes = await prSocialRequest(apiToken, "GET", "/accounts/confirm", {
+          let examRes = await prSocialRequest(apiToken, "GET", "/accounts/confirm", {
             query: {
               platform: "instagram",
-              account_identity: acct.igUsername,
+              usernames: acct.igUsername,
               post: 1,
             },
           });
-          const parsedConfirm = extractConfirmTask(examRes);
+          let parsedConfirm = extractConfirmTask(examRes);
+
+          // If PR.Social returned empty accounts[] and empty not_linked[], try POST /accounts/confirm with usernames[]
+          if (!examRes?.error && parsedConfirm.accountsCount === 0 && parsedConfirm.notLinked.length === 0 && !parsedConfirm.url) {
+            const postExamRes = await prSocialRequest(apiToken, "POST", "/accounts/confirm", {
+              body: {
+                platform: "instagram",
+                usernames: [acct.igUsername],
+                post: 1,
+              },
+            });
+            const postParsed = extractConfirmTask(postExamRes);
+            if (!postExamRes?.error || postParsed.url || postParsed.accountsCount > 0 || postParsed.notLinked.length > 0) {
+              examRes = postExamRes;
+              parsedConfirm = postParsed;
+            }
+          }
+
+          if (parsedConfirm.notLinked.length > 0 && !parsedConfirm.url) {
+            const msg = "This Instagram username is not linked on PR.Social yet. Please link it again.";
+            await fsCommit(cfg, accessToken, [
+              fsUpdateWrite(cfg, `socialAccounts/${auth.uid}`, {
+                lastError: msg,
+                updatedAt: new Date(nowMs),
+              }),
+            ]).catch(() => {});
+            return jsonResponse({ error: msg, code: "account_not_linked" }, 200);
+          }
+
           if (parsedConfirm.state === "confirmed") {
             const promoted = {
               ...emptyActiveOrderFields(),
@@ -1930,13 +1966,21 @@ export default {
           });
         }
 
-        const prCheck = isExamPost
+        let prCheck = isExamPost
           ? await prSocialRequest(apiToken, "GET", "/accounts/confirm", {
-              query: { platform: "instagram", account_identity: igUsername },
+              query: { platform: "instagram", usernames: igUsername },
             })
           : await prSocialRequest(apiToken, "GET", "/check", {
               query: { order_id: orderId, account_identity: igUsername },
             });
+        if (isExamPost && !prCheck?.error && Array.isArray(prCheck?.accounts) && prCheck.accounts.length === 0 && (!Array.isArray(prCheck?.not_linked) || prCheck.not_linked.length === 0)) {
+          const postCheck = await prSocialRequest(apiToken, "POST", "/accounts/confirm", {
+            body: { platform: "instagram", usernames: [igUsername] },
+          });
+          if (!postCheck?.error || (Array.isArray(postCheck?.accounts) && postCheck.accounts.length > 0)) {
+            prCheck = postCheck;
+          }
+        }
 
         const errCode = String(prCheck?.error || "").toLowerCase();
         const parsedCheckConfirm = isExamPost ? extractConfirmTask(prCheck) : null;
