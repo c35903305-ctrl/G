@@ -2976,21 +2976,100 @@ export default {
         }
 
         // Call Binance Personal Account Read-Only API: GET /sapi/v1/pay/transactions
+        // Note: Cloudflare Worker shared IPs can occasionally trigger Binance CloudFront/WAF HTTP 403.
+        // Supports optional env.BINANCE_API_BASE (non-Cloudflare proxy relay) + safe fallback hosts.
+        const customBase = String(env.BINANCE_API_BASE || env.BINANCE_PROXY_URL || "").trim().replace(/\/+$/, "");
+        const proxySecret = String(env.BINANCE_PROXY_SECRET || "").trim();
+        const candidateBases = customBase
+          ? [customBase]
+          : ["https://api.binance.com", "https://api-gcp.binance.com", "https://api1.binance.com"];
+
         const nowMs = Date.now();
-        const startTimeMs = nowMs - 30 * 86_400_000; // last 30 days
-        const queryString = `limit=100&recvWindow=15000&startTime=${startTimeMs}&timestamp=${nowMs}`;
+        const queryString = `limit=100&recvWindow=15000&timestamp=${nowMs}`;
         const sig = await hmacSha256Hex(queryString, bSec);
-        const bnRes = await fetch(`https://api.binance.com/sapi/v1/pay/transactions?${queryString}&signature=${sig}`, {
-          method: "GET",
-          headers: {
+
+        let bnJson = null;
+        let lastErrMsg = "";
+        let lastStatus = 0;
+        let attempts = [];
+
+        for (const base of candidateBases) {
+          const isCustom = Boolean(customBase && base === customBase);
+          const headers = {
             "X-MBX-APIKEY": bKey,
             Accept: "application/json",
-          },
-        });
-        const bnJson = await bnRes.json().catch(() => ({}));
-        if (!bnRes.ok || (bnJson?.code && bnJson.code !== "000000" && !Array.isArray(bnJson?.data))) {
-          const msg = String(bnJson?.msg || bnJson?.message || `Binance API error (${bnRes.status})`).trim();
-          return jsonResponse({ error: `Binance verification failed: ${msg}` }, 502);
+            "User-Agent": "LeafRewards-Verifier/1.6",
+          };
+          if (isCustom && proxySecret) {
+            headers["X-Proxy-Secret"] = proxySecret;
+          }
+
+          let bnRes;
+          let rawText = "";
+          try {
+            bnRes = await fetch(`${base}/sapi/v1/pay/transactions?${queryString}&signature=${sig}`, {
+              method: "GET",
+              headers,
+              signal: AbortSignal.timeout(4500),
+            });
+            rawText = await bnRes.text();
+          } catch (fetchErr) {
+            attempts.push(`${base} -> net_err`);
+            lastErrMsg = String(fetchErr?.message || "network timeout").slice(0, 120);
+            continue;
+          }
+
+          lastStatus = bnRes.status;
+          let parsed = null;
+          try {
+            parsed = rawText ? JSON.parse(rawText) : null;
+          } catch {
+            parsed = null;
+          }
+
+          if (bnRes.ok && parsed && (Array.isArray(parsed.data) || parsed.code === "000000")) {
+            bnJson = parsed;
+            break;
+          }
+
+          // If Binance returned a structured JSON error (e.g. -2015, -1021, -1003), do NOT retry other hosts.
+          if (parsed && (parsed.code !== undefined || parsed.msg || parsed.message)) {
+            const bCode = parsed.code !== undefined ? String(parsed.code) : String(bnRes.status);
+            const bMsg = String(parsed.msg || parsed.message || "").trim();
+            return jsonResponse({
+              error: `Binance verification failed (${bCode}): ${bMsg || `HTTP ${bnRes.status}`}`,
+              diagnostic: { host: base, status: bnRes.status, code: bCode },
+            }, 502);
+          }
+
+          // Non-JSON response (typically CloudFront / WAF 403 or geo-block 451)
+          const titleMatch = rawText.match(/<title[^>]*>([^<]+)<\/title>/i);
+          const cleanPreview = (titleMatch ? titleMatch[1] : rawText.replace(/<[^>]+>/g, " "))
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 140);
+          const serverHdr = bnRes.headers.get("server") || "";
+          const xCache = bnRes.headers.get("x-cache") || "";
+          const cfRay = bnRes.headers.get("cf-ray") || "";
+          const meta = [serverHdr, xCache, cfRay ? `ray=${cfRay}` : ""].filter(Boolean).join(", ");
+          attempts.push(`${base} -> HTTP ${bnRes.status}${cleanPreview ? ` (${cleanPreview})` : ""}`);
+          lastErrMsg = `HTTP ${bnRes.status}${meta ? ` [${meta}]` : ""}${cleanPreview ? `: ${cleanPreview}` : ""}`;
+
+          // Only retry fallback hosts for WAF/edge blocks (403, 451, 502, 503, 504)
+          if (![403, 451, 502, 503, 504].includes(bnRes.status)) {
+            break;
+          }
+        }
+
+        if (!bnJson) {
+          const isWafBlock = lastStatus === 403 || lastStatus === 451;
+          const hint = isWafBlock && !customBase
+            ? " Binance CloudFront/WAF blocked this Cloudflare Worker IP. Set BINANCE_API_BASE to a non-Cloudflare static IP proxy URL."
+            : "";
+          return jsonResponse({
+            error: `Binance verification failed: ${lastErrMsg || "Unreachable"}.${hint}`,
+            diagnostic: { status: lastStatus, attempts, usingCustomProxy: Boolean(customBase) },
+          }, 502);
         }
 
         const txList = Array.isArray(bnJson?.data) ? bnJson.data : [];
