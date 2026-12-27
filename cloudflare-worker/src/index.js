@@ -588,15 +588,49 @@ function remainingPrCooldownSec(nowMs = Date.now(), acct = null) {
   const globalLeft = prGlobalCooldownUntilMs > nowMs ? Math.ceil((prGlobalCooldownUntilMs - nowMs) / 1000) : 0;
   const acctUntil = Number(acct?.nextRetryAtMs || 0);
   const acctLeft = acctUntil > nowMs ? Math.ceil((acctUntil - nowMs) / 1000) : 0;
-  return Math.max(0, Math.min(300, Math.max(globalLeft, acctLeft)));
+  return Math.max(0, Math.min(60, Math.max(globalLeft, acctLeft)));
 }
 
 function normalizeTaskUrl(raw) {
   let u = String(raw || "").trim();
   if (!u) return "";
   if (u.startsWith("https://") || u.startsWith("http://")) return u;
-  if (/^(www\.)?instagram\.com\//i.test(u)) return `https://${u}`;
+  if (/^(www\.)?(instagram\.com|instagr\.am)\//i.test(u)) return `https://${u}`;
   return "";
+}
+
+function findFirstInstagramUrl(value, depth = 0) {
+  if (depth > 5 || value === null || value === undefined) return "";
+  if (typeof value === "string") {
+    const direct = normalizeTaskUrl(value);
+    if (direct && /(instagram\.com|instagr\.am)\//i.test(direct)) return direct;
+    const match = value.match(/https?:\/\/(?:www\.)?(?:instagram\.com|instagr\.am)\/[^\s"'<>)]+/i);
+    return match ? match[0] : "";
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findFirstInstagramUrl(item, depth + 1);
+      if (found) return found;
+    }
+    return "";
+  }
+  if (typeof value === "object") {
+    for (const v of Object.values(value)) {
+      const found = findFirstInstagramUrl(v, depth + 1);
+      if (found) return found;
+    }
+  }
+  return "";
+}
+
+function safeSnippet(payload) {
+  try {
+    return JSON.stringify(payload)
+      .replace(/prsa_[a-z0-9_-]+/gi, "[REDACTED]")
+      .slice(0, 180);
+  } catch {
+    return "";
+  }
 }
 
 function extractConfirmTask(payload) {
@@ -614,6 +648,7 @@ function extractConfirmTask(payload) {
     payload.data,
     confirmObj?.like_task,
     confirmObj?.post,
+    confirmObj?.task,
   ].filter((obj) => obj && typeof obj === "object");
 
   let state = "";
@@ -628,7 +663,8 @@ function extractConfirmTask(payload) {
       if (s && s !== "ok" && s !== "error") state = s;
     }
     if (!url) {
-      const u = normalizeTaskUrl(obj.post_url ?? obj.url ?? obj.link ?? obj.target_url ?? obj.target ?? "");
+      const rawUrl = obj.post_url ?? obj.url ?? obj.link ?? obj.target_url ?? obj.target ?? (typeof obj.post === "string" ? obj.post : "") ?? (typeof obj.like_task === "string" ? obj.like_task : "");
+      const u = normalizeTaskUrl(rawUrl);
       if (u) url = u;
     }
     if (!orderId) {
@@ -637,20 +673,25 @@ function extractConfirmTask(payload) {
     }
     if (!retryAfter) {
       const r = Number(obj.retry_after || 0);
-      if (r > 0) retryAfter = Math.max(15, Math.min(300, Math.round(r)));
+      if (r > 0) retryAfter = Math.max(5, Math.min(60, Math.round(r)));
     }
     if (!untilMs && obj.until) {
       const parsed = Date.parse(String(obj.until));
       if (!Number.isNaN(parsed) && parsed > Date.now()) untilMs = parsed;
     }
   }
+  // Last-resort deep scan for any Instagram URL inside nested fields
+  if (!url) {
+    url = findFirstInstagramUrl(payload);
+  }
   return { url, orderId, state, retryAfter, untilMs };
 }
 
 async function prSocialRequest(apiToken, method, endpoint, { query = {}, body = null } = {}) {
   const nowMs = Date.now();
+  // Only block briefly on genuine IP-level HTTP 429s — never lock out all users for per-account JSON flood errors
   if (prGlobalCooldownUntilMs > nowMs) {
-    const retry = Math.max(1, Math.min(300, Math.ceil((prGlobalCooldownUntilMs - nowMs) / 1000)));
+    const retry = Math.max(1, Math.min(30, Math.ceil((prGlobalCooldownUntilMs - nowMs) / 1000)));
     return { error: "flood", retry_after: retry, _cachedCooldown: true };
   }
   const url = new URL(`${PR_SOCIAL_BASE}${endpoint}`);
@@ -664,7 +705,7 @@ async function prSocialRequest(apiToken, method, endpoint, { query = {}, body = 
     method,
     headers: {
       "Accept": "application/json",
-      "User-Agent": "LeafRewards-Worker/1.1",
+      "User-Agent": "LeafRewards-Worker/1.2",
     },
   };
   if (method === "POST" && body !== null) {
@@ -673,17 +714,28 @@ async function prSocialRequest(apiToken, method, endpoint, { query = {}, body = 
   }
   const res = await fetch(url.toString(), init);
   if (res.status === 429) {
-    const retry = Math.max(15, Math.min(300, parseInt(res.headers.get("Retry-After") || "60", 10) || 60));
+    const retry = Math.max(10, Math.min(30, parseInt(res.headers.get("Retry-After") || "20", 10) || 20));
     prGlobalCooldownUntilMs = Math.max(prGlobalCooldownUntilMs, Date.now() + retry * 1000);
     return { error: "flood", retry_after: retry, _httpStatus: 429 };
   }
-  const data = await res.json().catch(() => ({ error: "server_error" }));
-  if (String(data?.error || "").toLowerCase() === "flood") {
-    const retry = Math.max(15, Math.min(300, Number(data.retry_after || 60) || 60));
-    prGlobalCooldownUntilMs = Math.max(prGlobalCooldownUntilMs, Date.now() + retry * 1000);
-    data.retry_after = retry;
+  const rawText = await res.text().catch(() => "");
+  let data;
+  try {
+    data = rawText ? JSON.parse(rawText) : { error: "empty" };
+  } catch {
+    return {
+      error: "server_error",
+      _httpStatus: res.status,
+      _rawPreview: rawText.replace(/prsa_[a-z0-9_-]+/gi, "[REDACTED]").slice(0, 120),
+    };
   }
-  if (!res.ok && !data.error) {
+  if (data && typeof data === "object") {
+    data._httpStatus = res.status;
+    if (String(data.error || "").toLowerCase() === "flood") {
+      data.retry_after = Math.max(5, Math.min(60, Number(data.retry_after || 20) || 20));
+    }
+  }
+  if (!res.ok && !data?.error) {
     return { error: res.status === 400 ? "bad_request" : "service_unavailable", _httpStatus: res.status };
   }
   return data;
@@ -1497,6 +1549,7 @@ export default {
           totalCompleted: Number(prevAcct?.totalCompleted || 0),
           totalLeavesEarned: Number(prevAcct?.totalLeavesEarned || 0),
           lastError: "",
+          nextRetryAtMs: 0,
           ...emptyActiveOrderFields(),
           updatedAt: now,
         };
@@ -1728,6 +1781,7 @@ export default {
         ]);
         const shouldTryRegularOrder = (
           !usedExamPost &&
+          !preferExamPost &&
           requestedServiceId &&
           (!prOrder || !prOrder.error || !stopFallbackErrors.has(String(prOrder.error).toLowerCase()))
         );
@@ -1759,13 +1813,15 @@ export default {
 
         if (!prOrder || prOrder.error) {
           const code = String(prOrder?.error || "empty").toLowerCase();
-          const retryAfter = Math.max(15, Math.min(300, Number(prOrder?.retry_after || (code === "flood" ? 60 : 45)) || 60));
+          const retryAfter = Math.max(5, Math.min(60, Number(prOrder?.retry_after || 20) || 20));
           const nextAcctStatus = code === "account_check_failed"
             ? "FAILED"
             : (code === "account_check_pending" ? "PENDING" : acct.status);
           const friendlyMsg = code === "account_not_confirmed"
-            ? "No confirmation post is available right now. Please retry in a moment."
-            : friendlyPrSocialError(code, retryAfter);
+            ? `No confirmation post is available right now. Please retry in a moment. [${safeSnippet(prOrder)}]`
+            : (code === "flood" && prOrder?._cachedCooldown
+                ? `Temporary rate limit (${retryAfter}s). Please wait a moment and tap once.`
+                : friendlyPrSocialError(code, retryAfter));
           const patch = {
             lastError: friendlyMsg,
             updatedAt: new Date(nowMs),
@@ -1773,8 +1829,10 @@ export default {
           if (nextAcctStatus !== acct.status) {
             patch.status = nextAcctStatus;
           }
-          if (code === "flood" || code === "account_limit" || code === "account_paused") {
+          if (code === "account_limit" || code === "account_paused") {
             patch.nextRetryAtMs = nowMs + retryAfter * 1000;
+          } else if (code === "flood") {
+            patch.nextRetryAtMs = nowMs + Math.min(retryAfter, 25) * 1000;
           }
           await fsCommit(cfg, accessToken, [
             fsUpdateWrite(cfg, `socialAccounts/${auth.uid}`, patch),
@@ -1787,16 +1845,13 @@ export default {
         }
 
         const parsedAny = extractConfirmTask(prOrder);
-        const orderId = String(prOrder.order_id ?? prOrder.id ?? parsedAny.orderId ?? (usedExamPost ? `exam_${nowMs}` : "")).trim();
         const orderUrl = normalizeTaskUrl(prOrder.url ?? prOrder.post_url ?? prOrder.link ?? parsedAny.url ?? "");
+        const fallbackOrderId = (usedExamPost || isExam || preferExamPost) ? `exam_${nowMs}` : "";
+        const orderId = String(prOrder.order_id ?? prOrder.id ?? parsedAny.orderId ?? fallbackOrderId).trim();
         if (!orderId || !orderUrl) {
-          const keys = Object.keys(prOrder || {}).slice(0, 10).join(",");
-          const confirmKeys = prOrder?.confirm && typeof prOrder.confirm === "object"
-            ? Object.keys(prOrder.confirm).slice(0, 10).join(",")
-            : "";
-          const suffix = confirmKeys ? ` [keys=${keys}; confirm=${confirmKeys}]` : (keys ? ` [keys=${keys}]` : "");
+          const ep = preferExamPost && !shouldTryRegularOrder ? "confirm" : "order";
           return jsonResponse({
-            error: `Received an invalid task link from PR.Social. Please retry.${suffix}`,
+            error: `Received an invalid task link from PR.Social. [${ep} http=${prOrder?._httpStatus || "?"} body=${safeSnippet(prOrder)}]`,
           }, 200);
         }
 
