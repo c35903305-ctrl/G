@@ -272,14 +272,16 @@ fun MenuScreen(
             testTag = "menu_item_news",
         )
 
-        MenuLinkCard(
-            icon = Icons.Filled.WorkspacePremium,
-            tint = AmberGold,
-            title = strings.navContests,
-            subtitle = if (strings.isBengali) "লিফবোর্ড, ভিডিও ও রেফারেল কনটেস্ট" else "Leafboard, Video & Referral contests",
-            onClick = onOpenContests,
-            testTag = "menu_item_contests",
-        )
+        if (state.dashboardMode != DashboardMode.ADVERTISER) {
+            MenuLinkCard(
+                icon = Icons.Filled.WorkspacePremium,
+                tint = AmberGold,
+                title = strings.navContests,
+                subtitle = if (strings.isBengali) "লিফবোর্ড, ভিডিও ও রেফারেল কনটেস্ট" else "Leafboard, Video & Referral contests",
+                onClick = onOpenContests,
+                testTag = "menu_item_contests",
+            )
+        }
 
         MenuLinkCard(
             icon = Icons.Filled.SupportAgent,

@@ -1,12 +1,12 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,13 +16,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -30,13 +34,12 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -50,7 +53,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -61,12 +63,10 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.core.LocalStrings
 import com.example.data.remote.BackendApiClient
-import com.example.ui.components.GlassCard
 import com.example.ui.components.SoftTextField
-import com.example.ui.components.StatusChip
+import com.example.ui.components.isAppDarkTheme
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.CyberCyan
-import com.example.ui.theme.ElectricEmerald
 import com.example.ui.theme.RoseError
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -77,6 +77,7 @@ fun MarketplaceAdvertiserScreen(
 ) {
     val strings = LocalStrings.current
     val isBn = strings.isBengali
+    val dark = isAppDarkTheme()
     val scope = rememberCoroutineScope()
 
     var overview by remember { mutableStateOf<MarketplaceOverview?>(null) }
@@ -84,7 +85,9 @@ fun MarketplaceAdvertiserScreen(
     var busy by remember { mutableStateOf(false) }
     var banner by remember { mutableStateOf<String?>(null) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
-    var activeTab by remember { mutableIntStateOf(0) } // 0=Overview, 1=Review, 2=Create
+    var activeTab by remember { mutableIntStateOf(0) } // 0=Campaigns, 1=Review, 2=Create
+    var reviewSubTab by remember { mutableIntStateOf(0) } // 0=Pending, 1=History
+    var showAllCampaigns by remember { mutableStateOf(false) }
 
     var rejectTarget by remember { mutableStateOf<MarketplaceSubmission?>(null) }
     var cancelTarget by remember { mutableStateOf<MarketplaceCampaign?>(null) }
@@ -108,55 +111,68 @@ fun MarketplaceAdvertiserScreen(
     val stats = overview?.advStats ?: MarketplaceAdvStats()
     val gw = overview?.gateways ?: MarketplaceGateways()
     val myCampaigns = overview?.myCampaigns.orEmpty()
-    val reviewQueue = overview?.advSubmissions.orEmpty().filter {
-        it.status == "PENDING" || it.status == "RECHECK_PENDING"
-    }
+    val allAdvSubs = overview?.advSubmissions.orEmpty()
+    val reviewQueue = allAdvSubs.filter { it.status == "PENDING" || it.status == "RECHECK_PENDING" }
+    val reviewHistory = allAdvSubs.filter { it.status != "PENDING" && it.status != "RECHECK_PENDING" }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Header
-        Surface(color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f), shadowElevation = 4.dp) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
+        // Header matching Panel 3 & 4
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (activeTab == 1) {
+                        if (isBn) "রিভিউ সাবমিশন" else "Review Submissions"
+                    } else {
+                        if (isBn) "অ্যাডভার্টাইজার ড্যাশবোর্ড" else "Advertiser Dashboard"
+                    },
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+                Text(
+                    text = if (activeTab == 1) {
+                        if (isBn) "ইউজারদের প্রুফ যাচাই করুন" else "Verify user task proofs"
+                    } else {
+                        "${if (isBn) "ব্যালেন্স" else "Available"}: ${formatUsd(wallet.availableUsd, 2)} • ${if (isBn) "এসক্রো" else "Escrow"}: ${formatUsd(wallet.reservedUsd, 2)}"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (activeTab == 1 && reviewQueue.isNotEmpty()) {
+                Surface(shape = CircleShape, color = AmberGold.copy(alpha = 0.20f)) {
                     Text(
-                        text = if (isBn) "অ্যাডভার্টাইজার ড্যাশবোর্ড" else "Advertiser Dashboard",
-                        style = MaterialTheme.typography.titleLarge,
+                        text = "${reviewQueue.size} Pending",
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = "${if (isBn) "ব্যালেন্স" else "Available"}: ${formatUsd(wallet.availableUsd, 2)}  •  ${if (isBn) "এসক্রো" else "Escrow"}: ${formatUsd(wallet.reservedUsd, 2)}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = ElectricEmerald,
-                        fontWeight = FontWeight.SemiBold,
+                        color = AmberGold,
                     )
                 }
-                IconButton(onClick = { load() }, modifier = Modifier.testTag("adv_dash_refresh_btn")) {
-                    Icon(Icons.Filled.Refresh, contentDescription = strings.refresh)
-                }
+                Spacer(Modifier.width(4.dp))
+            }
+            IconButton(onClick = { load() }, modifier = Modifier.testTag("adv_dash_refresh_btn")) {
+                Icon(Icons.Filled.Refresh, contentDescription = strings.refresh, tint = MpDeepEmerald)
             }
         }
 
-        TabRow(selectedTabIndex = activeTab) {
-            Tab(
-                selected = activeTab == 0,
-                onClick = { activeTab = 0 },
-                text = { Text(if (isBn) "ক্যাম্পেইন (${myCampaigns.size})" else "Campaigns", fontWeight = FontWeight.Bold) },
-                modifier = Modifier.testTag("adv_tab_campaigns"),
-            )
-            Tab(
-                selected = activeTab == 1,
-                onClick = { activeTab = 1 },
-                text = { Text(if (isBn) "রিভিউ (${reviewQueue.size})" else "Review (${reviewQueue.size})", fontWeight = FontWeight.Bold) },
-                modifier = Modifier.testTag("adv_tab_review"),
-            )
-            Tab(
-                selected = activeTab == 2,
-                onClick = { activeTab = 2 },
-                text = { Text(if (isBn) "তৈরি করুন" else "Create", fontWeight = FontWeight.Bold) },
-                modifier = Modifier.testTag("adv_tab_create"),
+        // Top 3-Segment Pill Bar
+        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+            MpSegmentedTabs(
+                tabs = listOf(
+                    if (isBn) "ক্যাম্পেইন" else "Campaigns",
+                    if (isBn) "রিভিউ (${reviewQueue.size})" else "Review (${reviewQueue.size})",
+                    if (isBn) "তৈরি" else "Create",
+                ),
+                selectedIndex = activeTab,
+                onSelect = { activeTab = it },
+                testTagPrefix = "adv_tab",
             )
         }
 
@@ -168,71 +184,116 @@ fun MarketplaceAdvertiserScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             banner?.let { msg ->
-                Surface(shape = RoundedCornerShape(12.dp), color = ElectricEmerald.copy(alpha = 0.14f), modifier = Modifier.fillMaxWidth()) {
-                    Text(msg, modifier = Modifier.padding(12.dp), color = ElectricEmerald, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                Surface(shape = RoundedCornerShape(14.dp), color = MpDeepEmerald.copy(alpha = 0.13f), modifier = Modifier.fillMaxWidth()) {
+                    Text(msg, modifier = Modifier.padding(12.dp), color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                 }
             }
             errorMsg?.let { msg ->
-                Surface(shape = RoundedCornerShape(12.dp), color = RoseError.copy(alpha = 0.14f), modifier = Modifier.fillMaxWidth()) {
+                Surface(shape = RoundedCornerShape(14.dp), color = RoseError.copy(alpha = 0.14f), modifier = Modifier.fillMaxWidth()) {
                     Text(msg, modifier = Modifier.padding(12.dp), color = RoseError, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                 }
             }
 
             if (loading && overview == null) {
-                Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = ElectricEmerald)
+                Box(modifier = Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = MpDeepEmerald)
                 }
             } else when (activeTab) {
                 0 -> {
-                    // Hero Balance Card
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(Brush.linearGradient(listOf(Color(0xFF0E3B2B), Color(0xFF155E75))))
-                            .padding(16.dp),
+                    // Panel 3: Deep Emerald Hero Balance Card
+                    MpEmeraldHeroCard(
+                        title = if (isBn) "ব্যবহারযোগ্য ব্যালেন্স" else "Available Balance",
+                        balanceUsd = wallet.availableUsd,
+                        bdtRate = gw.usdToBdtRate,
+                        reservedUsd = wallet.reservedUsd,
+                        frozenUsd = wallet.frozenUsd,
+                        spentUsd = wallet.spentUsd,
+                        isBn = isBn,
+                        actionButtonLabel = if (isBn) "ডিপোজিট" else "Deposit",
+                        onActionClick = onOpenAdvertiserWallet,
+                        actionTestTag = "adv_dash_deposit_btn",
+                    )
+
+                    // Campaign Performance Card w/ Ascending Green Bars
+                    val approvalLabel = stats.approvalRatePercent?.let { "$it% ${if (isBn) "অ্যাপ্রুভাল" else "Approval"} ↗" }
+                        ?: (if (isBn) "নতুন" else "No reviews yet")
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        color = if (dark) Color(0xFF1D2824) else Color.White,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
                             verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Column {
-                                Text(if (isBn) "অ্যাডভার্টাইজার ব্যালেন্স" else "Escrow Available", style = MaterialTheme.typography.labelMedium, color = Color(0xFFD1FAE5))
-                                Text(formatUsd(wallet.availableUsd, 2), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color.White)
-                            }
-                            Button(
-                                onClick = onOpenAdvertiserWallet,
-                                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF0E3B2B)),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.height(48.dp).testTag("adv_dash_deposit_btn"),
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MpDeepEmerald.copy(alpha = 0.12f)),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Text(if (isBn) "ডিপোজিট" else "Deposit", fontWeight = FontWeight.Bold)
+                                Icon(Icons.Filled.BarChart, contentDescription = null, tint = MpDeepEmerald)
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    if (isBn) "ক্যাম্পেইন পারফরম্যান্স" else "Campaign Performance",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    approvalLabel,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,
+                                )
+                            }
+                            MpMiniPerformanceBars(modifier = Modifier.width(68.dp).height(42.dp))
+                        }
+                    }
+
+                    // Mini Stats Strip
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MarketplaceKpiTile(if (isBn) "চালু" else "Active", "${stats.activeCampaigns}", MpDeepEmerald, Modifier.weight(1f))
+                        MarketplaceKpiTile(if (isBn) "কেনা" else "Refs", "${stats.totalPurchased}", MpTealEmerald, Modifier.weight(1f))
+                        MarketplaceKpiTile(if (isBn) "পেন্ডিং" else "Pending", "${stats.pending}", AmberGold, Modifier.weight(1f))
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(if (isBn) "আপনার ক্যাম্পেইন" else "Your Campaigns", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        if (myCampaigns.size > 4) {
+                            TextButton(onClick = { showAllCampaigns = !showAllCampaigns }) {
+                                Text(
+                                    if (showAllCampaigns) (if (isBn) "কম দেখুন" else "Show less") else (if (isBn) "সব দেখুন →" else "See all →"),
+                                    color = MpDeepEmerald,
+                                    fontWeight = FontWeight.Bold,
+                                )
                             }
                         }
                     }
 
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MarketplaceKpiTile(if (isBn) "চালু" else "Active", "${stats.activeCampaigns}", ElectricEmerald, Modifier.weight(1f))
-                        MarketplaceKpiTile(if (isBn) "সম্পন্ন" else "Done", "${stats.completedCampaigns}", CyberCyan, Modifier.weight(1f))
-                        MarketplaceKpiTile(if (isBn) "রেফার কেনা" else "Purchased", "${stats.totalPurchased}", AmberGold, Modifier.weight(1f))
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MarketplaceKpiTile(if (isBn) "অনুমোদিত" else "Approved", "${stats.approved}", ElectricEmerald, Modifier.weight(1f))
-                        MarketplaceKpiTile(if (isBn) "পেন্ডিং" else "Pending", "${stats.pending}", AmberGold, Modifier.weight(1f))
-                        MarketplaceKpiTile(if (isBn) "চূড়ান্ত বাতিল" else "Final Rej.", "${stats.rejected}", RoseError, Modifier.weight(1f))
-                    }
-
-                    if (myCampaigns.isEmpty()) {
-                        GlassCard(elevation = 4.dp) {
+                    val displayed = if (showAllCampaigns) myCampaigns else myCampaigns.take(4)
+                    if (displayed.isEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = if (dark) Color(0xFF1D2824) else Color.White,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
                             Text(
-                                text = if (isBn) "আপনার এখনো কোনো ক্যাম্পেইন নেই। 'তৈরি করুন' ট্যাব থেকে শুরু করুন!" else "No campaigns yet. Open the Create tab to launch your first campaign.",
+                                text = if (isBn) "এখনো কোনো ক্যাম্পেইন নেই। 'তৈরি' ট্যাব থেকে শুরু করুন!" else "No campaigns yet. Tap Create to launch your first referral campaign.",
+                                modifier = Modifier.padding(20.dp),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     } else {
-                        myCampaigns.forEach { camp ->
+                        displayed.forEach { camp ->
                             AdvertiserCampaignCard(
                                 camp = camp,
                                 isBn = isBn,
@@ -257,42 +318,100 @@ fun MarketplaceAdvertiserScreen(
                         }
                     }
                 }
+
                 1 -> {
-                    if (reviewQueue.isEmpty()) {
-                        GlassCard(elevation = 4.dp) {
-                            Text(
-                                text = if (isBn) "রিভিউ করার মতো কোনো পেন্ডিং প্রুফ নেই।" else "All caught up! No pending proofs to review.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                    // Panel 4: Review Sub-Tabs
+                    MpSegmentedTabs(
+                        tabs = listOf(
+                            if (isBn) "পেন্ডিং (${reviewQueue.size})" else "Pending (${reviewQueue.size})",
+                            if (isBn) "হিস্টোরি (${reviewHistory.size})" else "History (${reviewHistory.size})",
+                        ),
+                        selectedIndex = reviewSubTab,
+                        onSelect = { reviewSubTab = it },
+                        testTagPrefix = "adv_review_sub",
+                    )
+
+                    if (reviewSubTab == 0) {
+                        if (reviewQueue.isEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = if (dark) Color(0xFF1D2824) else Color.White,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = if (isBn) "রিভিউ করার মতো কোনো পেন্ডিং প্রুফ নেই।" else "All caught up! No pending proofs to review.",
+                                    modifier = Modifier.padding(20.dp),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        } else {
+                            reviewQueue.forEach { sub ->
+                                AdvertiserReviewCard(
+                                    sub = sub,
+                                    coinsPerUsd = gw.coinsPerUsd,
+                                    isBn = isBn,
+                                    busy = busy,
+                                    onApprove = {
+                                        busy = true
+                                        errorMsg = null
+                                        scope.launch {
+                                            BackendApiClient.post(
+                                                "/api/marketplace/submission/review",
+                                                JSONObject().put("submissionId", sub.id).put("decision", "APPROVE"),
+                                            ).onSuccess {
+                                                banner = if (isBn) "অনুমোদিত! ওয়ার্কারকে Leaves দেওয়া হয়েছে।" else "Approved! Worker credited with Leaves."
+                                                load()
+                                            }.onFailure { errorMsg = it.message ?: "Approve failed" }
+                                            busy = false
+                                        }
+                                    },
+                                    onReject = { rejectTarget = sub },
+                                    onBlock = { blockTarget = sub },
+                                    onReport = { reportTarget = sub.workerId },
+                                )
+                            }
                         }
                     } else {
-                        reviewQueue.forEach { sub ->
-                            AdvertiserReviewCard(
-                                sub = sub,
-                                isBn = isBn,
-                                busy = busy,
-                                onApprove = {
-                                    busy = true
-                                    errorMsg = null
-                                    scope.launch {
-                                        BackendApiClient.post(
-                                            "/api/marketplace/submission/review",
-                                            JSONObject().put("submissionId", sub.id).put("decision", "APPROVE"),
-                                        ).onSuccess {
-                                            banner = if (isBn) "অনুমোদিত! ওয়ার্কারকে Leaves দেওয়া হয়েছে।" else "Approved! Worker credited with Leaves."
-                                            load()
-                                        }.onFailure { errorMsg = it.message ?: "Approve failed" }
-                                        busy = false
+                        if (reviewHistory.isEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = if (dark) Color(0xFF1D2824) else Color.White,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = if (isBn) "এখনো কোনো রিভিউ হিস্টোরি নেই।" else "No reviewed submissions yet.",
+                                    modifier = Modifier.padding(20.dp),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        } else {
+                            reviewHistory.forEach { sub ->
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = if (dark) Color(0xFF1D2824) else Color.White,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        MarketplaceLogo(sub.campaignLogoUrl, sub.campaignName, size = 40.dp)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(sub.campaignName.ifBlank { "Campaign" }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("${sub.workerName} • ${formatRelativeIsoTime(sub.createdAt, sub.submittedAtMs)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        MpSoftTagChip(marketplaceStatusLabel(sub.status, isBn), marketplaceStatusColor(sub.status))
                                     }
-                                },
-                                onReject = { rejectTarget = sub },
-                                onBlock = { blockTarget = sub },
-                                onReport = { reportTarget = sub.workerId },
-                            )
+                                }
+                            }
                         }
                     }
                 }
+
                 2 -> {
                     MarketplaceCreateCampaignForm(
                         availableUsd = wallet.availableUsd,
@@ -307,7 +426,7 @@ fun MarketplaceAdvertiserScreen(
                     )
                 }
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(18.dp))
         }
     }
 
@@ -427,35 +546,78 @@ private fun AdvertiserCampaignCard(
     onTogglePause: () -> Unit,
     onCancel: () -> Unit,
 ) {
+    val dark = isAppDarkTheme()
     val activeOrPaused = camp.status == "ACTIVE" || camp.status == "PAUSED"
-    GlassCard(elevation = 5.dp) {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            MarketplaceLogo(logoUrl = camp.logoUrl, contentDescription = camp.name, size = 44.dp)
-            Spacer(Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(camp.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    var menuOpen by remember { mutableStateOf(false) }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = if (dark) Color(0xFF1D2824) else Color.White,
+        shadowElevation = 2.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                MarketplaceLogo(logoUrl = camp.logoUrl, contentDescription = camp.name, size = 46.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(camp.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        text = "${camp.tags.firstOrNull().orEmpty().ifBlank { "REFERRAL" }} • ${camp.displayDevices(isBn)} • ${camp.displayCountries(isBn)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                MpSoftTagChip(marketplaceStatusLabel(camp.status, isBn), marketplaceStatusColor(camp.status))
+                if (activeOrPaused) {
+                    Box {
+                        IconButton(onClick = { menuOpen = true }, enabled = !busy) {
+                            Icon(Icons.Filled.MoreVert, contentDescription = "Options")
+                        }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text(if (camp.status == "ACTIVE") (if (isBn) "বিরতি" else "Pause") else (if (isBn) "চালু" else "Resume")) },
+                                leadingIcon = { Icon(if (camp.status == "ACTIVE") Icons.Filled.Pause else Icons.Filled.PlayArrow, contentDescription = null) },
+                                onClick = {
+                                    menuOpen = false
+                                    onTogglePause()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (isBn) "ক্যাম্পেইন বাতিল" else "Cancel Campaign", color = RoseError) },
+                                leadingIcon = { Icon(Icons.Filled.Close, contentDescription = null, tint = RoseError) },
+                                onClick = {
+                                    menuOpen = false
+                                    onCancel()
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(
-                    text = "${formatUsd(camp.rewardUsd, 3)}/ref  •  ${camp.completedCount}/${camp.totalSlots} done  •  ${camp.availableSlots} left",
-                    style = MaterialTheme.typography.bodySmall,
+                    text = "${camp.completedCount} / ${camp.totalSlots} ${if (isBn) "রেফারেল" else "referrals"}",
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Text(
+                    text = "${formatUsd(camp.rewardUsd, 3)}/ref",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
             }
-            StatusChip(marketplaceStatusLabel(camp.status, isBn), marketplaceStatusColor(camp.status))
-        }
-        if (activeOrPaused) {
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(onClick = onTogglePause, enabled = !busy, modifier = Modifier.weight(1f).height(48.dp)) {
-                    Icon(if (camp.status == "ACTIVE") Icons.Filled.Pause else Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (camp.status == "ACTIVE") (if (isBn) "বিরতি" else "Pause") else (if (isBn) "চালু" else "Resume"))
-                }
-                OutlinedButton(onClick = onCancel, enabled = !busy, modifier = Modifier.weight(1f).height(48.dp)) {
-                    Icon(Icons.Filled.Close, contentDescription = null, tint = RoseError, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (isBn) "বাতিল" else "Cancel", color = RoseError)
-                }
-            }
+            MpMiniProgressBar(progress = camp.usedRatio)
+            Text(
+                text = "${camp.availableSlots} ${if (isBn) "টি স্লট বাকি" else "slots left"}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -463,6 +625,7 @@ private fun AdvertiserCampaignCard(
 @Composable
 private fun AdvertiserReviewCard(
     sub: MarketplaceSubmission,
+    coinsPerUsd: Long,
     isBn: Boolean,
     busy: Boolean,
     onApprove: () -> Unit,
@@ -471,68 +634,134 @@ private fun AdvertiserReviewCard(
     onReport: () -> Unit,
 ) {
     val context = LocalContext.current
-    GlassCard(elevation = 6.dp) {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(sub.campaignName.ifBlank { "Campaign" }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
-                Text("${sub.workerName}  •  ${formatUsd(sub.rewardUsd, 3)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            StatusChip(marketplaceStatusLabel(sub.status, isBn), marketplaceStatusColor(sub.status))
-        }
-        if (sub.proofText.isNotBlank()) {
-            Spacer(Modifier.height(8.dp))
-            Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f), modifier = Modifier.fillMaxWidth()) {
-                Text(sub.proofText, modifier = Modifier.padding(10.dp), style = MaterialTheme.typography.bodySmall)
-            }
-        }
-        if (sub.proofImageUrls.isNotEmpty()) {
-            Spacer(Modifier.height(8.dp))
-            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                sub.proofImageUrls.forEachIndexed { idx, imgUrl ->
-                    AsyncImage(
-                        model = imgUrl,
-                        contentDescription = "Proof #${idx + 1}",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(84.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { openExternalUrl(context, imgUrl) },
+    val dark = isAppDarkTheme()
+    var menuOpen by remember { mutableStateOf(false) }
+    val relTime = formatRelativeIsoTime(sub.createdAt, sub.submittedAtMs)
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        color = if (dark) Color(0xFF1D2824) else Color.White,
+        shadowElevation = 2.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                MarketplaceLogo(logoUrl = sub.campaignLogoUrl, contentDescription = sub.campaignName, size = 44.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(sub.campaignName.ifBlank { "Campaign" }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        text = "${sub.workerName}${if (relTime.isNotBlank()) " • $relTime" else ""}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Surface(shape = CircleShape, color = if (dark) MpDeepEmerald.copy(alpha = 0.36f) else MpMintPillBg) {
+                    Text(
+                        text = "${sub.estimatedLeaves(coinsPerUsd)} L",
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (dark) Color(0xFF86EFAC) else MpMintPillText,
                     )
                 }
             }
-        }
-        Spacer(Modifier.height(10.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = onApprove,
-                enabled = !busy,
-                colors = ButtonDefaults.buttonColors(containerColor = ElectricEmerald),
-                modifier = Modifier.weight(1f).height(48.dp),
+
+            // Tinted Submitted Proof Box
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(if (isBn) "জমা দেওয়া প্রুফ" else "Submitted Proof", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (dark) Color(0xFF23322D) else Color(0xFFF1F5F9),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (sub.proofText.isNotBlank()) {
+                            Text(sub.proofText, style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (sub.proofImageUrls.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                sub.proofImageUrls.forEachIndexed { idx, imgUrl ->
+                                    AsyncImage(
+                                        model = imgUrl,
+                                        contentDescription = "Proof #${idx + 1}",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(82.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable { openExternalUrl(context, imgUrl) },
+                                    )
+                                }
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Icon(Icons.Filled.Image, contentDescription = null, tint = CyberCyan, modifier = Modifier.size(14.dp))
+                                Text("${sub.proofImageUrls.size} image(s) • tap to open", style = MaterialTheme.typography.labelSmall, color = CyberCyan, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Soft Emerald Approve + Soft Rose Reject Pills + Overflow
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(if (isBn) "অনুমোদন" else "Approve", fontWeight = FontWeight.Bold)
-            }
-            OutlinedButton(
-                onClick = onReject,
-                enabled = !busy,
-                modifier = Modifier.weight(1f).height(48.dp),
-            ) {
-                Icon(Icons.Filled.Close, contentDescription = null, tint = RoseError, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(if (isBn) "বাতিল" else "Reject", color = RoseError, fontWeight = FontWeight.Bold)
-            }
-        }
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            TextButton(onClick = onBlock, modifier = Modifier.height(48.dp)) {
-                Icon(Icons.Filled.Block, contentDescription = null, tint = AmberGold, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(if (isBn) "ব্লক" else "Block User", color = AmberGold)
-            }
-            TextButton(onClick = onReport, modifier = Modifier.height(48.dp)) {
-                Icon(Icons.Filled.Flag, contentDescription = null, tint = RoseError, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(if (isBn) "রিপোর্ট" else "Report", color = RoseError)
+                Surface(
+                    onClick = onApprove,
+                    enabled = !busy,
+                    shape = CircleShape,
+                    color = MpDeepEmerald.copy(alpha = if (dark) 0.34f else 0.14f),
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("adv_approve_${sub.id}"),
+                ) {
+                    Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Check, contentDescription = null, tint = if (dark) Color(0xFF86EFAC) else MpDeepEmerald, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isBn) "অনুমোদন" else "Approve", fontWeight = FontWeight.Bold, color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald)
+                    }
+                }
+                Surface(
+                    onClick = onReject,
+                    enabled = !busy,
+                    shape = CircleShape,
+                    color = RoseError.copy(alpha = if (dark) 0.28f else 0.13f),
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("adv_reject_${sub.id}"),
+                ) {
+                    Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Close, contentDescription = null, tint = RoseError, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isBn) "বাতিল" else "Reject", fontWeight = FontWeight.Bold, color = RoseError)
+                    }
+                }
+                Box {
+                    IconButton(onClick = { menuOpen = true }) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = "More actions")
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text(if (isBn) "ইউজার ব্লক" else "Block User", color = AmberGold) },
+                            leadingIcon = { Icon(Icons.Filled.Block, contentDescription = null, tint = AmberGold) },
+                            onClick = {
+                                menuOpen = false
+                                onBlock()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (isBn) "রিপোর্ট" else "Report", color = RoseError) },
+                            leadingIcon = { Icon(Icons.Filled.Flag, contentDescription = null, tint = RoseError) },
+                            onClick = {
+                                menuOpen = false
+                                onReport()
+                            },
+                        )
+                    }
+                }
             }
         }
     }

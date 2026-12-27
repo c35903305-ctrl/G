@@ -3,6 +3,8 @@ package com.example.ui.screens
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -12,25 +14,40 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,17 +55,20 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.remote.BackendApiClient
-import com.example.ui.components.GlassCard
 import com.example.ui.components.SoftTextField
-import com.example.ui.theme.AmberGold
-import com.example.ui.theme.CyberCyan
-import com.example.ui.theme.ElectricEmerald
+import com.example.ui.components.isAppDarkTheme
 import com.example.ui.theme.RoseError
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -64,25 +84,37 @@ fun MarketplaceCreateCampaignForm(
     onCreated: (String) -> Unit,
     onOpenWallet: () -> Unit,
 ) {
+    val dark = isAppDarkTheme()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    var step by remember { mutableIntStateOf(1) } // 1 = Info, 2 = Reward & Targeting, 3 = Proof & Launch
+
+    // Step 1: Info
     var name by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var instructions by remember { mutableStateOf("") }
     var logoUrl by remember { mutableStateOf("") }
     var videoUrl by remember { mutableStateOf("") }
-    var mediaUrlsRaw by remember { mutableStateOf("") }
+    var showLogoField by remember { mutableStateOf(false) }
+    var showVideoField by remember { mutableStateOf(false) }
+    val selectedTags = remember { mutableStateListOf("SIGNUP") }
+
+    // Step 2: Reward & Structured Targeting (NO raw text inputs!)
     var rewardText by remember { mutableStateOf("0.02") }
     var slotsText by remember { mutableStateOf("10") }
-    var allowedCountries by remember { mutableStateOf("ALL") }
-    var allowedDevices by remember { mutableStateOf("ALL") }
+    var countryMode by remember { mutableStateOf("ALL") } // ALL | INCLUDE | EXCLUDE
+    val selectedCountries = remember { mutableStateListOf<String>() }
+    var showCountryPicker by remember { mutableStateOf(false) }
+    val selectedDevices = remember { mutableStateListOf("ALL") } // ["ALL"] or subset of ANDROID/IOS/DESKTOP
     var dailyLimitText by remember { mutableStateOf("0") }
     var durationDaysText by remember { mutableStateOf("30") }
+
+    // Step 3: Proof & Launch
     var proofType by remember { mutableStateOf("SINGLE_IMAGE") }
+    var mediaUrlsRaw by remember { mutableStateOf("") }
     var allowRepeat by remember { mutableStateOf(false) }
     var allowRecheck by remember { mutableStateOf(true) }
-    val selectedTags = remember { mutableStateListOf("SIGNUP") }
 
     var uploadingLogo by remember { mutableStateOf(false) }
     var submitting by remember { mutableStateOf(false) }
@@ -94,7 +126,10 @@ fun MarketplaceCreateCampaignForm(
         errorMsg = null
         scope.launch {
             uploadPickedImageToWorker(context, uri, "logo")
-                .onSuccess { logoUrl = it }
+                .onSuccess {
+                    logoUrl = it
+                    showLogoField = true
+                }
                 .onFailure { errorMsg = it.message ?: "Logo upload failed" }
             uploadingLogo = false
         }
@@ -107,300 +142,666 @@ fun MarketplaceCreateCampaignForm(
     val netWorkerLeaves = max(1L, (netWorkerUsd * gateways.coinsPerUsd).roundToLong())
     val enoughBalance = availableUsd + 0.00001 >= budgetUsd
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        GlassCard(elevation = 6.dp) {
-            Text(
-                text = if (isBn) "নতুন রেফারেল ক্যাম্পেইন" else "New Referral Campaign",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-            )
-            Spacer(Modifier.height(10.dp))
-            SoftTextField(
-                value = name,
-                onValueChange = { name = it.take(80) },
-                label = if (isBn) "ক্যাম্পেইনের নাম *" else "Campaign Name *",
-                placeholder = if (isBn) "যেমন: App Signup & Verify" else "e.g. App Signup & Verify",
-                singleLine = true,
-                testTag = "adv_cmp_name_input",
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MarketplaceLogo(logoUrl = logoUrl, contentDescription = "Logo", size = 46.dp)
-                SoftTextField(
-                    value = logoUrl,
-                    onValueChange = { logoUrl = it },
-                    label = if (isBn) "লোগো URL (ঐচ্ছিক)" else "Logo URL (optional)",
-                    placeholder = "https://...",
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
+    val cardColor = if (dark) Color(0xFF1D2824) else Color.White
+
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        // Header + New Pill
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    if (isBn) "ক্যাম্পেইন তৈরি করুন" else "Create Campaign",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    if (isBn) "নতুন রেফারেল ক্যাম্পেইন সেটআপ করুন" else "Set up a new referral campaign",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (gateways.imgbbConfigured) {
-                Spacer(Modifier.height(6.dp))
-                OutlinedButton(
-                    onClick = { logoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                    enabled = !uploadingLogo,
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                ) {
-                    Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (uploadingLogo) "Uploading..." else (if (isBn) "লোগো আপলোড করুন" else "Upload Logo Image"))
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            SoftTextField(
-                value = description,
-                onValueChange = { description = it.take(600) },
-                label = if (isBn) "সংক্ষিপ্ত বিবরণ" else "Short Description",
-                placeholder = if (isBn) "ক্যাম্পেইন সম্পর্কে সংক্ষেপে..." else "Brief summary of your offer...",
-                singleLine = false,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(10.dp))
-            SoftTextField(
-                value = instructions,
-                onValueChange = { instructions = it.take(2000) },
-                label = if (isBn) "বিস্তারিত টাস্ক নির্দেশনা *" else "Detailed Task Instructions *",
-                placeholder = if (isBn) "১. লিংকে যান\n২. সাইনআপ করুন\n৩. স্ক্রিনশট দিন" else "1. Open link\n2. Sign up\n3. Upload screenshot",
-                singleLine = false,
-                testTag = "adv_cmp_instructions_input",
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(10.dp))
-            SoftTextField(
-                value = videoUrl,
-                onValueChange = { videoUrl = it },
-                label = if (isBn) "ভিডিও গাইড লিংক (ঐচ্ছিক)" else "Hosted Video Guide URL (optional)",
-                placeholder = "https://youtube.com/...",
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(10.dp))
-            SoftTextField(
-                value = mediaUrlsRaw,
-                onValueChange = { mediaUrlsRaw = it },
-                label = if (isBn) "নির্দেশনা ছবির লিংক (কমা দিয়ে)" else "Instruction Image URLs (comma-separated)",
-                placeholder = "https://..., https://...",
-                singleLine = false,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            MpSoftTagChip(if (isBn) "নতুন" else "New", MpDeepEmerald)
         }
 
-        GlassCard(elevation = 6.dp) {
-            Text(if (isBn) "ট্যাগ নির্বাচন (সর্বোচ্চ ৫টি)" else "Campaign Tags (max 5)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(8.dp))
-            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MARKETPLACE_TAGS.forEach { tag ->
-                    val sel = selectedTags.contains(tag)
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = if (sel) CyberCyan else MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier
-                            .height(48.dp)
-                            .clickable {
-                                if (sel && selectedTags.size > 1) selectedTags.remove(tag)
-                                else if (!sel && selectedTags.size < 5) selectedTags.add(tag)
-                            },
-                    ) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
-                            Text(tag, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface)
+        // Horizontal 1 --- 2 --- 3 Stepper
+        WizardStepper(currentStep = step, onStepTap = { target ->
+            if (target < step) {
+                errorMsg = null
+                step = target
+            }
+        })
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(22.dp),
+            color = cardColor,
+            shadowElevation = 2.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                when (step) {
+                    1 -> {
+                        Text(
+                            text = if (isBn) "১. ক্যাম্পেইনের তথ্য" else "1. Campaign Information",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        SoftTextField(
+                            value = name,
+                            onValueChange = { name = it.take(80) },
+                            label = if (isBn) "ক্যাম্পেইনের নাম *" else "Campaign Name *",
+                            placeholder = if (isBn) "যেমন: App Signup & Verify" else "Enter campaign name",
+                            singleLine = true,
+                            testTag = "adv_cmp_name_input",
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        SoftTextField(
+                            value = description,
+                            onValueChange = { description = it.take(600) },
+                            label = if (isBn) "সংক্ষিপ্ত বিবরণ" else "Description",
+                            placeholder = if (isBn) "ইউজারকে কী করতে হবে সংক্ষেপে লিখুন..." else "Tell users what to do...",
+                            singleLine = false,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        SoftTextField(
+                            value = instructions,
+                            onValueChange = { instructions = it.take(2000) },
+                            label = if (isBn) "বিস্তারিত নির্দেশনা *" else "Step-by-Step Instructions *",
+                            placeholder = if (isBn) "১. লিংকে যান\n২. সাইনআপ করুন\n৩. স্ক্রিনশট দিন" else "1. Open referral link\n2. Complete signup\n3. Upload screenshot",
+                            singleLine = false,
+                            testTag = "adv_cmp_instructions_input",
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+
+                        Text(
+                            if (isBn) "ক্যাম্পেইন মিডিয়া (ঐচ্ছিক)" else "Campaign Media (Optional)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            DashedMediaCard(
+                                label = if (logoUrl.isNotBlank()) (if (isBn) "লোগো যুক্ত" else "Logo Added") else (if (isBn) "লোগো যোগ করুন" else "Add Logo"),
+                                icon = Icons.Filled.AddPhotoAlternate,
+                                active = showLogoField || logoUrl.isNotBlank(),
+                                onClick = { showLogoField = !showLogoField },
+                                modifier = Modifier.weight(1f).testTag("adv_toggle_logo_btn"),
+                            )
+                            DashedMediaCard(
+                                label = if (videoUrl.isNotBlank()) (if (isBn) "ভিডিও যুক্ত" else "Video Added") else (if (isBn) "ভিডিও যোগ করুন" else "Add Video"),
+                                icon = Icons.Filled.Videocam,
+                                active = showVideoField || videoUrl.isNotBlank(),
+                                onClick = { showVideoField = !showVideoField },
+                                modifier = Modifier.weight(1f).testTag("adv_toggle_video_btn"),
+                            )
+                        }
+                        if (showLogoField) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                MarketplaceLogo(logoUrl = logoUrl, contentDescription = "Logo", size = 44.dp)
+                                SoftTextField(
+                                    value = logoUrl,
+                                    onValueChange = { logoUrl = it },
+                                    label = "Logo URL",
+                                    placeholder = "https://...",
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            if (gateways.imgbbConfigured) {
+                                OutlinedButton(
+                                    onClick = { logoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                                    enabled = !uploadingLogo,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                                ) {
+                                    Text(if (uploadingLogo) "Uploading..." else (if (isBn) "গ্যালারি থেকে লোগো আপলোড" else "Upload Logo Image"))
+                                }
+                            }
+                        }
+                        if (showVideoField) {
+                            SoftTextField(
+                                value = videoUrl,
+                                onValueChange = { videoUrl = it },
+                                label = if (isBn) "হোস্টেড ভিডিও URL" else "Hosted Video Guide URL",
+                                placeholder = "https://youtube.com/...",
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+
+                        Text(
+                            if (isBn) "ক্যাম্পেইন ট্যাগ (সর্বোচ্চ ৫টি)" else "Campaign Tags (max 5)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            MARKETPLACE_TAGS.forEach { tag ->
+                                val sel = selectedTags.contains(tag)
+                                Surface(
+                                    onClick = {
+                                        if (sel && selectedTags.size > 1) selectedTags.remove(tag)
+                                        else if (!sel && selectedTags.size < 5) selectedTags.add(tag)
+                                    },
+                                    shape = CircleShape,
+                                    color = if (sel) MpDeepEmerald else MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.height(48.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
+                                        Text(tag, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface)
+                                    }
+                                }
+                            }
                         }
                     }
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SoftTextField(
-                    value = rewardText,
-                    onValueChange = { rewardText = it.filter { c -> c.isDigit() || c == '.' }.take(8) },
-                    label = if (isBn) "প্রতি রেফারেল ($)" else "Reward / Ref ($)",
-                    placeholder = "0.02",
-                    singleLine = true,
-                    testTag = "adv_cmp_reward_input",
-                    modifier = Modifier.weight(1f),
-                )
-                SoftTextField(
-                    value = slotsText,
-                    onValueChange = { slotsText = it.filter { c -> c.isDigit() }.take(6) },
-                    label = if (isBn) "মোট রেফারেল সংখ্যা" else "Total Slots",
-                    placeholder = "10",
-                    singleLine = true,
-                    testTag = "adv_cmp_slots_input",
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = (if (enoughBalance) ElectricEmerald else RoseError).copy(alpha = 0.12f),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = if (isBn) {
-                            "মোট এসক্রো বাজেট: ${formatUsd(budgetUsd, 2)}  •  ব্যালেন্স: ${formatUsd(availableUsd, 2)}"
-                        } else {
-                            "Escrow Budget: ${formatUsd(budgetUsd, 2)}  •  Available: ${formatUsd(availableUsd, 2)}"
-                        },
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = if (enoughBalance) ElectricEmerald else RoseError,
-                    )
-                    if (rewardUsd > 0) {
+
+                    2 -> {
                         Text(
-                            text = if (isBn) {
-                                "ওয়ার্কার পাবে: ~$netWorkerLeaves Leaves (${gateways.commissionPercent}% প্ল্যাটফর্ম ফি বাদে)"
-                            } else {
-                                "Worker receives: ~$netWorkerLeaves Leaves (after ${gateways.commissionPercent}% platform fee)"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = if (isBn) "২. রিওয়ার্ড ও টার্গেটিং" else "2. Reward & Targeting",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
                         )
-                    }
-                }
-            }
-            if (!enoughBalance && budgetUsd > 0) {
-                Spacer(Modifier.height(6.dp))
-                OutlinedButton(onClick = onOpenWallet, modifier = Modifier.fillMaxWidth().height(48.dp)) {
-                    Text(if (isBn) "অ্যাডভার্টাইজার ওয়ালেটে ডিপোজিট করুন" else "Deposit to Advertiser Wallet")
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SoftTextField(
-                    value = allowedCountries,
-                    onValueChange = { allowedCountries = it.take(120) },
-                    label = if (isBn) "দেশ (ALL/BD,IN)" else "Countries",
-                    placeholder = "ALL",
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
-                SoftTextField(
-                    value = allowedDevices,
-                    onValueChange = { allowedDevices = it.take(80) },
-                    label = if (isBn) "ডিভাইস" else "Devices",
-                    placeholder = "ALL",
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SoftTextField(
-                    value = dailyLimitText,
-                    onValueChange = { dailyLimitText = it.filter { c -> c.isDigit() }.take(5) },
-                    label = if (isBn) "দৈনিক লিমিট (0=সীমাহীন)" else "Daily Limit (0=∞)",
-                    placeholder = "0",
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
-                SoftTextField(
-                    value = durationDaysText,
-                    onValueChange = { durationDaysText = it.filter { c -> c.isDigit() }.take(3) },
-                    label = if (isBn) "মেয়াদ দিন (0=সীমাহীন)" else "Days (0=∞)",
-                    placeholder = "30",
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-            Text(if (isBn) "প্রুফের ধরন" else "Proof Type", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                listOf("TEXT", "SINGLE_IMAGE", "MULTI_IMAGE").forEach { pt ->
-                    val sel = proofType == pt
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (sel) ElectricEmerald else MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.weight(1f).height(48.dp).clickable { proofType = pt },
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = when (pt) {
-                                    "TEXT" -> "Text"
-                                    "SINGLE_IMAGE" -> "1 Photo"
-                                    else -> "Multi"
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SoftTextField(
+                                value = rewardText,
+                                onValueChange = { rewardText = it.filter { c -> c.isDigit() || c == '.' }.take(8) },
+                                label = if (isBn) "প্রতি রেফারেল ($)" else "Reward / Ref ($)",
+                                placeholder = "0.02",
+                                singleLine = true,
+                                testTag = "adv_cmp_reward_input",
+                                modifier = Modifier.weight(1f),
+                            )
+                            SoftTextField(
+                                value = slotsText,
+                                onValueChange = { slotsText = it.filter { c -> c.isDigit() }.take(6) },
+                                label = if (isBn) "মোট স্লট" else "Total Slots",
+                                placeholder = "10",
+                                singleLine = true,
+                                testTag = "adv_cmp_slots_input",
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = (if (enoughBalance) MpDeepEmerald else RoseError).copy(alpha = 0.11f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = if (isBn) {
+                                        "এসক্রো বাজেট: ${formatUsd(budgetUsd, 2)}  •  ব্যালেন্স: ${formatUsd(availableUsd, 2)}"
+                                    } else {
+                                        "Escrow Budget: ${formatUsd(budgetUsd, 2)}  •  Available: ${formatUsd(availableUsd, 2)}"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (enoughBalance) (if (dark) Color(0xFF86EFAC) else MpDeepEmerald) else RoseError,
+                                )
+                                if (rewardUsd > 0) {
+                                    Text(
+                                        text = if (isBn) {
+                                            "ওয়ার্কার পাবে: ~$netWorkerLeaves Leaves (${gateways.commissionPercent}% ফি বাদে)"
+                                        } else {
+                                            "Worker earns ~$netWorkerLeaves Leaves (${gateways.commissionPercent}% fee deducted)"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (!enoughBalance && budgetUsd > 0) {
+                                    Spacer(Modifier.height(4.dp))
+                                    OutlinedButton(onClick = onOpenWallet, shape = CircleShape, modifier = Modifier.fillMaxWidth().height(48.dp)) {
+                                        Text(if (isBn) "অ্যাডভার্টাইজার ওয়ালেটে ডিপোজিট করুন" else "Deposit to Advertiser Wallet")
+                                    }
+                                }
+                            }
+                        }
+
+                        // Fixed Device Targeting (NO raw input!)
+                        Text(if (isBn) "ডিভাইস টার্গেটিং (নির্বাচিত)" else "Allowed Devices", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val allDev = selectedDevices.contains("ALL")
+                            DeviceFilterChip(
+                                label = if (isBn) "সব ডিভাইস" else "All",
+                                selected = allDev,
+                                onClick = {
+                                    selectedDevices.clear()
+                                    selectedDevices.add("ALL")
                                 },
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
+                                testTag = "adv_dev_ALL",
+                            )
+                            MARKETPLACE_DEVICE_OPTIONS.forEach { (code, label) ->
+                                val sel = !allDev && selectedDevices.contains(code)
+                                DeviceFilterChip(
+                                    label = label,
+                                    selected = sel,
+                                    onClick = {
+                                        selectedDevices.remove("ALL")
+                                        if (sel) selectedDevices.remove(code) else selectedDevices.add(code)
+                                        if (selectedDevices.isEmpty()) selectedDevices.add("ALL")
+                                    },
+                                    testTag = "adv_dev_$code",
+                                )
+                            }
+                        }
+
+                        // Fixed Country Targeting (ALL / INCLUDE / EXCLUDE — NO raw input!)
+                        Text(if (isBn) "দেশ টার্গেটিং" else "Country Targeting", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        MpSegmentedTabs(
+                            tabs = listOf(
+                                if (isBn) "সব দেশ" else "All",
+                                if (isBn) "ইনক্লুড" else "Include",
+                                if (isBn) "এক্সক্লুড" else "Exclude",
+                            ),
+                            selectedIndex = when (countryMode) {
+                                "INCLUDE" -> 1
+                                "EXCLUDE" -> 2
+                                else -> 0
+                            },
+                            onSelect = { idx ->
+                                countryMode = when (idx) {
+                                    1 -> "INCLUDE"
+                                    2 -> "EXCLUDE"
+                                    else -> "ALL"
+                                }
+                            },
+                            testTagPrefix = "adv_country_mode",
+                        )
+
+                        if (countryMode != "ALL") {
+                            if (selectedCountries.isNotEmpty()) {
+                                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    selectedCountries.forEach { code ->
+                                        val cName = MARKETPLACE_COUNTRIES.firstOrNull { it.code == code }?.name ?: code
+                                        Surface(
+                                            onClick = { selectedCountries.remove(code) },
+                                            shape = CircleShape,
+                                            color = (if (countryMode == "EXCLUDE") RoseError else MpDeepEmerald).copy(alpha = 0.14f),
+                                            modifier = Modifier.height(48.dp),
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.padding(horizontal = 12.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
+                                                Text("$code · $cName", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                                Icon(Icons.Filled.Close, contentDescription = "Remove", modifier = Modifier.size(14.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = { showCountryPicker = true },
+                                shape = CircleShape,
+                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("adv_select_countries_btn"),
+                            ) {
+                                Icon(Icons.Filled.Public, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = if (isBn) {
+                                        if (countryMode == "EXCLUDE") "নিষিদ্ধ দেশ নির্বাচন করুন (${selectedCountries.size})"
+                                        else "অনুমোদিত দেশ নির্বাচন করুন (${selectedCountries.size})"
+                                    } else {
+                                        if (countryMode == "EXCLUDE") "Select Excluded Countries (${selectedCountries.size})"
+                                        else "Select Included Countries (${selectedCountries.size})"
+                                    },
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SoftTextField(
+                                value = dailyLimitText,
+                                onValueChange = { dailyLimitText = it.filter { c -> c.isDigit() }.take(5) },
+                                label = if (isBn) "দৈনিক লিমিট (0=∞)" else "Daily Limit (0=∞)",
+                                placeholder = "0",
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            SoftTextField(
+                                value = durationDaysText,
+                                onValueChange = { durationDaysText = it.filter { c -> c.isDigit() }.take(3) },
+                                label = if (isBn) "মেয়াদ দিন (0=∞)" else "Duration Days (0=∞)",
+                                placeholder = "30",
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
                             )
                         }
                     }
+
+                    else -> {
+                        Text(
+                            text = if (isBn) "৩. প্রুফ ও লঞ্চ" else "3. Proof & Launch",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(if (isBn) "প্রুফের ধরন" else "Required Proof Type", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            listOf("TEXT" to "Text", "SINGLE_IMAGE" to "1 Photo", "MULTI_IMAGE" to "Multi").forEach { (pt, lbl) ->
+                                val sel = proofType == pt
+                                Surface(
+                                    onClick = { proofType = pt },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (sel) MpDeepEmerald else MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.weight(1f).height(48.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(lbl, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface)
+                                    }
+                                }
+                            }
+                        }
+
+                        SoftTextField(
+                            value = mediaUrlsRaw,
+                            onValueChange = { mediaUrlsRaw = it },
+                            label = if (isBn) "নির্দেশনা ছবির লিংক (কমা দিয়ে)" else "Instruction Image URLs (optional)",
+                            placeholder = "https://..., https://...",
+                            singleLine = false,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (isBn) "একই ইউজার বারবার করতে পারবে?" else "Allow repeat completions?", style = MaterialTheme.typography.bodyMedium)
+                            Switch(checked = allowRepeat, onCheckedChange = { allowRepeat = it })
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (isBn) "বাতিল হলে ১× রিচেক অনুমতি" else "Allow 1x worker recheck?", style = MaterialTheme.typography.bodyMedium)
+                            Switch(checked = allowRecheck, onCheckedChange = { allowRecheck = it })
+                        }
+
+                        // Escrow Launch Summary
+                        val countrySummary = when {
+                            countryMode == "ALL" || selectedCountries.isEmpty() -> if (isBn) "সব দেশ" else "Global (All)"
+                            countryMode == "INCLUDE" -> "Only: ${selectedCountries.joinToString(", ")}"
+                            else -> "Except: ${selectedCountries.joinToString(", ")}"
+                        }
+                        val deviceSummary = if (selectedDevices.contains("ALL")) (if (isBn) "সব ডিভাইস" else "All Devices") else selectedDevices.joinToString(", ")
+
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MpDeepEmerald.copy(alpha = if (dark) 0.22f else 0.08f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(if (isBn) "এসক্রো সারাংশ" else "Launch Summary", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald)
+                                Text("• ${name.ifBlank { "Untitled" }}", style = MaterialTheme.typography.bodySmall)
+                                Text("• ${formatUsd(rewardUsd, 3)}/ref × $totalSlots = ${formatUsd(budgetUsd, 2)}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                Text("• Devices: $deviceSummary", style = MaterialTheme.typography.bodySmall)
+                                Text("• Countries: $countrySummary", style = MaterialTheme.typography.bodySmall)
+                                Text("• Proof: ${proofType.replace("_", " ")}", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
                 }
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(if (isBn) "একই ইউজার বারবার করতে পারবে?" else "Allow repeat completions?", style = MaterialTheme.typography.bodyMedium)
-                Switch(checked = allowRepeat, onCheckedChange = { allowRepeat = it })
-            }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(if (isBn) "বাতিল হলে ১× রিচেক অনুমতি" else "Allow 1x worker recheck?", style = MaterialTheme.typography.bodyMedium)
-                Switch(checked = allowRecheck, onCheckedChange = { allowRecheck = it })
             }
         }
 
         errorMsg?.let { Text(it, color = RoseError, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold) }
 
-        Button(
-            onClick = {
-                if (name.trim().length < 3 || instructions.trim().length < 5) {
-                    errorMsg = if (isBn) "ক্যাম্পেইনের নাম এবং নির্দেশনা দিন।" else "Enter campaign name and instructions."
-                    return@Button
-                }
-                if (rewardUsd < gateways.minRewardUsd || budgetUsd < gateways.minBudgetUsd) {
-                    errorMsg = if (isBn) "সর্বনিম্ন রিওয়ার্ড $${gateways.minRewardUsd} এবং মোট বাজেট $${gateways.minBudgetUsd} হতে হবে।" else "Min reward is $${gateways.minRewardUsd} and min budget is $${gateways.minBudgetUsd}."
-                    return@Button
-                }
-                if (!enoughBalance) {
-                    errorMsg = if (isBn) "অ্যাডভার্টাইজার ওয়ালেটে পর্যাপ্ত ব্যালেন্স নেই।" else "Insufficient Advertiser Wallet balance."
-                    return@Button
-                }
-                val mediaList = mediaUrlsRaw.split(",").map { it.trim() }.filter { it.startsWith("http") }
-                submitting = true
-                errorMsg = null
-                scope.launch {
-                    BackendApiClient.post(
-                        "/api/marketplace/campaign/create",
-                        JSONObject()
-                            .put("name", name.trim())
-                            .put("description", description.trim())
-                            .put("instructions", instructions.trim())
-                            .put("logoUrl", logoUrl.trim())
-                            .put("videoUrl", videoUrl.trim())
-                            .put("mediaUrls", JSONArray(mediaList))
-                            .put("tags", JSONArray(selectedTags.toList()))
-                            .put("rewardUsd", rewardUsd)
-                            .put("totalSlots", totalSlots)
-                            .put("dailyLimit", dailyLimitText.trim().toIntOrNull() ?: 0)
-                            .put("durationDays", durationDaysText.trim().toIntOrNull() ?: 0)
-                            .put("allowedCountries", allowedCountries.trim().ifBlank { "ALL" })
-                            .put("allowedDevices", allowedDevices.trim().ifBlank { "ALL" })
-                            .put("proofType", proofType)
-                            .put("allowRepeat", allowRepeat)
-                            .put("allowRecheck", allowRecheck),
-                    ).onSuccess {
-                        onCreated(if (isBn) "ক্যাম্পেইন চালু হয়েছে এবং বাজেট এসক্রোতে লক করা হয়েছে!" else "Campaign launched and budget locked in escrow!")
-                    }.onFailure {
-                        errorMsg = it.message ?: "Campaign creation failed"
+        // Step Navigation Buttons
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (step > 1) {
+                OutlinedButton(
+                    onClick = {
+                        errorMsg = null
+                        step -= 1
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier.height(52.dp).weight(0.36f),
+                ) { Text(if (isBn) "পেছনে" else "Back", fontWeight = FontWeight.Bold) }
+            }
+            Button(
+                onClick = {
+                    errorMsg = null
+                    when (step) {
+                        1 -> {
+                            if (name.trim().length < 3 || instructions.trim().length < 5) {
+                                errorMsg = if (isBn) "ক্যাম্পেইনের নাম ও নির্দেশনা দিন।" else "Enter campaign name and instructions."
+                            } else step = 2
+                        }
+                        2 -> {
+                            if (rewardUsd < gateways.minRewardUsd || budgetUsd < gateways.minBudgetUsd) {
+                                errorMsg = if (isBn) "সর্বনিম্ন রিওয়ার্ড $${gateways.minRewardUsd} এবং মোট বাজেট $${gateways.minBudgetUsd}।" else "Min reward is $${gateways.minRewardUsd} and min budget is $${gateways.minBudgetUsd}."
+                            } else if (countryMode != "ALL" && selectedCountries.isEmpty()) {
+                                errorMsg = if (isBn) "কমপক্ষে একটি দেশ নির্বাচন করুন অথবা 'সব দেশ' রাখুন।" else "Select at least 1 country or choose All."
+                            } else if (!enoughBalance) {
+                                errorMsg = if (isBn) "অ্যাডভার্টাইজার ওয়ালেটে পর্যাপ্ত ব্যালেন্স নেই।" else "Insufficient Advertiser Wallet balance."
+                            } else step = 3
+                        }
+                        else -> {
+                            val mediaList = mediaUrlsRaw.split(",").map { it.trim() }.filter { it.startsWith("http") }
+                            val effCountryMode = if (countryMode == "ALL" || selectedCountries.isEmpty()) "ALL" else countryMode
+                            val effCountries = if (effCountryMode == "ALL") emptyList() else selectedCountries.toList()
+                            val effDevices = if (selectedDevices.contains("ALL") || selectedDevices.isEmpty()) listOf("ALL") else selectedDevices.toList()
+                            val allowedCountriesStr = if (effCountryMode == "ALL") "ALL" else "${if (effCountryMode == "EXCLUDE") "EXCEPT:" else ""}${effCountries.joinToString(",")}"
+                            val allowedDevicesStr = effDevices.joinToString(",")
+
+                            submitting = true
+                            scope.launch {
+                                BackendApiClient.post(
+                                    "/api/marketplace/campaign/create",
+                                    JSONObject()
+                                        .put("name", name.trim())
+                                        .put("description", description.trim())
+                                        .put("instructions", instructions.trim())
+                                        .put("logoUrl", logoUrl.trim())
+                                        .put("videoUrl", videoUrl.trim())
+                                        .put("mediaUrls", JSONArray(mediaList))
+                                        .put("tags", JSONArray(selectedTags.toList()))
+                                        .put("rewardUsd", rewardUsd)
+                                        .put("totalSlots", totalSlots)
+                                        .put("dailyLimit", dailyLimitText.trim().toIntOrNull() ?: 0)
+                                        .put("durationDays", durationDaysText.trim().toIntOrNull() ?: 0)
+                                        .put("countryMode", effCountryMode)
+                                        .put("countries", JSONArray(effCountries))
+                                        .put("allowedCountries", allowedCountriesStr)
+                                        .put("devices", JSONArray(effDevices))
+                                        .put("allowedDevices", allowedDevicesStr)
+                                        .put("proofType", proofType)
+                                        .put("allowRepeat", allowRepeat)
+                                        .put("allowRecheck", allowRecheck),
+                                ).onSuccess {
+                                    onCreated(if (isBn) "ক্যাম্পেইন চালু হয়েছে এবং বাজেট এসক্রোতে লক করা হয়েছে!" else "Campaign launched and budget locked in escrow!")
+                                }.onFailure { errorMsg = it.message ?: "Campaign creation failed" }
+                                submitting = false
+                            }
+                        }
                     }
-                    submitting = false
+                },
+                enabled = !submitting && !uploadingLogo,
+                colors = ButtonDefaults.buttonColors(containerColor = MpDeepEmerald),
+                shape = CircleShape,
+                modifier = Modifier.weight(if (step > 1) 0.64f else 1f).height(52.dp).testTag(if (step == 3) "adv_create_campaign_btn" else "adv_wizard_next_btn"),
+            ) {
+                if (submitting) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                } else {
+                    if (step == 3) Icon(Icons.Filled.Campaign, contentDescription = null, modifier = Modifier.size(18.dp))
+                    if (step == 3) Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = when (step) {
+                            1 -> if (isBn) "পরবর্তী: রিওয়ার্ড ও টার্গেটিং" else "Next: Reward & Targeting"
+                            2 -> if (isBn) "পরবর্তী: প্রুফ ও লঞ্চ" else "Next: Proof & Launch"
+                            else -> if (isBn) "লঞ্চ করুন (${formatUsd(budgetUsd, 2)})" else "Launch Campaign (${formatUsd(budgetUsd, 2)})"
+                        },
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (step < 3) {
+                        Spacer(Modifier.width(6.dp))
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
                 }
-            },
-            enabled = !submitting && !uploadingLogo,
-            colors = ButtonDefaults.buttonColors(containerColor = ElectricEmerald),
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth().height(50.dp).testTag("adv_create_campaign_btn"),
-        ) {
-            if (submitting) {
-                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
-            } else {
-                Icon(Icons.Filled.Campaign, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(if (isBn) "ক্যাম্পেইন চালু করুন (${formatUsd(budgetUsd, 2)})" else "Launch Campaign (${formatUsd(budgetUsd, 2)})", fontWeight = FontWeight.Bold)
             }
         }
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(10.dp))
     }
+
+    if (showCountryPicker) {
+        CountryPickerDialog(
+            isExclude = countryMode == "EXCLUDE",
+            selected = selectedCountries.toSet(),
+            isBn = isBn,
+            onDismiss = { showCountryPicker = false },
+            onToggle = { code ->
+                if (selectedCountries.contains(code)) selectedCountries.remove(code)
+                else selectedCountries.add(code)
+            },
+            onClear = { selectedCountries.clear() },
+        )
+    }
+}
+
+@Composable
+private fun WizardStepper(currentStep: Int, onStepTap: (Int) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        for (i in 1..3) {
+            val active = i == currentStep
+            val done = i < currentStep
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(if (active || done) MpDeepEmerald else MaterialTheme.colorScheme.surfaceVariant)
+                    .clickable(enabled = done) { onStepTap(i) },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (done) {
+                    Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                } else {
+                    Text(
+                        text = "$i",
+                        color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+            if (i < 3) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(3.dp)
+                        .background(if (i < currentStep) MpDeepEmerald else MaterialTheme.colorScheme.surfaceVariant),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DashedMediaCard(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val strokeColor = if (active) MpDeepEmerald else MpTealEmerald.copy(alpha = 0.55f)
+    Box(
+        modifier = modifier
+            .height(78.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (active) MpDeepEmerald.copy(alpha = 0.10f) else MpDeepEmerald.copy(alpha = 0.04f))
+            .drawBehind {
+                drawRoundRect(
+                    color = strokeColor,
+                    cornerRadius = CornerRadius(16.dp.toPx(), 16.dp.toPx()),
+                    style = Stroke(width = 1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))),
+                )
+            }
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Icon(icon, contentDescription = label, tint = MpDeepEmerald, modifier = Modifier.size(22.dp))
+            Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MpDeepEmerald, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun DeviceFilterChip(label: String, selected: Boolean, onClick: () -> Unit, testTag: String) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (selected) MpDeepEmerald else MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier.height(48.dp).testTag(testTag),
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 16.dp)) {
+            Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface)
+        }
+    }
+}
+
+@Composable
+private fun CountryPickerDialog(
+    isExclude: Boolean,
+    selected: Set<String>,
+    isBn: Boolean,
+    onDismiss: () -> Unit,
+    onToggle: (String) -> Unit,
+    onClear: () -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    val list = MARKETPLACE_COUNTRIES.filter {
+        val q = query.trim()
+        q.isBlank() || it.name.contains(q, ignoreCase = true) || it.code.contains(q, ignoreCase = true)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                if (isExclude) (if (isBn) "নিষিদ্ধ দেশ নির্বাচন" else "Exclude Countries")
+                else (if (isBn) "অনুমোদিত দেশ নির্বাচন" else "Include Countries"),
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text(if (isBn) "দেশ খুঁজুন..." else "Search country...") },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    singleLine = true,
+                    shape = CircleShape,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp)) {
+                    items(list, key = { it.code }) { item ->
+                        val checked = selected.contains(item.code)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onToggle(item.code) }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(checked = checked, onCheckedChange = { onToggle(item.code) })
+                            Text("${item.name} (${item.code})", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss, colors = ButtonDefaults.buttonColors(containerColor = MpDeepEmerald)) {
+                Text(if (isBn) "সম্পন্ন (${selected.size})" else "Done (${selected.size})")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onClear) { Text(if (isBn) "সব মুছুন" else "Clear") }
+        },
+    )
 }

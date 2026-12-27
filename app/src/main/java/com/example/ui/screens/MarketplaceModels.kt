@@ -7,14 +7,20 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.Settings
 import android.util.Base64
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Campaign
@@ -26,14 +32,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.remote.BackendApiClient
+import com.example.ui.components.isAppDarkTheme
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.ElectricEmerald
@@ -44,9 +57,61 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
+import java.text.SimpleDateFormat
 import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.max
 import kotlin.math.roundToLong
+
+// Shared Reference UI Palette Tokens (emerald-forward matching reference mockup)
+val MpDeepEmerald = Color(0xFF0D5C43)
+val MpTealEmerald = Color(0xFF147463)
+val MpMintPillBg = Color(0xFFDCFCE7)
+val MpMintPillText = Color(0xFF0D5C43)
+
+data class CountryOption(val code: String, val name: String)
+
+val MARKETPLACE_COUNTRIES = listOf(
+    CountryOption("BD", "Bangladesh"),
+    CountryOption("IN", "India"),
+    CountryOption("PK", "Pakistan"),
+    CountryOption("NP", "Nepal"),
+    CountryOption("LK", "Sri Lanka"),
+    CountryOption("US", "United States"),
+    CountryOption("GB", "United Kingdom"),
+    CountryOption("CA", "Canada"),
+    CountryOption("AU", "Australia"),
+    CountryOption("SG", "Singapore"),
+    CountryOption("MY", "Malaysia"),
+    CountryOption("ID", "Indonesia"),
+    CountryOption("PH", "Philippines"),
+    CountryOption("VN", "Vietnam"),
+    CountryOption("TH", "Thailand"),
+    CountryOption("AE", "UAE"),
+    CountryOption("SA", "Saudi Arabia"),
+    CountryOption("QA", "Qatar"),
+    CountryOption("KW", "Kuwait"),
+    CountryOption("EG", "Egypt"),
+    CountryOption("NG", "Nigeria"),
+    CountryOption("KE", "Kenya"),
+    CountryOption("ZA", "South Africa"),
+    CountryOption("BR", "Brazil"),
+    CountryOption("MX", "Mexico"),
+    CountryOption("DE", "Germany"),
+    CountryOption("FR", "France"),
+    CountryOption("IT", "Italy"),
+    CountryOption("ES", "Spain"),
+    CountryOption("TR", "Turkey"),
+    CountryOption("RU", "Russia"),
+    CountryOption("JP", "Japan"),
+    CountryOption("KR", "South Korea"),
+)
+
+val MARKETPLACE_DEVICE_OPTIONS = listOf(
+    "ANDROID" to "Android",
+    "IOS" to "iOS",
+    "DESKTOP" to "Desktop",
+)
 
 val MARKETPLACE_TAGS = listOf(
     "SIGNUP", "APP INSTALL", "KYC", "EMAIL VERIFY", "PHONE VERIFY",
@@ -66,6 +131,8 @@ val MARKETPLACE_REJECT_REASONS = listOf(
 data class MarketplaceGateways(
     val epsConfigured: Boolean = false,
     val binanceConfigured: Boolean = false,
+    val binanceMode: String = "PERSONAL_ID",
+    val binancePayId: String = "886757149",
     val imgbbConfigured: Boolean = false,
     val minDepositUsd: Double = 0.10,
     val minBudgetUsd: Double = 0.10,
@@ -102,7 +169,14 @@ data class MarketplaceAdvStats(
     val approved: Int = 0,
     val pending: Int = 0,
     val rejected: Int = 0,
-)
+) {
+    val approvalRatePercent: Int?
+        get() {
+            val decided = approved + rejected
+            if (decided <= 0) return null
+            return ((approved.toDouble() / decided.toDouble()) * 100.0).roundToLong().toInt()
+        }
+}
 
 data class MarketplaceCampaign(
     val id: String,
@@ -126,7 +200,10 @@ data class MarketplaceCampaign(
     val avgApprovalSec: Long,
     val budgetUsd: Double,
     val dailyLimit: Int,
+    val countryMode: String,
+    val countries: List<String>,
     val allowedCountries: String,
+    val devices: List<String>,
     val allowedDevices: String,
     val allowRepeat: Boolean,
     val allowRecheck: Boolean,
@@ -139,6 +216,9 @@ data class MarketplaceCampaign(
     val availableSlots: Int
         get() = (totalSlots - usedSlots - activeReservations).coerceAtLeast(0)
 
+    val usedRatio: Float
+        get() = if (totalSlots <= 0) 0f else ((totalSlots - availableSlots).toFloat() / totalSlots.toFloat()).coerceIn(0f, 1f)
+
     val approvalPercent: Int?
         get() {
             val decided = approvedCount + finalRejectedCount
@@ -148,6 +228,25 @@ data class MarketplaceCampaign(
 
     fun netLeaves(coinsPerUsd: Long): Long =
         max(1L, (workerNetUsd * coinsPerUsd.coerceAtLeast(10L)).roundToLong())
+
+    fun displayCountries(isBn: Boolean): String = when (countryMode.uppercase()) {
+        "INCLUDE" -> if (countries.isEmpty()) (if (isBn) "সব দেশ" else "Global") else "${if (isBn) "শুধু" else "Only"}: ${countries.take(3).joinToString(",")}${if (countries.size > 3) "+${countries.size - 3}" else ""}"
+        "EXCLUDE" -> if (countries.isEmpty()) (if (isBn) "সব দেশ" else "Global") else "${if (isBn) "বাদে" else "Except"}: ${countries.take(3).joinToString(",")}${if (countries.size > 3) "+${countries.size - 3}" else ""}"
+        else -> if (allowedCountries.equals("ALL", true) || allowedCountries.isBlank()) (if (isBn) "সব দেশ" else "Global") else allowedCountries
+    }
+
+    fun displayDevices(isBn: Boolean): String {
+        val list = devices.filter { it.isNotBlank() && !it.equals("ALL", true) }
+        if (list.isEmpty()) return if (isBn) "সব ডিভাইস" else "All Devices"
+        return list.joinToString(", ") { d ->
+            when (d.uppercase()) {
+                "ANDROID" -> "Android"
+                "IOS" -> "iOS"
+                "DESKTOP" -> "Desktop"
+                else -> d
+            }
+        }
+    }
 }
 
 data class MarketplaceSubmission(
@@ -192,6 +291,7 @@ data class MarketplaceLedgerItem(
 data class MarketplaceDeposit(
     val id: String,
     val provider: String,
+    val currency: String,
     val amountUsd: Double,
     val amountBdt: Double,
     val status: String,
@@ -251,7 +351,10 @@ fun parseMarketplaceOverview(json: JSONObject): MarketplaceOverview {
         avgApprovalSec = c.optLong("avgApprovalSec", 0L),
         budgetUsd = c.optDouble("budgetUsd", 0.0),
         dailyLimit = c.optInt("dailyLimit", 0),
+        countryMode = c.optString("countryMode", "ALL").ifBlank { "ALL" },
+        countries = c.optJSONArray("countries").toStringList(),
         allowedCountries = c.optString("allowedCountries", "ALL").ifBlank { "ALL" },
+        devices = c.optJSONArray("devices").toStringList(),
         allowedDevices = c.optString("allowedDevices", "ALL").ifBlank { "ALL" },
         allowRepeat = c.optBoolean("allowRepeat", false),
         allowRecheck = c.optBoolean("allowRecheck", true),
@@ -302,6 +405,8 @@ fun parseMarketplaceOverview(json: JSONObject): MarketplaceOverview {
         gateways = MarketplaceGateways(
             epsConfigured = g.optBoolean("epsConfigured", false),
             binanceConfigured = g.optBoolean("binanceConfigured", false),
+            binanceMode = g.optString("binanceMode", "PERSONAL_ID"),
+            binancePayId = g.optString("binancePayId", "886757149").ifBlank { "886757149" },
             imgbbConfigured = g.optBoolean("imgbbConfigured", false),
             minDepositUsd = g.optDouble("minDepositUsd", 0.10),
             minBudgetUsd = g.optDouble("minBudgetUsd", 0.10),
@@ -354,6 +459,7 @@ fun parseMarketplaceOverview(json: JSONObject): MarketplaceOverview {
             MarketplaceDeposit(
                 id = d.optString("id"),
                 provider = d.optString("provider"),
+                currency = d.optString("currency", "USDT"),
                 amountUsd = d.optDouble("amountUsd", 0.0),
                 amountBdt = d.optDouble("amountBdt", 0.0),
                 status = d.optString("status"),
@@ -392,8 +498,29 @@ fun formatRemainingMs(deadlineMs: Long, nowMs: Long = System.currentTimeMillis()
     return if (h > 0L) "${h}h ${m}m" else "${m}m"
 }
 
+fun formatRelativeIsoTime(rawIso: String, submittedAtMs: Long = 0L): String {
+    val ts = if (submittedAtMs > 0L) {
+        submittedAtMs
+    } else if (rawIso.isNotBlank()) {
+        runCatching {
+            val clean = rawIso.replace(Regex("\\.\\d+Z$"), "Z")
+            val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
+            sdf.timeZone = TimeZone.getTimeZone("UTC")
+            sdf.parse(clean)?.time ?: 0L
+        }.getOrDefault(0L)
+    } else 0L
+    if (ts <= 0L) return ""
+    val diffSec = ((System.currentTimeMillis() - ts) / 1000L).coerceAtLeast(0L)
+    return when {
+        diffSec < 60L -> "just now"
+        diffSec < 3600L -> "${diffSec / 60L}m ago"
+        diffSec < 86_400L -> "${diffSec / 3600L}h ago"
+        else -> "${diffSec / 86_400L}d ago"
+    }
+}
+
 fun marketplaceStatusColor(status: String): Color = when (status.uppercase()) {
-    "ACTIVE", "APPROVED", "AUTO_APPROVED", "VERIFIED", "COMPLETED" -> ElectricEmerald
+    "ACTIVE", "APPROVED", "AUTO_APPROVED", "VERIFIED", "COMPLETED" -> MpDeepEmerald
     "PENDING", "RESERVED", "RECHECK_PENDING", "PAUSED" -> AmberGold
     "REJECTED_OPEN", "APPEALED" -> CyberCyan
     "FINAL_REJECTED", "CANCELLED", "EXPIRED" -> RoseError
@@ -401,14 +528,14 @@ fun marketplaceStatusColor(status: String): Color = when (status.uppercase()) {
 }
 
 fun marketplaceStatusLabel(status: String, isBn: Boolean): String = when (status.uppercase()) {
-    "RESERVED" -> if (isBn) "সংরক্ষিত (৩ ঘন্টা)" else "Reserved"
-    "PENDING" -> if (isBn) "যাচাইয়ের অপেক্ষায়" else "Pending"
-    "RECHECK_PENDING" -> if (isBn) "রিচেক পেন্ডিং" else "Recheck"
+    "RESERVED" -> if (isBn) "সংরক্ষিত" else "Reserved"
+    "PENDING" -> if (isBn) "পেন্ডিং" else "Pending"
+    "RECHECK_PENDING" -> if (isBn) "রিচেক" else "Recheck"
     "APPROVED" -> if (isBn) "অনুমোদিত" else "Approved"
     "AUTO_APPROVED" -> if (isBn) "অটো অনুমোদিত" else "Auto Approved"
-    "REJECTED_OPEN" -> if (isBn) "বাতিল (২৪ ঘন্টা)" else "Rejected (24h)"
-    "FINAL_REJECTED" -> if (isBn) "চূড়ান্ত বাতিল" else "Final Rejected"
-    "APPEALED" -> if (isBn) "অ্যাডমিন আপিল" else "Appealed"
+    "REJECTED_OPEN" -> if (isBn) "বাতিল (২৪ ঘ.)" else "Rejected (24h)"
+    "FINAL_REJECTED" -> if (isBn) "চূড়ান্ত বাতিল" else "Final Rej."
+    "APPEALED" -> if (isBn) "আপিল" else "Appealed"
     "ACTIVE" -> if (isBn) "চালু" else "Active"
     "PAUSED" -> if (isBn) "বিরতি" else "Paused"
     "COMPLETED" -> if (isBn) "সম্পন্ন" else "Completed"
@@ -435,10 +562,6 @@ fun openExternalUrl(context: Context, rawUrl: String) {
     }
 }
 
-/**
- * Compresses an Android Photo Picker URI to a compact JPEG Base64 string and uploads
- * it through the Cloudflare Worker proxy to ImgBB (no storage permissions required).
- */
 suspend fun uploadPickedImageToWorker(
     context: Context,
     uri: Uri,
@@ -481,32 +604,313 @@ suspend fun uploadPickedImageToWorker(
     }
 }
 
+// ============================================================
+// Shared Polished Reference UI Building Blocks
+// ============================================================
+
+@Composable
+fun MpSegmentedTabs(
+    tabs: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    testTagPrefix: String = "mp_seg",
+) {
+    val dark = isAppDarkTheme()
+    val trackColor = if (dark) Color(0xFF1F2B26) else Color(0xFFE9EEEB)
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = CircleShape,
+        color = trackColor,
+    ) {
+        Row(
+            modifier = Modifier.padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            tabs.forEachIndexed { idx, label ->
+                val active = idx == selectedIndex
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(40.dp)
+                        .clip(CircleShape)
+                        .background(if (active) MpDeepEmerald else Color.Transparent)
+                        .clickable { onSelect(idx) }
+                        .testTag("${testTagPrefix}_$idx"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                        color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun MpEmeraldHeroCard(
+    title: String,
+    balanceUsd: Double,
+    bdtRate: Double,
+    reservedUsd: Double,
+    frozenUsd: Double,
+    spentUsd: Double,
+    isBn: Boolean,
+    trailingBadge: String? = null,
+    actionButtonLabel: String? = null,
+    onActionClick: (() -> Unit)? = null,
+    actionTestTag: String = "mp_hero_action",
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(Color(0xFF0A4D38), Color(0xFF0D5C43), Color(0xFF147463))
+                )
+            )
+            .padding(18.dp),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color(0xFFD1FAE5),
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = formatUsd(balanceUsd, 2),
+                        style = MaterialTheme.typography.displaySmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                    )
+                    Text(
+                        text = "≈ ৳${String.format(Locale.US, "%.2f", balanceUsd * bdtRate)}  •  1 USD = ৳${String.format(Locale.US, "%.2f", bdtRate)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFD1FAE5),
+                    )
+                }
+                if (actionButtonLabel != null && onActionClick != null) {
+                    Surface(
+                        onClick = onActionClick,
+                        shape = CircleShape,
+                        color = Color.White,
+                        modifier = Modifier.height(48.dp).testTag(actionTestTag),
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 20.dp)) {
+                            Text(
+                                text = actionButtonLabel,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MpDeepEmerald,
+                            )
+                        }
+                    }
+                } else if (!trailingBadge.isNullOrBlank()) {
+                    Surface(shape = CircleShape, color = Color.White.copy(alpha = 0.16f)) {
+                        Text(
+                            text = trailingBadge,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                        )
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                MpHeroStatBox(if (isBn) "সংরক্ষিত" else "Reserved", formatUsd(reservedUsd, 2), Modifier.weight(1f))
+                MpHeroStatBox(if (isBn) "ফ্রোজেন" else "Frozen", formatUsd(frozenUsd, 2), Modifier.weight(1f))
+                MpHeroStatBox(if (isBn) "খরচ" else "Spent", formatUsd(spentUsd, 2), Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun MpHeroStatBox(label: String, value: String, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        color = Color.White.copy(alpha = 0.12f),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFFD1FAE5),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+fun MpMiniProgressBar(
+    progress: Float,
+    modifier: Modifier = Modifier,
+    color: Color = MpDeepEmerald,
+) {
+    val dark = isAppDarkTheme()
+    val track = if (dark) Color(0xFF283630) else Color(0xFFE5ECE8)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(7.dp)
+            .clip(CircleShape)
+            .background(track),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(progress.coerceIn(0f, 1f))
+                .height(7.dp)
+                .clip(CircleShape)
+                .background(color),
+        )
+    }
+}
+
+@Composable
+fun MpMiniPerformanceBars(modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val heights = listOf(0.26f, 0.42f, 0.36f, 0.58f, 0.72f, 0.92f)
+        val gap = size.width * 0.06f
+        val barW = (size.width - gap * (heights.size - 1)) / heights.size
+        heights.forEachIndexed { idx, hRatio ->
+            val bh = size.height * hRatio
+            val x = idx * (barW + gap)
+            drawRoundRect(
+                color = if (idx >= 4) MpDeepEmerald else MpTealEmerald.copy(alpha = 0.65f),
+                topLeft = Offset(x, size.height - bh),
+                size = Size(barW, bh),
+                cornerRadius = CornerRadius(barW / 2f, barW / 2f),
+            )
+        }
+    }
+}
+
+@Composable
+fun MpTintedKpiCard(
+    icon: ImageVector,
+    label: String,
+    value: String,
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    val dark = isAppDarkTheme()
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(18.dp),
+        color = tint.copy(alpha = if (dark) 0.16f else 0.11f),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(tint.copy(alpha = if (dark) 0.24f else 0.16f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(19.dp))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = tint,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun MpSoftTagChip(
+    text: String,
+    color: Color = MpDeepEmerald,
+) {
+    val dark = isAppDarkTheme()
+    Surface(
+        shape = CircleShape,
+        color = color.copy(alpha = if (dark) 0.20f else 0.12f),
+    ) {
+        Text(
+            text = text,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = if (dark) color.copy(alpha = 0.95f) else color,
+            maxLines = 1,
+        )
+    }
+}
+
 @Composable
 fun MarketplaceLogo(
     logoUrl: String,
     contentDescription: String,
-    size: Dp = 44.dp,
-    tint: Color = ElectricEmerald,
+    size: Dp = 48.dp,
+    tint: Color = MpDeepEmerald,
 ) {
+    val dark = isAppDarkTheme()
     Box(
         modifier = Modifier
             .size(size)
-            .clip(RoundedCornerShape(12.dp))
-            .background(tint.copy(alpha = 0.14f)),
+            .clip(RoundedCornerShape(14.dp))
+            .background(tint.copy(alpha = if (dark) 0.22f else 0.12f)),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             imageVector = Icons.Filled.Campaign,
             contentDescription = contentDescription,
-            tint = tint,
-            modifier = Modifier.size(size * 0.5f),
+            tint = if (dark) ElectricEmerald else tint,
+            modifier = Modifier.size(size * 0.52f),
         )
         if (logoUrl.startsWith("https://") || logoUrl.startsWith("http://")) {
             AsyncImage(
                 model = logoUrl,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.size(size).clip(RoundedCornerShape(12.dp)),
+                modifier = Modifier.size(size).clip(RoundedCornerShape(14.dp)),
             )
         }
     }

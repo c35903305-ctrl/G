@@ -361,7 +361,9 @@ private fun UserAppShell(
     onSignOut: () -> Unit,
 ) {
     val strings = LocalStrings.current
-    // Tab order: 0 = Home, 1 = Contests, 2 = Earn (CENTER), 3 = Wallet, 4 = Menu
+    val isAdvMode = state.dashboardMode == DashboardMode.ADVERTISER
+    // Worker tab order: 0=Home, 1=Contests, 2=Earn (CENTER), 3=Wallet, 4=Menu
+    // Advertiser tab order: 0=Dashboard, 1=Wallet, 2=Menu (NO Contests, NO Earn)
     var currentTab by remember { mutableIntStateOf(0) }
     var menuSubScreen by remember { mutableStateOf(MenuSubScreen.NONE) }
     var overlayPage by remember { mutableStateOf(OverlayPage.NONE) }
@@ -371,6 +373,13 @@ private fun UserAppShell(
     var showNotifs by remember { mutableStateOf(false) }
     val snackbarHost = remember { SnackbarHostState() }
     val isExpanded = LocalConfiguration.current.screenWidthDp >= 700
+    val walletTabIdx = if (isAdvMode) 1 else 3
+    val menuTabIdx = if (isAdvMode) 2 else 4
+
+    LaunchedEffect(isAdvMode) {
+        val maxIdx = if (isAdvMode) 2 else 4
+        if (currentTab > maxIdx) currentTab = 0
+    }
 
     fun navigateForNotification(targetScreen: String, targetId: String, category: String, title: String) {
         overlayPage = OverlayPage.NONE
@@ -381,9 +390,15 @@ private fun UserAppShell(
             }
             "CONTESTS" -> {
                 menuSubScreen = MenuSubScreen.NONE
-                currentTab = 1
+                if (isAdvMode) {
+                    vm.setDashboardMode(DashboardMode.WORKER)
+                    currentTab = 1
+                } else {
+                    currentTab = 1
+                }
             }
             "CONTENT_CONTEST" -> {
+                if (isAdvMode) vm.setDashboardMode(DashboardMode.WORKER)
                 currentTab = 1
                 overlayPage = OverlayPage.CONTENT_CONTEST
             }
@@ -395,22 +410,23 @@ private fun UserAppShell(
             }
             "EARN" -> {
                 menuSubScreen = MenuSubScreen.NONE
+                if (isAdvMode) vm.setDashboardMode(DashboardMode.WORKER)
                 currentTab = 2
             }
             "WALLET" -> {
                 menuSubScreen = MenuSubScreen.NONE
-                currentTab = 3
+                currentTab = walletTabIdx
             }
             "ACTIVITIES" -> {
-                currentTab = 4
+                currentTab = menuTabIdx
                 menuSubScreen = MenuSubScreen.ACTIVITIES
             }
             "PROFILE" -> {
-                currentTab = 4
+                currentTab = menuTabIdx
                 menuSubScreen = MenuSubScreen.PROFILE
             }
             "SUPPORT" -> {
-                currentTab = 4
+                currentTab = menuTabIdx
                 menuSubScreen = MenuSubScreen.SUPPORT
                 deepLinkTicketId = targetId.takeIf { it.isNotBlank() }
                 vm.refreshTickets()
@@ -425,26 +441,116 @@ private fun UserAppShell(
         vm.consumeDeepLink()
     }
 
-    val isAdvMode = state.dashboardMode == DashboardMode.ADVERTISER
-    val navItems = listOf(
-        Triple(
-            if (isAdvMode) (if (strings.isBengali) "ড্যাশবোর্ড" else "Dashboard") else strings.navHome,
-            if (isAdvMode) Icons.Filled.Campaign else Icons.Filled.Home,
-            "nav_home",
-        ),
-        Triple(strings.navContests, Icons.Filled.WorkspacePremium, "nav_contests"),
-        Triple(strings.navEarn, Icons.Filled.MonetizationOn, "nav_earn"),
-        Triple(
-            if (isAdvMode) (if (strings.isBengali) "ওয়ালেট" else "Adv Wallet") else strings.navWallet,
-            Icons.Filled.AccountBalanceWallet,
-            "nav_wallet",
-        ),
-        Triple(strings.navMenu, Icons.Filled.Menu, "nav_menu"),
-    )
+    val navItems = if (isAdvMode) {
+        listOf(
+            Triple(if (strings.isBengali) "ড্যাশবোর্ড" else "Dashboard", Icons.Filled.Campaign, "nav_adv_dashboard"),
+            Triple(if (strings.isBengali) "ওয়ালেট" else "Wallet", Icons.Filled.AccountBalanceWallet, "nav_adv_wallet"),
+            Triple(if (strings.isBengali) "মেনু" else strings.navMenu, Icons.Filled.Menu, "nav_menu"),
+        )
+    } else {
+        listOf(
+            Triple(strings.navHome, Icons.Filled.Home, "nav_home"),
+            Triple(strings.navContests, Icons.Filled.WorkspacePremium, "nav_contests"),
+            Triple(strings.navEarn, Icons.Filled.MonetizationOn, "nav_earn"),
+            Triple(strings.navWallet, Icons.Filled.AccountBalanceWallet, "nav_wallet"),
+            Triple(strings.navMenu, Icons.Filled.Menu, "nav_menu"),
+        )
+    }
 
     LaunchedEffect(state.bannerMessage, state.errorMessage) {
         state.bannerMessage?.let { snackbarHost.showSnackbar(it); vm.clearMessages() }
         state.errorMessage?.let { snackbarHost.showSnackbar(it); vm.clearMessages() }
+    }
+
+    val menuContent: @Composable () -> Unit = {
+        when (menuSubScreen) {
+            MenuSubScreen.PROFILE -> {
+                BackHandler { menuSubScreen = MenuSubScreen.NONE }
+                androidx.compose.foundation.layout.Column(modifier = Modifier.fillMaxSize()) {
+                    SubScreenTopBar(
+                        title = strings.profileTitle,
+                        onBack = { menuSubScreen = MenuSubScreen.NONE },
+                        backTag = "profile_back_to_menu",
+                    )
+                    Box(modifier = Modifier.weight(1f)) {
+                        ProfileScreen(
+                            state = state,
+                            onSetTheme = vm::setThemeMode,
+                            onSetLanguage = vm::setLanguage,
+                            onTogglePush = { enabled ->
+                                if (enabled) onRequestNotifPermission()
+                                vm.setPushEnabled(enabled)
+                            },
+                            onRecheckSecurity = vm::refreshSecurityCheck,
+                            onUpdateName = vm::updateDisplayName,
+                            onApplyReferral = vm::applyReferralCode,
+                            onSignOut = onSignOut,
+                        )
+                    }
+                }
+            }
+            MenuSubScreen.ACTIVITIES -> {
+                BackHandler { menuSubScreen = MenuSubScreen.NONE }
+                androidx.compose.foundation.layout.Column(modifier = Modifier.fillMaxSize()) {
+                    SubScreenTopBar(
+                        title = if (strings.isBengali) "কার্যক্রম" else "Activities",
+                        onBack = { menuSubScreen = MenuSubScreen.NONE },
+                        backTag = "activities_back_to_menu",
+                    )
+                    Box(modifier = Modifier.weight(1f)) {
+                        ActivitiesScreen(state = state)
+                    }
+                }
+            }
+            MenuSubScreen.SUPPORT -> {
+                BackHandler { menuSubScreen = MenuSubScreen.NONE }
+                androidx.compose.foundation.layout.Column(modifier = Modifier.fillMaxSize()) {
+                    SubScreenTopBar(
+                        title = strings.supportTitle,
+                        onBack = { menuSubScreen = MenuSubScreen.NONE },
+                        backTag = "support_back_to_menu",
+                    )
+                    Box(modifier = Modifier.weight(1f)) {
+                        SupportScreen(
+                            state = state,
+                            initialTicketId = deepLinkTicketId,
+                            onClearInitialTicketId = { deepLinkTicketId = null },
+                            onRefreshTickets = vm::refreshTickets,
+                            onCreateTicket = vm::createTicket,
+                            onOpenTicket = vm::loadTicketMessages,
+                            onReplyTicket = vm::replyTicket,
+                            onCloseTicket = vm::closeTicket,
+                        )
+                    }
+                }
+            }
+            MenuSubScreen.NONE -> MenuScreen(
+                state = state,
+                onOpenProfile = { menuSubScreen = MenuSubScreen.PROFILE },
+                onOpenActivities = { menuSubScreen = MenuSubScreen.ACTIVITIES },
+                onOpenNews = { overlayPage = OverlayPage.NEWS },
+                onOpenContests = {
+                    if (isAdvMode) vm.setDashboardMode(DashboardMode.WORKER)
+                    currentTab = 1
+                },
+                onOpenSupport = { menuSubScreen = MenuSubScreen.SUPPORT },
+                onOpenLeaderboard = { overlayPage = OverlayPage.LEAFBOARD },
+                onOpenWallet = {
+                    menuSubScreen = MenuSubScreen.NONE
+                    currentTab = walletTabIdx
+                },
+                onOpenNotifications = { showNotifs = true },
+                onSetTheme = vm::setThemeMode,
+                onSetLanguage = vm::setLanguage,
+                onSetDashboardMode = { mode ->
+                    vm.setDashboardMode(mode)
+                    overlayPage = OverlayPage.NONE
+                    menuSubScreen = MenuSubScreen.NONE
+                    currentTab = 0
+                },
+                onSignOut = onSignOut,
+            )
+        }
     }
 
     AmbientGlassBackground {
@@ -455,13 +561,13 @@ private fun UserAppShell(
                 if (!isExpanded) {
                     NavigationBar(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)) {
                         navItems.forEachIndexed { idx, (label, icon, tag) ->
-                            val isCenterEarn = idx == 2
+                            val isCenterEarn = !isAdvMode && idx == 2
                             val isSelected = currentTab == idx
                             NavigationBarItem(
                                 selected = isSelected,
                                 onClick = {
                                     overlayPage = OverlayPage.NONE
-                                    if (idx != 4) menuSubScreen = MenuSubScreen.NONE
+                                    if (idx != menuTabIdx) menuSubScreen = MenuSubScreen.NONE
                                     currentTab = idx
                                 },
                                 icon = {
@@ -520,7 +626,7 @@ private fun UserAppShell(
                                 selected = currentTab == idx,
                                 onClick = {
                                     overlayPage = OverlayPage.NONE
-                                    if (idx != 4) menuSubScreen = MenuSubScreen.NONE
+                                    if (idx != menuTabIdx) menuSubScreen = MenuSubScreen.NONE
                                     currentTab = idx
                                 },
                                 icon = { Icon(icon, contentDescription = label) },
@@ -584,13 +690,20 @@ private fun UserAppShell(
                         OverlayPage.MARKETPLACE_WORKER -> MarketplaceWorkerScreen(
                             onBack = { overlayPage = OverlayPage.NONE },
                         )
-                        OverlayPage.NONE -> when (currentTab) {
-                            0 -> if (isAdvMode) {
-                                MarketplaceAdvertiserScreen(
-                                    onOpenAdvertiserWallet = { currentTab = 3 },
+                        OverlayPage.NONE -> if (isAdvMode) {
+                            when (currentTab) {
+                                0 -> MarketplaceAdvertiserScreen(
+                                    onOpenAdvertiserWallet = { currentTab = 1 },
                                 )
-                            } else {
-                                HomeScreen(
+                                1 -> AdvertiserWalletScreen(
+                                    state = state,
+                                    onRefreshRate = vm::refreshRateNow,
+                                )
+                                else -> menuContent()
+                            }
+                        } else {
+                            when (currentTab) {
+                                0 -> HomeScreen(
                                     state = state,
                                     onToggleTheme = {
                                         val next = if (state.themeMode == ThemeMode.DARK) ThemeMode.LIGHT else ThemeMode.DARK
@@ -610,125 +723,37 @@ private fun UserAppShell(
                                         overlayPage = if (page == SocialTaskPage.FOLLOW) OverlayPage.SOCIAL_FOLLOW else OverlayPage.SOCIAL_LIKE
                                     },
                                 )
-                            }
-                            1 -> ContestsScreen(
-                                state = state,
-                                onOpenFullLeafboard = { overlayPage = OverlayPage.LEAFBOARD },
-                                onOpenContentContest = { overlayPage = OverlayPage.CONTENT_CONTEST },
-                            )
-                            2 -> GamesScreen(
-                                state = state,
-                                initialGameIndex = gamesInitialGame,
-                                onClearInitialGame = { gamesInitialGame = null },
-                                onClaimCheckIn = vm::claimDailyCheckIn,
-                                onAdFinished = vm::markAdFinished,
-                                onClaimReward = vm::claimGameReward,
-                                onOpenOfferwall = { overlayPage = OverlayPage.OFFERWALL },
-                                onOpenSocialLikes = {
-                                    socialInitialServiceId = null
-                                    overlayPage = OverlayPage.SOCIAL_LIKE
-                                },
-                                onOpenSocialFollows = {
-                                    socialInitialServiceId = null
-                                    overlayPage = OverlayPage.SOCIAL_FOLLOW
-                                },
-                                onOpenReferMarketplace = { overlayPage = OverlayPage.MARKETPLACE_WORKER },
-                            )
-                            3 -> if (isAdvMode) {
-                                AdvertiserWalletScreen(
+                                1 -> ContestsScreen(
                                     state = state,
-                                    onRefreshRate = vm::refreshRateNow,
+                                    onOpenFullLeafboard = { overlayPage = OverlayPage.LEAFBOARD },
+                                    onOpenContentContest = { overlayPage = OverlayPage.CONTENT_CONTEST },
                                 )
-                            } else {
-                                WalletScreen(
+                                2 -> GamesScreen(
+                                    state = state,
+                                    initialGameIndex = gamesInitialGame,
+                                    onClearInitialGame = { gamesInitialGame = null },
+                                    onClaimCheckIn = vm::claimDailyCheckIn,
+                                    onAdFinished = vm::markAdFinished,
+                                    onClaimReward = vm::claimGameReward,
+                                    onOpenOfferwall = { overlayPage = OverlayPage.OFFERWALL },
+                                    onOpenSocialLikes = {
+                                        socialInitialServiceId = null
+                                        overlayPage = OverlayPage.SOCIAL_LIKE
+                                    },
+                                    onOpenSocialFollows = {
+                                        socialInitialServiceId = null
+                                        overlayPage = OverlayPage.SOCIAL_FOLLOW
+                                    },
+                                    onOpenReferMarketplace = { overlayPage = OverlayPage.MARKETPLACE_WORKER },
+                                )
+                                3 -> WalletScreen(
                                     state = state,
                                     getSavedAccount = vm::getSavedAccount,
                                     onRefreshRate = vm::refreshRateNow,
                                     onSubmitWithdraw = vm::submitWithdraw,
                                 )
+                                else -> menuContent()
                             }
-                        else -> when (menuSubScreen) {
-                            MenuSubScreen.PROFILE -> {
-                                BackHandler { menuSubScreen = MenuSubScreen.NONE }
-                                androidx.compose.foundation.layout.Column(modifier = Modifier.fillMaxSize()) {
-                                    SubScreenTopBar(
-                                        title = strings.profileTitle,
-                                        onBack = { menuSubScreen = MenuSubScreen.NONE },
-                                        backTag = "profile_back_to_menu",
-                                    )
-                                    Box(modifier = Modifier.weight(1f)) {
-                                        ProfileScreen(
-                                            state = state,
-                                            onSetTheme = vm::setThemeMode,
-                                            onSetLanguage = vm::setLanguage,
-                                            onTogglePush = { enabled ->
-                                                if (enabled) onRequestNotifPermission()
-                                                vm.setPushEnabled(enabled)
-                                            },
-                                            onRecheckSecurity = vm::refreshSecurityCheck,
-                                            onUpdateName = vm::updateDisplayName,
-                                            onApplyReferral = vm::applyReferralCode,
-                                            onSignOut = onSignOut,
-                                        )
-                                    }
-                                }
-                            }
-                            MenuSubScreen.ACTIVITIES -> {
-                                BackHandler { menuSubScreen = MenuSubScreen.NONE }
-                                androidx.compose.foundation.layout.Column(modifier = Modifier.fillMaxSize()) {
-                                    SubScreenTopBar(
-                                        title = if (strings.isBengali) "কার্যক্রম" else "Activities",
-                                        onBack = { menuSubScreen = MenuSubScreen.NONE },
-                                        backTag = "activities_back_to_menu",
-                                    )
-                                    Box(modifier = Modifier.weight(1f)) {
-                                        ActivitiesScreen(state = state)
-                                    }
-                                }
-                            }
-                            MenuSubScreen.SUPPORT -> {
-                                BackHandler { menuSubScreen = MenuSubScreen.NONE }
-                                androidx.compose.foundation.layout.Column(modifier = Modifier.fillMaxSize()) {
-                                    SubScreenTopBar(
-                                        title = strings.supportTitle,
-                                        onBack = { menuSubScreen = MenuSubScreen.NONE },
-                                        backTag = "support_back_to_menu",
-                                    )
-                                    Box(modifier = Modifier.weight(1f)) {
-                                        SupportScreen(
-                                            state = state,
-                                            initialTicketId = deepLinkTicketId,
-                                            onClearInitialTicketId = { deepLinkTicketId = null },
-                                            onRefreshTickets = vm::refreshTickets,
-                                            onCreateTicket = vm::createTicket,
-                                            onOpenTicket = vm::loadTicketMessages,
-                                            onReplyTicket = vm::replyTicket,
-                                            onCloseTicket = vm::closeTicket,
-                                        )
-                                    }
-                                }
-                            }
-                            MenuSubScreen.NONE -> MenuScreen(
-                                state = state,
-                                onOpenProfile = { menuSubScreen = MenuSubScreen.PROFILE },
-                                onOpenActivities = { menuSubScreen = MenuSubScreen.ACTIVITIES },
-                                onOpenNews = { overlayPage = OverlayPage.NEWS },
-                                onOpenContests = { currentTab = 1 },
-                                onOpenSupport = { menuSubScreen = MenuSubScreen.SUPPORT },
-                                onOpenLeaderboard = { overlayPage = OverlayPage.LEAFBOARD },
-                                onOpenWallet = { currentTab = 3 },
-                                onOpenNotifications = { showNotifs = true },
-                                onSetTheme = vm::setThemeMode,
-                                onSetLanguage = vm::setLanguage,
-                                onSetDashboardMode = { mode ->
-                                    vm.setDashboardMode(mode)
-                                    overlayPage = OverlayPage.NONE
-                                    menuSubScreen = MenuSubScreen.NONE
-                                    currentTab = 0
-                                },
-                                onSignOut = onSignOut,
-                            )
-                        }
                         }
                     }
                 }

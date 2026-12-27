@@ -950,11 +950,14 @@ function mpGatewayStatus(env, appCfg = {}) {
     String(env.BINANCE_PAY_SECRET_KEY || "").trim()
   );
   const imgbbConfigured = Boolean(String(env.IMGBB_API_KEY || "").trim());
+  const binancePayId = String(env.BINANCE_PAY_ID || "886757149").trim();
   const coinsPerUsd = Math.max(10, Math.min(100000, Number(appCfg.coinsPerUsd ?? 1000) || 1000));
   const usdToBdtRate = Math.max(10, Math.min(500, Number(appCfg.usdToBdtRate ?? 120) || 120));
   return {
     epsConfigured,
     binanceConfigured,
+    binanceMode: "PERSONAL_ID",
+    binancePayId,
     imgbbConfigured,
     minDepositUsd: MP_MIN_DEPOSIT_USD,
     minBudgetUsd: MP_MIN_BUDGET_USD,
@@ -2943,6 +2946,147 @@ export default {
         return jsonResponse({ ok: true, url: outUrl });
       }
 
+      if (path === "/api/marketplace/deposit/binance-verify") {
+        const bKey = String(env.BINANCE_PAY_API_KEY || "").trim();
+        const bSec = String(env.BINANCE_PAY_SECRET_KEY || "").trim();
+        if (!bKey || !bSec) {
+          return jsonResponse({
+            ok: false,
+            configured: false,
+            error: "Binance Read-Only API keys are not configured on Cloudflare Worker yet.",
+          }, 200);
+        }
+        const rawOrderId = String(body.orderId || "").trim();
+        const expectedUsd = usdRound(Number(body.amountUsd));
+        if (!rawOrderId || rawOrderId.length < 6 || rawOrderId.length > 80 || !/^[A-Za-z0-9_-]+$/.test(rawOrderId)) {
+          return jsonResponse({ error: "Enter a valid Binance Pay Order ID." }, 400);
+        }
+        if (!Number.isFinite(expectedUsd) || expectedUsd < MP_MIN_DEPOSIT_USD || expectedUsd > 5000) {
+          return jsonResponse({ error: `Minimum deposit is $${MP_MIN_DEPOSIT_USD.toFixed(2)} USD.` }, 400);
+        }
+
+        // Strict anti-duplicate check BEFORE hitting Binance API
+        const detOrderDocId = sanitizeDocId(`mpd_bn_${rawOrderId}`, "mpd_bn_");
+        const [existingDet, dupQuery] = await Promise.all([
+          fsGet(cfg, accessToken, `marketplaceDeposits/${detOrderDocId}`),
+          fsQuery(cfg, accessToken, "marketplaceDeposits", [fieldFilterEq("gatewayTxId", rawOrderId)], 2),
+        ]);
+        if (existingDet || dupQuery.some((d) => d.data.status === "VERIFIED")) {
+          return jsonResponse({ error: "This Binance Order ID has already been used." }, 409);
+        }
+
+        // Call Binance Personal Account Read-Only API: GET /sapi/v1/pay/transactions
+        const nowMs = Date.now();
+        const startTimeMs = nowMs - 30 * 86_400_000; // last 30 days
+        const queryString = `limit=100&recvWindow=15000&startTime=${startTimeMs}&timestamp=${nowMs}`;
+        const sig = await hmacSha256Hex(queryString, bSec);
+        const bnRes = await fetch(`https://api.binance.com/sapi/v1/pay/transactions?${queryString}&signature=${sig}`, {
+          method: "GET",
+          headers: {
+            "X-MBX-APIKEY": bKey,
+            Accept: "application/json",
+          },
+        });
+        const bnJson = await bnRes.json().catch(() => ({}));
+        if (!bnRes.ok || (bnJson?.code && bnJson.code !== "000000" && !Array.isArray(bnJson?.data))) {
+          const msg = String(bnJson?.msg || bnJson?.message || `Binance API error (${bnRes.status})`).trim();
+          return jsonResponse({ error: `Binance verification failed: ${msg}` }, 502);
+        }
+
+        const txList = Array.isArray(bnJson?.data) ? bnJson.data : [];
+        const matchedTx = txList.find((tx) => {
+          const oid = String(tx?.orderId || "").trim();
+          const tid = String(tx?.transactionId || "").trim();
+          return oid === rawOrderId || tid === rawOrderId;
+        });
+        if (!matchedTx) {
+          return jsonResponse({ error: "Order ID not found in recent Binance Pay incoming history. Please check the ID and wait a moment." }, 404);
+        }
+
+        const txCurrency = String(matchedTx.currency || matchedTx.asset || "").toUpperCase();
+        const allowedUsdAssets = new Set(["USDT", "USDC", "FDUSD", "BUSD", "TUSD", "DAI"]);
+        if (!allowedUsdAssets.has(txCurrency)) {
+          return jsonResponse({ error: `Unsupported currency (${txCurrency || "unknown"}). Please send USDT.` }, 400);
+        }
+
+        const receivedAmount = Number(matchedTx.amount || 0);
+        if (!Number.isFinite(receivedAmount) || receivedAmount <= 0) {
+          return jsonResponse({ error: "Only incoming payments received by our Binance ID can be verified." }, 400);
+        }
+        if (Math.abs(receivedAmount - expectedUsd) > 0.005) {
+          return jsonResponse({
+            error: `Amount mismatch. You entered $${expectedUsd.toFixed(2)}, but Binance received ${receivedAmount.toFixed(4)} ${txCurrency}.`,
+          }, 400);
+        }
+
+        // Also guard against duplicate by alternate ID (orderId vs transactionId)
+        const canonicalTxId = String(matchedTx.orderId || matchedTx.transactionId || rawOrderId).trim();
+        const altTxId = String(matchedTx.transactionId || "").trim();
+        const canonicalDocId = sanitizeDocId(`mpd_bn_${canonicalTxId}`, "mpd_bn_");
+        if (canonicalDocId !== detOrderDocId) {
+          const existingCanonical = await fsGet(cfg, accessToken, `marketplaceDeposits/${canonicalDocId}`);
+          if (existingCanonical) {
+            return jsonResponse({ error: "This Binance transaction has already been credited." }, 409);
+          }
+        }
+        if (altTxId && altTxId !== rawOrderId) {
+          const dupAlt = await fsQuery(cfg, accessToken, "marketplaceDeposits", [fieldFilterEq("gatewayTxId", altTxId)], 2);
+          if (dupAlt.some((d) => d.data.status === "VERIFIED")) {
+            return jsonResponse({ error: "This Binance transaction has already been credited." }, 409);
+          }
+        }
+
+        const appCfgDoc = await fsGet(cfg, accessToken, "appConfig/public");
+        const gw = mpGatewayStatus(env, appCfgDoc?.data || {});
+        const verifiedUsd = usdRound(receivedAmount);
+        const verifiedBdt = Math.round(verifiedUsd * gw.usdToBdtRate * 100) / 100;
+        const wDoc = await fsGet(cfg, accessToken, `advertiserWallets/${auth.uid}`);
+        const w = wDoc?.data || defaultAdvWallet(auth.uid);
+        const nextAvail = usdRound(Number(w.availableUsd || 0) + verifiedUsd);
+        const nextTotalDep = usdRound(Number(w.totalDepositedUsd || 0) + verifiedUsd);
+        const now = new Date();
+
+        await fsCommit(cfg, accessToken, [
+          fsSetWrite(cfg, `marketplaceDeposits/${canonicalDocId}`, {
+            orderId: canonicalTxId,
+            userId: auth.uid,
+            provider: "BINANCE_PAY",
+            currency: txCurrency,
+            amountUsd: verifiedUsd,
+            amountBdt: verifiedBdt,
+            exchangeRate: gw.usdToBdtRate,
+            status: "VERIFIED",
+            gatewayRef: altTxId,
+            gatewayTxId: canonicalTxId,
+            checkoutUrl: "",
+            verifiedAt: now,
+            createdAt: now,
+            updatedAt: now,
+          }),
+          fsSetWrite(cfg, `advertiserWallets/${auth.uid}`, {
+            ...w,
+            userId: auth.uid,
+            availableUsd: nextAvail,
+            totalDepositedUsd: nextTotalDep,
+            updatedAt: now,
+          }),
+          ledgerWrite(cfg, auth.uid, "DEPOSIT", verifiedUsd, {
+            depositOrderId: canonicalDocId,
+            note: `Verified Binance Pay ${txCurrency} (${canonicalTxId.slice(0, 24)})`,
+            balanceAfterUsd: nextAvail,
+          }, now),
+        ]);
+
+        return jsonResponse({
+          ok: true,
+          orderId: canonicalTxId,
+          currency: txCurrency,
+          amountUsd: verifiedUsd,
+          amountBdt: verifiedBdt,
+          availableUsd: nextAvail,
+        });
+      }
+
       if (path === "/api/marketplace/deposit/init") {
         const appCfgDoc = await fsGet(cfg, accessToken, "appConfig/public");
         const gw = mpGatewayStatus(env, appCfgDoc?.data || {});
@@ -3147,8 +3291,30 @@ export default {
         const budgetUsd = usdRound(rewardUsd * totalSlots);
         const dailyLimit = Math.max(0, Math.floor(Number(body.dailyLimit || 0)));
         const durationDays = Math.max(0, Math.min(365, Math.floor(Number(body.durationDays || 0))));
-        const allowedCountries = String(body.allowedCountries || "ALL").trim().slice(0, 120) || "ALL";
-        const allowedDevices = String(body.allowedDevices || "ALL").trim().slice(0, 80) || "ALL";
+        const rawCountryMode = String(body.countryMode || "ALL").toUpperCase();
+        const countryMode = ["ALL", "INCLUDE", "EXCLUDE"].includes(rawCountryMode) ? rawCountryMode : "ALL";
+        const countries = countryMode === "ALL"
+          ? []
+          : (Array.isArray(body.countries)
+              ? [...new Set(body.countries.map((c) => String(c || "").trim().toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c)))].slice(0, 40)
+              : []);
+        if (countryMode !== "ALL" && countries.length === 0) {
+          return jsonResponse({ error: "Select at least one country or choose All Countries." }, 400);
+        }
+        const allowedCountries = countryMode === "ALL"
+          ? "ALL"
+          : (countryMode === "INCLUDE" ? `ONLY: ${countries.join(", ")}` : `EXCEPT: ${countries.join(", ")}`);
+
+        const allowedDeviceSet = new Set(["ANDROID", "IOS", "DESKTOP"]);
+        const rawDevices = Array.isArray(body.devices)
+          ? [...new Set(body.devices.map((d) => String(d || "").trim().toUpperCase()).filter((d) => allowedDeviceSet.has(d)))]
+          : [];
+        const fallbackDev = String(body.allowedDevices || "ALL").trim().toUpperCase();
+        const devices = rawDevices.length > 0 && rawDevices.length < 3
+          ? rawDevices
+          : (allowedDeviceSet.has(fallbackDev) ? [fallbackDev] : ["ALL"]);
+        const allowedDevices = devices.includes("ALL") ? "ALL" : devices.join(", ");
+
         const allowRepeat = Boolean(body.allowRepeat);
         const allowRecheck = body.allowRecheck !== false;
         const proofType = ["TEXT", "SINGLE_IMAGE", "MULTI_IMAGE"].includes(String(body.proofType || "").toUpperCase())
@@ -3211,7 +3377,10 @@ export default {
             dailyLimit,
             todayDate: todayUtcIso(now),
             todayCount: 0,
+            countryMode,
+            countries,
             allowedCountries,
+            devices,
             allowedDevices,
             allowRepeat,
             allowRecheck,
