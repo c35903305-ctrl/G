@@ -774,8 +774,10 @@ function parseActiveOrderFromAccount(acct, nowMs = Date.now()) {
     orderId: String(acct.activeOrderId),
     url: String(acct.activeOrderUrl || ""),
     targetKind: String(acct.activeOrderTargetKind || detectInstagramTargetKind(acct.activeOrderUrl)),
+    action: String(acct.activeOrderAction || ""),
     serviceId: String(acct.activeServiceId || ""),
     serviceType: String(acct.activeServiceType || "LIKE"),
+    requestedType: String(acct.activeRequestedType || ""),
     rate: Number(acct.activeOrderRate || 0),
     rewardLeaves: Math.max(1, Number(acct.activeOrderRewardLeaves || 1)),
     status,
@@ -801,8 +803,11 @@ function emptyActiveOrderFields() {
   return {
     activeOrderId: "",
     activeOrderUrl: "",
+    activeOrderTargetKind: "",
+    activeOrderAction: "",
     activeServiceId: "",
     activeServiceType: "",
+    activeRequestedType: "",
     activeOrderRate: 0,
     activeOrderRewardLeaves: 0,
     activeOrderStatus: "",
@@ -810,6 +815,60 @@ function emptyActiveOrderFields() {
     activeOrderExpiresAtMs: 0,
     activeOrderRetryAtMs: 0,
   };
+}
+
+function redactSecretsDeep(value, depth = 0) {
+  if (depth > 6 || value === null || value === undefined) return value;
+  if (typeof value === "string") {
+    return value.replace(/prsa_[a-z0-9_-]+/gi, "[REDACTED]");
+  }
+  if (Array.isArray(value)) {
+    return value.slice(0, 50).map((item) => redactSecretsDeep(item, depth + 1));
+  }
+  if (typeof value === "object") {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (/api_?token|secret|password|authorization/i.test(k)) {
+        out[k] = "[REDACTED]";
+      } else {
+        out[k] = redactSecretsDeep(v, depth + 1);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
+function extractServiceAvailableCount(svc) {
+  const sources = [svc, svc?.stats, svc?.meta, svc?.queue_info].filter((o) => o && typeof o === "object");
+  const keys = [
+    "available",
+    "orders_available",
+    "available_orders",
+    "open_orders",
+    "active_orders",
+    "orders_count",
+    "orders",
+    "count",
+    "waiting",
+    "remaining",
+    "free",
+    "tasks",
+    "queue",
+    "volume",
+    "qty",
+    "quantity",
+  ];
+  for (const src of sources) {
+    for (const key of keys) {
+      const val = src[key];
+      if (val !== undefined && val !== null && val !== "" && !Array.isArray(val) && typeof val !== "object") {
+        const num = Number(val);
+        if (Number.isFinite(num) && num >= 0) return Math.floor(num);
+      }
+    }
+  }
+  return 0;
 }
 
 export default {
@@ -822,8 +881,13 @@ export default {
     const path = url.pathname.replace(/\/+$/, "") || "/";
     const cfg = getEnvConfig(env);
 
-    if (request.method === "GET" && (path === "/" || path === "/health")) {
+    if (request.method === "GET" && path === "/health") {
       return jsonResponse({ ok: true, service: "coinmint-backend", time: new Date().toISOString() });
+    }
+
+    if (request.method === "GET" && path === "/") {
+      const landingUrl = String(env.LANDING_PAGE_URL || "https://c35903305-ctrl.github.io/leafrewards/").trim();
+      return Response.redirect(landingUrl, 302);
     }
 
     // Public S2S Postback from Offerwall.me (accepts GET & POST, verified by MD5 signature)
@@ -1615,7 +1679,7 @@ export default {
         if (prServicesMemCache.services && nowMs - prServicesMemCache.ts < PR_SOCIAL_SERVICES_CACHE_MS) {
           rawList = prServicesMemCache.services;
         } else {
-          const cacheKey = new Request("https://internal.leafrewards.local/pr-social-services-v2");
+          const cacheKey = new Request("https://internal.leafrewards.local/pr-social-services-v3");
           const cfCache = typeof caches !== "undefined" ? caches.default : null;
           if (cfCache) {
             const cachedResp = await cfCache.match(cacheKey).catch(() => null);
@@ -1665,25 +1729,14 @@ export default {
           const sid = String(svc.service_id ?? svc.id ?? "").trim();
           if (!sid) continue;
           const rate = Number(svc.reward ?? svc.rate ?? svc.price ?? svc.pay_rate ?? 0) || 0;
-          const available = Number(
-            svc.available ??
-            svc.orders_count ??
-            svc.orders ??
-            svc.count ??
-            svc.waiting ??
-            svc.remaining ??
-            svc.free ??
-            svc.tasks ??
-            svc.queue ??
-            0
-          ) || 0;
+          const available = extractServiceAvailableCount(svc);
           const delaySec = Number(svc.delay ?? 0) || 0;
           const holdDays = Number(svc.hold_days ?? 0) || 0;
           igServices.push({
             serviceId: sid,
             name: String(svc.name || svc.title || `Instagram ${kind === "LIKE" ? "Like" : "Follow"}`),
             serviceType: kind,
-            action: String(svc.action || kind.toLowerCase()),
+            action: String(svc.action || svc.type || kind.toLowerCase()),
             description: String(svc.description || ""),
             rate,
             rewardLeaves: Math.max(1, Math.round(rate * multiplier)),
@@ -1939,8 +1992,10 @@ export default {
           activeOrderId: orderId,
           activeOrderUrl: orderUrl,
           activeOrderTargetKind: targetKind,
+          activeOrderAction: resolvedAction || (usedExamPost ? "exam_like" : requestedType.toLowerCase()),
           activeServiceId: String(orderPayload.service_id ?? requestedServiceId ?? (usedExamPost ? "exam" : "")),
           activeServiceType: resolvedServiceType,
+          activeRequestedType: requestedType,
           activeOrderRate: rate,
           activeOrderRewardLeaves: rewardLeaves,
           activeOrderStatus: isExam ? "EXAM" : "ASSIGNED",
@@ -2263,13 +2318,14 @@ export default {
           return jsonResponse({ ok: true, account: buildSocialAccountResponse(acct, nowMs) });
         }
         const reason = String(body.reason || "ignore").toLowerCase() === "cancel" ? "cancel" : "ignore";
+        let prSkipResponse = null;
         if (apiToken && String(acct.activeServiceType) !== "EXAM_POST") {
-          await prSocialRequest(apiToken, "GET", reason === "cancel" ? "/cancel" : "/ignore", {
+          prSkipResponse = await prSocialRequest(apiToken, "GET", reason === "cancel" ? "/cancel" : "/ignore", {
             query: {
               order_id: acct.activeOrderId,
               account_identity: acct.igUsername,
             },
-          }).catch(() => {});
+          }).catch((e) => ({ error: e?.message || "skip_request_failed" }));
         }
         const cleared = { ...emptyActiveOrderFields(), lastError: "", updatedAt: now };
         await fsCommit(cfg, accessToken, [
@@ -2277,8 +2333,46 @@ export default {
         ]);
         return jsonResponse({
           ok: true,
+          prError: prSkipResponse?.error ? String(prSkipResponse.error) : "",
           account: buildSocialAccountResponse({ ...acct, ...cleared }, nowMs),
         });
+      }
+
+      // 15) Owner-only PR.Social Diagnostics (inspect live redacted JSON responses)
+      if (path === "/api/social/debug") {
+        if (!isOwner) return jsonResponse({ error: "Owner only" }, 403);
+        const apiToken = String(env.PR_SOCIAL_API_TOKEN || "").trim();
+        if (!apiToken) {
+          return jsonResponse({ error: "PR_SOCIAL_API_TOKEN is missing on Cloudflare Worker." }, 503);
+        }
+        const acctDoc = await fsGet(cfg, accessToken, `socialAccounts/${auth.uid}`);
+        const acct = acctDoc?.data || null;
+        const rawServices = await prSocialRequest(apiToken, "GET", "/services");
+        const servicesList = Array.isArray(rawServices)
+          ? rawServices
+          : (Array.isArray(rawServices?.response)
+              ? rawServices.response
+              : (Array.isArray(rawServices?.services) ? rawServices.services : (Array.isArray(rawServices?.data) ? rawServices.data : [])));
+        const igRaw = servicesList.filter((s) => {
+          const h = JSON.stringify(s || {}).toLowerCase();
+          return h.includes("instagram") || classifyInstagramService(s) !== null;
+        });
+        let confirmRaw = null;
+        if (acct?.igUsername) {
+          confirmRaw = await prSocialRequest(apiToken, "GET", "/accounts/confirm", {
+            query: { platform: "instagram", usernames: acct.igUsername },
+          }).catch((e) => ({ error: e?.message || "confirm_failed" }));
+        }
+        return jsonResponse(redactSecretsDeep({
+          ok: true,
+          workerVersion: "v3",
+          servicesHttpStatus: rawServices?._httpStatus || 200,
+          servicesTopKeys: rawServices && typeof rawServices === "object" && !Array.isArray(rawServices) ? Object.keys(rawServices) : ["<array>"],
+          totalServicesCount: servicesList.length,
+          instagramServicesRaw: igRaw.slice(0, 20),
+          activeOrderSaved: parseActiveOrderFromAccount(acct, Date.now()),
+          confirmRaw,
+        }));
       }
 
       return jsonResponse({ error: "Not found" }, 404);

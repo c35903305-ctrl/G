@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
@@ -133,7 +134,8 @@ fun GamesScreen(
     onAdFinished: (TaskType) -> Unit,
     onClaimReward: (TaskType, Long) -> Unit,
     onOpenOfferwall: () -> Unit = {},
-    onOpenSocial: () -> Unit = {},
+    onOpenSocialLikes: () -> Unit = {},
+    onOpenSocialFollows: () -> Unit = {},
 ) {
     val strings = LocalStrings.current
     val cfg = state.config
@@ -304,20 +306,53 @@ fun GamesScreen(
             }
 
             if (cfg.socialEnabled) {
-                EarnSectionGraphicCard(
-                    title = if (strings.isBengali) "সোশ্যাল (Instagram)" else "Social (Instagram)",
-                    description = if (strings.isBengali) "লাইক ও ফলো করে পাতা আয় করুন — যাচাইয়ে অটো ক্রেডিট" else "Earn leaves with Instagram likes & follows",
-                    badgeText = if (strings.isBengali) "শুধু Instagram" else "Instagram Only",
-                    actionText = if (strings.isBengali) "টাস্ক দেখুন" else "Open",
-                    icon = Icons.Filled.Favorite,
-                    drawableRes = R.drawable.img_earn_social_bg,
-                    baseColor = Color(0xFF281227),
-                    scrimColors = listOf(Color(0xF01D0F1E), Color(0xCD1D1723), Color(0x321D0F1E)),
-                    accentColor = Color(0xFFFFCEE6),
-                    accentPillBg = Color(0xD9491B3D),
-                    onClick = onOpenSocial,
-                    testTag = "earn_card_social",
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EarnSectionGraphicCard(
+                        title = if (strings.isBengali) "সোশ্যাল (Instagram)" else "Social (Instagram)",
+                        description = if (strings.isBengali) "লাইক ও ফলো আলাদা পেজে — স্পট ও রিওয়ার্ড দেখে নিন" else "Separate Like & Follow task pages with live spots",
+                        badgeText = if (strings.isBengali) "শুধু Instagram" else "Instagram Only",
+                        actionText = if (strings.isBengali) "লাইক খুলুন" else "Likes",
+                        icon = Icons.Filled.Favorite,
+                        drawableRes = R.drawable.img_earn_social_bg,
+                        baseColor = Color(0xFF281227),
+                        scrimColors = listOf(Color(0xF01D0F1E), Color(0xCD1D1723), Color(0x321D0F1E)),
+                        accentColor = Color(0xFFFFCEE6),
+                        accentPillBg = Color(0xD9491B3D),
+                        onClick = onOpenSocialLikes,
+                        testTag = "earn_card_social",
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Button(
+                            onClick = onOpenSocialLikes,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = SocialRoseColor),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("earn_social_likes_btn"),
+                        ) {
+                            Icon(Icons.Filled.Favorite, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (strings.isBengali) "লাইক টাস্ক" else "Like Tasks", fontWeight = FontWeight.Bold)
+                        }
+                        Button(
+                            onClick = onOpenSocialFollows,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = ElectricEmerald),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("earn_social_follows_btn"),
+                        ) {
+                            Icon(Icons.Filled.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (strings.isBengali) "ফলো টাস্ক" else "Follow Tasks", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
             }
 
             if (cfg.offerwallEnabled) {

@@ -99,6 +99,7 @@ import com.example.ui.screens.NewsScreen
 import com.example.ui.screens.OfferwallScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.SocialScreen
+import com.example.ui.screens.SocialTaskPage
 import com.example.ui.screens.SupportScreen
 import com.example.ui.screens.WalletScreen
 import com.example.ui.theme.CoinMintTheme
@@ -313,7 +314,7 @@ private fun CoinMintRoot(
 }
 
 private enum class MenuSubScreen { NONE, PROFILE, SUPPORT, ACTIVITIES }
-private enum class OverlayPage { NONE, NEWS, LEAFBOARD, CONTENT_CONTEST, OFFERWALL, SOCIAL }
+private enum class OverlayPage { NONE, NEWS, LEAFBOARD, CONTENT_CONTEST, OFFERWALL, SOCIAL_LIKE, SOCIAL_FOLLOW }
 
 private fun resolveNotificationRoute(
     targetScreen: String,
@@ -540,8 +541,27 @@ private fun UserAppShell(
                         OverlayPage.OFFERWALL -> OfferwallScreen(
                             onBack = { overlayPage = OverlayPage.NONE },
                         )
-                        OverlayPage.SOCIAL -> SocialScreen(
+                        OverlayPage.SOCIAL_LIKE -> SocialScreen(
+                            pageMode = SocialTaskPage.LIKE,
                             initialServiceId = socialInitialServiceId,
+                            isOwner = Firebase.auth.currentUser?.email.equals(com.example.core.AppConstants.OWNER_EMAIL, ignoreCase = true),
+                            onSwitchPage = { target ->
+                                socialInitialServiceId = null
+                                overlayPage = if (target == SocialTaskPage.FOLLOW) OverlayPage.SOCIAL_FOLLOW else OverlayPage.SOCIAL_LIKE
+                            },
+                            onBack = {
+                                socialInitialServiceId = null
+                                overlayPage = OverlayPage.NONE
+                            },
+                        )
+                        OverlayPage.SOCIAL_FOLLOW -> SocialScreen(
+                            pageMode = SocialTaskPage.FOLLOW,
+                            initialServiceId = socialInitialServiceId,
+                            isOwner = Firebase.auth.currentUser?.email.equals(com.example.core.AppConstants.OWNER_EMAIL, ignoreCase = true),
+                            onSwitchPage = { target ->
+                                socialInitialServiceId = null
+                                overlayPage = if (target == SocialTaskPage.LIKE) OverlayPage.SOCIAL_LIKE else OverlayPage.SOCIAL_FOLLOW
+                            },
                             onBack = {
                                 socialInitialServiceId = null
                                 overlayPage = OverlayPage.NONE
@@ -563,9 +583,9 @@ private fun UserAppShell(
                                 },
                                 onNavigateToEarn = { currentTab = 2 },
                                 onNavigateToWithdraw = { currentTab = 3 },
-                                onOpenSocial = { serviceId ->
+                                onOpenSocialPage = { page, serviceId ->
                                     socialInitialServiceId = serviceId
-                                    overlayPage = OverlayPage.SOCIAL
+                                    overlayPage = if (page == SocialTaskPage.FOLLOW) OverlayPage.SOCIAL_FOLLOW else OverlayPage.SOCIAL_LIKE
                                 },
                             )
                             1 -> ContestsScreen(
@@ -581,7 +601,14 @@ private fun UserAppShell(
                                 onAdFinished = vm::markAdFinished,
                                 onClaimReward = vm::claimGameReward,
                                 onOpenOfferwall = { overlayPage = OverlayPage.OFFERWALL },
-                                onOpenSocial = { overlayPage = OverlayPage.SOCIAL },
+                                onOpenSocialLikes = {
+                                    socialInitialServiceId = null
+                                    overlayPage = OverlayPage.SOCIAL_LIKE
+                                },
+                                onOpenSocialFollows = {
+                                    socialInitialServiceId = null
+                                    overlayPage = OverlayPage.SOCIAL_FOLLOW
+                                },
                             )
                             3 -> WalletScreen(
                                 state = state,

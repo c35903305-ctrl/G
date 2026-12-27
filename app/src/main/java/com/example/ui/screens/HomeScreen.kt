@@ -96,7 +96,7 @@ fun HomeScreen(
     onOpenProfile: () -> Unit,
     onNavigateToEarn: () -> Unit,
     onNavigateToWithdraw: () -> Unit,
-    onOpenSocial: (String?) -> Unit = {},
+    onOpenSocialPage: (SocialTaskPage, String?) -> Unit = { _, _ -> },
 ) {
     val strings = LocalStrings.current
     if (state.isLoadingProfile && state.user == null) {
@@ -480,7 +480,7 @@ fun HomeScreen(
             item(key = "home_social_tasks_preview") {
                 HomeSocialTasksSection(
                     enabled = cfg.socialEnabled,
-                    onOpenSocial = onOpenSocial,
+                    onOpenSocialPage = onOpenSocialPage,
                 )
             }
         }

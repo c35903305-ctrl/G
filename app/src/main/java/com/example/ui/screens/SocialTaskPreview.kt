@@ -49,6 +49,8 @@ import com.example.ui.theme.RoseError
 import org.json.JSONObject
 import java.util.Locale
 
+enum class SocialTaskPage { LIKE, FOLLOW }
+
 internal val SocialRoseColor = Color(0xFFE0569C)
 
 internal data class SocialServiceItem(
@@ -97,7 +99,7 @@ internal fun parseSocialServicesJson(json: JSONObject): List<SocialServiceItem> 
 @Composable
 fun HomeSocialTasksSection(
     enabled: Boolean,
-    onOpenSocial: (String?) -> Unit,
+    onOpenSocialPage: (SocialTaskPage, String?) -> Unit,
 ) {
     if (!enabled) return
     val strings = LocalStrings.current
@@ -128,6 +130,11 @@ fun HomeSocialTasksSection(
         isLoading = false
     }
 
+    val likeServices = remember(services) { services.filter { it.serviceType == "LIKE" } }
+    val followServices = remember(services) { services.filter { it.serviceType == "FOLLOW" } }
+    val likeSpots = remember(likeServices) { likeServices.sumOf { it.available } }
+    val followSpots = remember(followServices) { followServices.sumOf { it.available } }
+
     val previewList = remember(services) {
         services
             .sortedWith(compareByDescending<SocialServiceItem> { it.available > 0L }.thenByDescending { it.available })
@@ -153,7 +160,7 @@ fun HomeSocialTasksSection(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = if (isBn) "খালি স্পট ও রিওয়ার্ড দেখে পছন্দমতো নিন" else "Pick a task by live spots & reward",
+                    text = if (isBn) "লাইক বা ফলো আলাদা পেজে গিয়ে টাস্ক নিন" else "Open Like or Follow page to browse tasks",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -161,7 +168,7 @@ fun HomeSocialTasksSection(
                 )
             }
             TextButton(
-                onClick = { onOpenSocial(null) },
+                onClick = { onOpenSocialPage(SocialTaskPage.LIKE, null) },
                 modifier = Modifier.testTag("home_social_see_all_btn"),
             ) {
                 Text(
@@ -178,9 +185,42 @@ fun HomeSocialTasksSection(
             }
         }
 
+        // Dedicated entry cards for Like Tasks page & Follow Tasks page
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            SocialEntrySplitCard(
+                modifier = Modifier.weight(1f),
+                title = if (isBn) "লাইক টাস্ক" else "Like Tasks",
+                subtitle = if (isLoading) {
+                    if (isBn) "লোড হচ্ছে..." else "Loading..."
+                } else {
+                    if (isBn) "${likeServices.size}টি • $likeSpots স্পট" else "${likeServices.size} • $likeSpots spots"
+                },
+                accent = SocialRoseColor,
+                icon = Icons.Filled.Favorite,
+                testTag = "home_open_social_likes_btn",
+                onClick = { onOpenSocialPage(SocialTaskPage.LIKE, null) },
+            )
+            SocialEntrySplitCard(
+                modifier = Modifier.weight(1f),
+                title = if (isBn) "ফলো টাস্ক" else "Follow Tasks",
+                subtitle = if (isLoading) {
+                    if (isBn) "লোড হচ্ছে..." else "Loading..."
+                } else {
+                    if (isBn) "${followServices.size}টি • $followSpots স্পট" else "${followServices.size} • $followSpots spots"
+                },
+                accent = ElectricEmerald,
+                icon = Icons.Filled.PersonAdd,
+                testTag = "home_open_social_follows_btn",
+                onClick = { onOpenSocialPage(SocialTaskPage.FOLLOW, null) },
+            )
+        }
+
         when {
             isLoading -> {
-                GlassCard(elevation = 4.dp, contentPadding = PaddingValues(16.dp)) {
+                GlassCard(elevation = 4.dp, contentPadding = PaddingValues(14.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -205,19 +245,19 @@ fun HomeSocialTasksSection(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onOpenSocial(null) }
+                            .clickable { onOpenSocialPage(SocialTaskPage.LIKE, null) }
                             .testTag("home_social_empty_card"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (isBn) "Instagram লাইক ও ফলো টাস্ক খুলুন" else "Open Instagram Likes & Follows",
+                                text = if (isBn) "লাইভ Instagram টাস্ক চেক করুন" else "Check live Instagram tasks",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                             )
                             Text(
-                                text = if (isBn) "এখন কোনো লাইভ স্পট পাওয়া যায়নি — রিফ্রেশ করতে ট্যাপ করুন" else "Tap to check live available spots",
+                                text = if (isBn) "রিফ্রেশ করে খালি স্পট ও রিওয়ার্ড দেখুন" else "Tap to refresh available spots & rewards",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -230,6 +270,7 @@ fun HomeSocialTasksSection(
                 previewList.forEach { svc ->
                     val isLike = svc.serviceType == "LIKE"
                     val accent = if (isLike) SocialRoseColor else ElectricEmerald
+                    val targetPage = if (isLike) SocialTaskPage.LIKE else SocialTaskPage.FOLLOW
                     GlassCard(
                         accentBorder = accent.copy(alpha = 0.5f),
                         elevation = 4.dp,
@@ -238,7 +279,7 @@ fun HomeSocialTasksSection(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onOpenSocial(svc.serviceId) }
+                                .clickable { onOpenSocialPage(targetPage, svc.serviceId) }
                                 .testTag("home_social_task_${svc.serviceId}"),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -298,6 +339,60 @@ fun HomeSocialTasksSection(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SocialEntrySplitCard(
+    modifier: Modifier = Modifier,
+    title: String,
+    subtitle: String,
+    accent: Color,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    testTag: String,
+    onClick: () -> Unit,
+) {
+    GlassCard(
+        modifier = modifier,
+        accentBorder = accent.copy(alpha = 0.65f),
+        elevation = 5.dp,
+        contentPadding = PaddingValues(12.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .testTag(testTag),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(accent.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(imageVector = icon, contentDescription = title, tint = accent, modifier = Modifier.size(20.dp))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = accent,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
