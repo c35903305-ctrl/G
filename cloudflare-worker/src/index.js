@@ -591,30 +591,60 @@ function remainingPrCooldownSec(nowMs = Date.now(), acct = null) {
   return Math.max(0, Math.min(300, Math.max(globalLeft, acctLeft)));
 }
 
+function normalizeTaskUrl(raw) {
+  let u = String(raw || "").trim();
+  if (!u) return "";
+  if (u.startsWith("https://") || u.startsWith("http://")) return u;
+  if (/^(www\.)?instagram\.com\//i.test(u)) return `https://${u}`;
+  return "";
+}
+
 function extractConfirmTask(payload) {
-  if (!payload || typeof payload !== "object") return { url: "", orderId: "", state: "" };
-  const state = String(payload.state ?? payload.status ?? payload.result ?? "").toLowerCase();
+  if (!payload || typeof payload !== "object") {
+    return { url: "", orderId: "", state: "", retryAfter: 0, untilMs: 0 };
+  }
+  const confirmObj = payload.confirm && typeof payload.confirm === "object" ? payload.confirm : null;
   const candidates = [
+    confirmObj,
     payload,
     payload.like_task,
     payload.post,
     payload.task,
     payload.order,
     payload.data,
+    confirmObj?.like_task,
+    confirmObj?.post,
   ].filter((obj) => obj && typeof obj === "object");
+
+  let state = "";
   let url = "";
   let orderId = "";
+  let retryAfter = 0;
+  let untilMs = 0;
+
   for (const obj of candidates) {
+    if (!state) {
+      const s = String(obj.state ?? obj.status ?? obj.result ?? "").trim().toLowerCase();
+      if (s && s !== "ok" && s !== "error") state = s;
+    }
     if (!url) {
-      const u = String(obj.url ?? obj.post_url ?? obj.link ?? "").trim();
-      if (u.startsWith("https://") || u.startsWith("http://")) url = u;
+      const u = normalizeTaskUrl(obj.post_url ?? obj.url ?? obj.link ?? obj.target_url ?? obj.target ?? "");
+      if (u) url = u;
     }
     if (!orderId) {
-      const id = String(obj.order_id ?? obj.post_id ?? obj.id ?? "").trim();
+      const id = String(obj.order_id ?? obj.post_id ?? obj.task_id ?? obj.id ?? "").trim();
       if (id) orderId = id;
     }
+    if (!retryAfter) {
+      const r = Number(obj.retry_after || 0);
+      if (r > 0) retryAfter = Math.max(15, Math.min(300, Math.round(r)));
+    }
+    if (!untilMs && obj.until) {
+      const parsed = Date.parse(String(obj.until));
+      if (!Number.isNaN(parsed) && parsed > Date.now()) untilMs = parsed;
+    }
   }
-  return { url, orderId, state };
+  return { url, orderId, state, retryAfter, untilMs };
 }
 
 async function prSocialRequest(apiToken, method, endpoint, { query = {}, body = null } = {}) {
@@ -1627,6 +1657,7 @@ export default {
 
         let prOrder = null;
         let usedExamPost = false;
+        let confirmUntilMs = 0;
 
         // When starting the first-like exam, call ONLY /accounts/confirm?post=1 first to avoid double-hitting PR.Social!
         if (preferExamPost) {
@@ -1638,7 +1669,7 @@ export default {
             },
           });
           const parsedConfirm = extractConfirmTask(examRes);
-          if (!examRes.error && parsedConfirm.state === "confirmed") {
+          if (parsedConfirm.state === "confirmed") {
             const promoted = {
               ...emptyActiveOrderFields(),
               status: "CONFIRMED",
@@ -1655,13 +1686,29 @@ export default {
               account: buildSocialAccountResponse({ ...acct, ...promoted }, nowMs),
             });
           }
-          if (!examRes.error && parsedConfirm.url) {
+          if (parsedConfirm.url) {
             prOrder = {
               order_id: parsedConfirm.orderId || `exam_${nowMs}`,
               url: parsedConfirm.url,
               rate: 0,
             };
             usedExamPost = true;
+            confirmUntilMs = parsedConfirm.untilMs || 0;
+          } else if (parsedConfirm.state === "checking") {
+            const retrySec = parsedConfirm.retryAfter || 30;
+            const patch = {
+              lastError: `Your confirmation like is being verified. Please retry in ${retrySec}s.`,
+              nextRetryAtMs: nowMs + retrySec * 1000,
+              updatedAt: new Date(nowMs),
+            };
+            await fsCommit(cfg, accessToken, [
+              fsUpdateWrite(cfg, `socialAccounts/${auth.uid}`, patch),
+            ]).catch(() => {});
+            return jsonResponse({
+              error: patch.lastError,
+              code: "account_check_pending",
+              retryAfter: retrySec,
+            }, 200);
           } else {
             prOrder = examRes;
           }
@@ -1682,15 +1729,32 @@ export default {
         const shouldTryRegularOrder = (
           !usedExamPost &&
           requestedServiceId &&
-          (!prOrder || (prOrder.error && !stopFallbackErrors.has(String(prOrder.error).toLowerCase())))
+          (!prOrder || !prOrder.error || !stopFallbackErrors.has(String(prOrder.error).toLowerCase()))
         );
         if (shouldTryRegularOrder) {
-          prOrder = await prSocialRequest(apiToken, "GET", "/getOrder", {
+          const regRes = await prSocialRequest(apiToken, "GET", "/getOrder", {
             query: {
               service_id: requestedServiceId,
               account_identity: acct.igUsername,
             },
           });
+          // Handle PR.Social returning account_not_confirmed with nested confirm.post_url on /getOrder
+          if (regRes && String(regRes.error || "").toLowerCase() === "account_not_confirmed") {
+            const regConfirm = extractConfirmTask(regRes);
+            if (regConfirm.url) {
+              prOrder = {
+                order_id: regConfirm.orderId || `exam_${nowMs}`,
+                url: regConfirm.url,
+                rate: 0,
+              };
+              usedExamPost = true;
+              confirmUntilMs = regConfirm.untilMs || 0;
+            } else {
+              prOrder = regRes;
+            }
+          } else if (regRes && (!regRes.error || !prOrder || !prOrder.error)) {
+            prOrder = regRes;
+          }
         }
 
         if (!prOrder || prOrder.error) {
@@ -1699,8 +1763,11 @@ export default {
           const nextAcctStatus = code === "account_check_failed"
             ? "FAILED"
             : (code === "account_check_pending" ? "PENDING" : acct.status);
+          const friendlyMsg = code === "account_not_confirmed"
+            ? "No confirmation post is available right now. Please retry in a moment."
+            : friendlyPrSocialError(code, retryAfter);
           const patch = {
-            lastError: friendlyPrSocialError(code, retryAfter),
+            lastError: friendlyMsg,
             updatedAt: new Date(nowMs),
           };
           if (nextAcctStatus !== acct.status) {
@@ -1713,21 +1780,29 @@ export default {
             fsUpdateWrite(cfg, `socialAccounts/${auth.uid}`, patch),
           ]).catch(() => {});
           return jsonResponse({
-            error: friendlyPrSocialError(code, retryAfter),
+            error: friendlyMsg,
             code,
             retryAfter,
           }, 200);
         }
 
-        const orderId = String(prOrder.order_id ?? prOrder.id ?? (usedExamPost ? `exam_${nowMs}` : "")).trim();
-        const orderUrl = String(prOrder.url ?? prOrder.post_url ?? prOrder.link ?? "").trim();
-        if (!orderId || !orderUrl || (!orderUrl.startsWith("https://") && !orderUrl.startsWith("http://"))) {
-          return jsonResponse({ error: "Received an invalid task link from PR.Social. Please retry." }, 200);
+        const parsedAny = extractConfirmTask(prOrder);
+        const orderId = String(prOrder.order_id ?? prOrder.id ?? parsedAny.orderId ?? (usedExamPost ? `exam_${nowMs}` : "")).trim();
+        const orderUrl = normalizeTaskUrl(prOrder.url ?? prOrder.post_url ?? prOrder.link ?? parsedAny.url ?? "");
+        if (!orderId || !orderUrl) {
+          const keys = Object.keys(prOrder || {}).slice(0, 10).join(",");
+          const confirmKeys = prOrder?.confirm && typeof prOrder.confirm === "object"
+            ? Object.keys(prOrder.confirm).slice(0, 10).join(",")
+            : "";
+          const suffix = confirmKeys ? ` [keys=${keys}; confirm=${confirmKeys}]` : (keys ? ` [keys=${keys}]` : "");
+          return jsonResponse({
+            error: `Received an invalid task link from PR.Social. Please retry.${suffix}`,
+          }, 200);
         }
 
         const rate = Number(prOrder.rate ?? prOrder.price ?? body.estimatedRate ?? 0) || 0;
         const rewardLeaves = usedExamPost ? 0 : Math.max(1, Math.round(rate * multiplier));
-        const expiresAtMs = nowMs + 600_000; // PR.Social 10-minute assignment lock
+        const expiresAtMs = confirmUntilMs > nowMs ? confirmUntilMs : (nowMs + 600_000); // PR.Social 10-minute assignment lock
         const nextFields = {
           activeOrderId: orderId,
           activeOrderUrl: orderUrl,
@@ -1809,16 +1884,31 @@ export default {
             });
 
         const errCode = String(prCheck?.error || "").toLowerCase();
-        const statusStr = String(prCheck?.status || prCheck?.state || prCheck?.result || "").toLowerCase();
-        const retrySec = Math.max(15, Math.min(300, Number(prCheck?.retry_after || 20) || 20));
+        const parsedCheckConfirm = isExamPost ? extractConfirmTask(prCheck) : null;
+        const statusStr = String(
+          (parsedCheckConfirm && parsedCheckConfirm.state) ||
+          prCheck?.status ||
+          prCheck?.state ||
+          prCheck?.result ||
+          ""
+        ).toLowerCase();
+        const retrySec = Math.max(
+          15,
+          Math.min(300, Number(parsedCheckConfirm?.retryAfter || prCheck?.retry_after || 20) || 20),
+        );
 
         // 1) Still verifying (on_check / checking / waiting / pending, or exam state="none") -> ZERO credit yet!
+        const isConfirmWaiting = isExamPost && (
+          statusStr === "checking" ||
+          statusStr === "waiting" ||
+          statusStr === "none"
+        );
         const isPending = (
           statusStr === "on_check" ||
           statusStr === "checking" ||
           statusStr === "pending" ||
           statusStr === "waiting" ||
-          (isExamPost && statusStr === "none" && !errCode) ||
+          (isConfirmWaiting && (!errCode || errCode === "account_not_confirmed")) ||
           errCode === "account_check_pending" ||
           errCode === "flood" ||
           errCode === "busy" ||
@@ -1844,7 +1934,7 @@ export default {
         }
 
         // 2) Failed / closed / unseen -> close task with ZERO credit
-        const isFailed = Boolean(errCode) || (
+        const isFailed = (Boolean(errCode) && !(isExamPost && statusStr === "confirmed")) || (
           statusStr === "failed" ||
           statusStr === "rejected" ||
           statusStr === "unpaid" ||
