@@ -235,6 +235,10 @@ fun SocialScreen(
             val parsedAcct = parseSocialAccount(json.optJSONObject("account"))
             account = parsedAcct
             usernameInput = parsedAcct?.igUsername.orEmpty()
+            val serverRetry = json.optInt("retryAfter", 0).coerceIn(0, 300)
+            if (serverRetry > 0) {
+                globalCooldownSec = maxOf(globalCooldownSec, serverRetry)
+            }
             val serverNow = json.optLong("serverNowMs", System.currentTimeMillis())
             nowMs = serverNow
             val active = parsedAcct?.activeOrder
@@ -565,11 +569,15 @@ fun SocialScreen(
                                             .onSuccess { json ->
                                                 if (json.has("error")) {
                                                     errorMsg = json.optString("error")
+                                                    val retry = json.optInt("retryAfter", 0).coerceIn(0, 300)
+                                                    if (retry > 0) globalCooldownSec = maxOf(globalCooldownSec, retry)
                                                 } else {
                                                     account = parseSocialAccount(json.optJSONObject("account"))
                                                     showChangeAccount = false
                                                     feedbackMsg = if (isBn) "Instagram অ্যাকাউন্ট লিংক হয়েছে!" else "Instagram account linked!"
-                                                    loadServices()
+                                                    if (services.isEmpty()) {
+                                                        loadServices()
+                                                    }
                                                 }
                                             }
                                             .onFailure { err -> errorMsg = err.message }
@@ -843,11 +851,16 @@ fun SocialScreen(
                                                 .put("serviceId", firstLikeId)
                                                 .put("serviceType", "LIKE")
                                                 .put("isExam", true)
+                                                .put("preferExamPost", true)
                                             BackendApiClient.post("/api/social/order", body)
                                                 .onSuccess { json ->
                                                     if (json.has("error")) {
                                                         errorMsg = json.optString("error")
-                                                        globalCooldownSec = json.optInt("retryAfter", 0).coerceAtMost(300)
+                                                        val retry = json.optInt("retryAfter", 0).coerceIn(0, 300)
+                                                        if (retry > 0) globalCooldownSec = maxOf(globalCooldownSec, retry)
+                                                    } else if (json.optBoolean("alreadyConfirmed", false)) {
+                                                        account = parseSocialAccount(json.optJSONObject("account"))
+                                                        feedbackMsg = if (isBn) "আপনার Instagram অ্যাকাউন্ট আগেই ভেরিফাই হয়েছে!" else "Your Instagram account is already verified!"
                                                     } else {
                                                         account = parseSocialAccount(json.optJSONObject("account"))
                                                     }

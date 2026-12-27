@@ -515,6 +515,9 @@ function fsDeleteWrite(cfg, docPath) {
 // --- PR.Social Worker API v1 Helpers (Instagram-only Social Tasks) ---
 
 const PR_SOCIAL_BASE = "https://api.pr.social/api/v1";
+const PR_SOCIAL_SERVICES_CACHE_MS = 180_000; // 3 minutes global cache
+let prServicesMemCache = { ts: 0, services: null };
+let prGlobalCooldownUntilMs = 0;
 
 function normalizeIgUsername(raw) {
   let clean = String(raw || "").trim();
@@ -581,7 +584,45 @@ function friendlyPrSocialError(code, retryAfter = 0) {
   }
 }
 
+function remainingPrCooldownSec(nowMs = Date.now(), acct = null) {
+  const globalLeft = prGlobalCooldownUntilMs > nowMs ? Math.ceil((prGlobalCooldownUntilMs - nowMs) / 1000) : 0;
+  const acctUntil = Number(acct?.nextRetryAtMs || 0);
+  const acctLeft = acctUntil > nowMs ? Math.ceil((acctUntil - nowMs) / 1000) : 0;
+  return Math.max(0, Math.min(300, Math.max(globalLeft, acctLeft)));
+}
+
+function extractConfirmTask(payload) {
+  if (!payload || typeof payload !== "object") return { url: "", orderId: "", state: "" };
+  const state = String(payload.state ?? payload.status ?? payload.result ?? "").toLowerCase();
+  const candidates = [
+    payload,
+    payload.like_task,
+    payload.post,
+    payload.task,
+    payload.order,
+    payload.data,
+  ].filter((obj) => obj && typeof obj === "object");
+  let url = "";
+  let orderId = "";
+  for (const obj of candidates) {
+    if (!url) {
+      const u = String(obj.url ?? obj.post_url ?? obj.link ?? "").trim();
+      if (u.startsWith("https://") || u.startsWith("http://")) url = u;
+    }
+    if (!orderId) {
+      const id = String(obj.order_id ?? obj.post_id ?? obj.id ?? "").trim();
+      if (id) orderId = id;
+    }
+  }
+  return { url, orderId, state };
+}
+
 async function prSocialRequest(apiToken, method, endpoint, { query = {}, body = null } = {}) {
+  const nowMs = Date.now();
+  if (prGlobalCooldownUntilMs > nowMs) {
+    const retry = Math.max(1, Math.min(300, Math.ceil((prGlobalCooldownUntilMs - nowMs) / 1000)));
+    return { error: "flood", retry_after: retry, _cachedCooldown: true };
+  }
   const url = new URL(`${PR_SOCIAL_BASE}${endpoint}`);
   url.searchParams.set("api_token", apiToken);
   for (const [k, v] of Object.entries(query)) {
@@ -589,17 +630,29 @@ async function prSocialRequest(apiToken, method, endpoint, { query = {}, body = 
       url.searchParams.set(k, String(v));
     }
   }
-  const init = { method, headers: {} };
+  const init = {
+    method,
+    headers: {
+      "Accept": "application/json",
+      "User-Agent": "LeafRewards-Worker/1.1",
+    },
+  };
   if (method === "POST" && body !== null) {
     init.headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(body);
   }
   const res = await fetch(url.toString(), init);
   if (res.status === 429) {
-    const retry = Math.max(15, parseInt(res.headers.get("Retry-After") || "60", 10) || 60);
+    const retry = Math.max(15, Math.min(300, parseInt(res.headers.get("Retry-After") || "60", 10) || 60));
+    prGlobalCooldownUntilMs = Math.max(prGlobalCooldownUntilMs, Date.now() + retry * 1000);
     return { error: "flood", retry_after: retry, _httpStatus: 429 };
   }
   const data = await res.json().catch(() => ({ error: "server_error" }));
+  if (String(data?.error || "").toLowerCase() === "flood") {
+    const retry = Math.max(15, Math.min(300, Number(data.retry_after || 60) || 60));
+    prGlobalCooldownUntilMs = Math.max(prGlobalCooldownUntilMs, Date.now() + retry * 1000);
+    data.retry_after = retry;
+  }
   if (!res.ok && !data.error) {
     return { error: res.status === 400 ? "bad_request" : "service_unavailable", _httpStatus: res.status };
   }
@@ -1337,6 +1390,7 @@ export default {
           multiplier: Math.max(1, Math.min(100000, Number(appCfg.prSocialCoinsMultiplier ?? 1000) || 1000)),
           allowLikes: appCfg.socialAllowLikes !== false,
           allowFollows: appCfg.socialAllowFollows !== false,
+          retryAfter: remainingPrCooldownSec(nowMs, acct),
           serverNowMs: nowMs,
           account: buildSocialAccountResponse(acct, nowMs),
         });
@@ -1450,18 +1504,49 @@ export default {
         const allowLikes = appCfg.socialAllowLikes !== false;
         const allowFollows = appCfg.socialAllowFollows !== false;
 
-        const prRes = await prSocialRequest(apiToken, "GET", "/services");
-        if (prRes.error) {
-          return jsonResponse({
-            error: friendlyPrSocialError(prRes.error, prRes.retry_after),
-            code: prRes.error,
-            retryAfter: Number(prRes.retry_after || 0),
-          }, 200);
+        const nowMs = Date.now();
+        let rawList = null;
+        if (prServicesMemCache.services && nowMs - prServicesMemCache.ts < PR_SOCIAL_SERVICES_CACHE_MS) {
+          rawList = prServicesMemCache.services;
+        } else {
+          const cacheKey = new Request("https://internal.leafrewards.local/pr-social-services-v1");
+          const cfCache = typeof caches !== "undefined" ? caches.default : null;
+          if (cfCache) {
+            const cachedResp = await cfCache.match(cacheKey).catch(() => null);
+            if (cachedResp) {
+              const cachedJson = await cachedResp.json().catch(() => null);
+              if (Array.isArray(cachedJson)) {
+                rawList = cachedJson;
+                prServicesMemCache = { ts: nowMs, services: cachedJson };
+              }
+            }
+          }
+          if (!rawList) {
+            const prRes = await prSocialRequest(apiToken, "GET", "/services");
+            if (prRes.error) {
+              return jsonResponse({
+                error: friendlyPrSocialError(prRes.error, prRes.retry_after),
+                code: prRes.error,
+                retryAfter: Number(prRes.retry_after || 0),
+              }, 200);
+            }
+            rawList = Array.isArray(prRes)
+              ? prRes
+              : (Array.isArray(prRes.services) ? prRes.services : (Array.isArray(prRes.data) ? prRes.data : []));
+            prServicesMemCache = { ts: nowMs, services: rawList };
+            if (cfCache) {
+              await cfCache.put(
+                cacheKey,
+                new Response(JSON.stringify(rawList), {
+                  headers: {
+                    "Content-Type": "application/json",
+                    "Cache-Control": "public, max-age=180",
+                  },
+                }),
+              ).catch(() => {});
+            }
+          }
         }
-
-        const rawList = Array.isArray(prRes)
-          ? prRes
-          : (Array.isArray(prRes.services) ? prRes.services : (Array.isArray(prRes.data) ? prRes.data : []));
 
         const igServices = [];
         for (const svc of rawList) {
@@ -1525,15 +1610,81 @@ export default {
           });
         }
 
+        const cooldownLeft = remainingPrCooldownSec(nowMs, acct);
+        if (cooldownLeft > 0) {
+          return jsonResponse({
+            error: friendlyPrSocialError("flood", cooldownLeft),
+            code: "flood",
+            retryAfter: cooldownLeft,
+          }, 200);
+        }
+
         const multiplier = Math.max(1, Math.min(100000, Number(appCfg.prSocialCoinsMultiplier ?? 1000) || 1000));
         const requestedServiceId = String(body.serviceId || "").trim();
         const requestedType = String(body.serviceType || "LIKE").toUpperCase() === "FOLLOW" ? "FOLLOW" : "LIKE";
         const isExam = Boolean(body.isExam) || acct.status === "EXAM";
+        const preferExamPost = isExam && body.preferExamPost !== false;
 
         let prOrder = null;
         let usedExamPost = false;
 
-        if (requestedServiceId) {
+        // When starting the first-like exam, call ONLY /accounts/confirm?post=1 first to avoid double-hitting PR.Social!
+        if (preferExamPost) {
+          const examRes = await prSocialRequest(apiToken, "GET", "/accounts/confirm", {
+            query: {
+              platform: "instagram",
+              account_identity: acct.igUsername,
+              post: 1,
+            },
+          });
+          const parsedConfirm = extractConfirmTask(examRes);
+          if (!examRes.error && parsedConfirm.state === "confirmed") {
+            const promoted = {
+              ...emptyActiveOrderFields(),
+              status: "CONFIRMED",
+              lastError: "",
+              nextRetryAtMs: 0,
+              updatedAt: new Date(nowMs),
+            };
+            await fsCommit(cfg, accessToken, [
+              fsUpdateWrite(cfg, `socialAccounts/${auth.uid}`, promoted),
+            ]);
+            return jsonResponse({
+              ok: true,
+              alreadyConfirmed: true,
+              account: buildSocialAccountResponse({ ...acct, ...promoted }, nowMs),
+            });
+          }
+          if (!examRes.error && parsedConfirm.url) {
+            prOrder = {
+              order_id: parsedConfirm.orderId || `exam_${nowMs}`,
+              url: parsedConfirm.url,
+              rate: 0,
+            };
+            usedExamPost = true;
+          } else {
+            prOrder = examRes;
+          }
+        }
+
+        // Only call /getOrder if not already resolved and NOT blocked by rate-limit/account errors
+        const stopFallbackErrors = new Set([
+          "flood",
+          "account_limit",
+          "account_paused",
+          "account_check_pending",
+          "account_check_failed",
+          "account_not_linked",
+          "api_token_invalid",
+          "api_key_not_active",
+          "api_key_blocked",
+        ]);
+        const shouldTryRegularOrder = (
+          !usedExamPost &&
+          requestedServiceId &&
+          (!prOrder || (prOrder.error && !stopFallbackErrors.has(String(prOrder.error).toLowerCase())))
+        );
+        if (shouldTryRegularOrder) {
           prOrder = await prSocialRequest(apiToken, "GET", "/getOrder", {
             query: {
               service_id: requestedServiceId,
@@ -1542,38 +1693,25 @@ export default {
           });
         }
 
-        // If account needs first-like exam and regular like orders are empty, fall back to PR.Social confirmation post
-        if (isExam && (!prOrder || prOrder.error === "empty" || !requestedServiceId)) {
-          const examRes = await prSocialRequest(apiToken, "GET", "/accounts/confirm", {
-            query: {
-              platform: "instagram",
-              account_identity: acct.igUsername,
-              post: 1,
-            },
-          });
-          if (!examRes.error && (examRes.url || examRes.post_url || examRes.link)) {
-            prOrder = examRes;
-            usedExamPost = true;
-          } else if (!prOrder) {
-            prOrder = examRes;
-          }
-        }
-
         if (!prOrder || prOrder.error) {
-          const code = prOrder?.error || "empty";
-          const retryAfter = Math.max(15, Number(prOrder?.retry_after || 60) || 60);
+          const code = String(prOrder?.error || "empty").toLowerCase();
+          const retryAfter = Math.max(15, Math.min(300, Number(prOrder?.retry_after || (code === "flood" ? 60 : 45)) || 60));
           const nextAcctStatus = code === "account_check_failed"
             ? "FAILED"
             : (code === "account_check_pending" ? "PENDING" : acct.status);
+          const patch = {
+            lastError: friendlyPrSocialError(code, retryAfter),
+            updatedAt: new Date(nowMs),
+          };
           if (nextAcctStatus !== acct.status) {
-            await fsCommit(cfg, accessToken, [
-              fsUpdateWrite(cfg, `socialAccounts/${auth.uid}`, {
-                status: nextAcctStatus,
-                lastError: friendlyPrSocialError(code, retryAfter),
-                updatedAt: new Date(nowMs),
-              }),
-            ]).catch(() => {});
+            patch.status = nextAcctStatus;
           }
+          if (code === "flood" || code === "account_limit" || code === "account_paused") {
+            patch.nextRetryAtMs = nowMs + retryAfter * 1000;
+          }
+          await fsCommit(cfg, accessToken, [
+            fsUpdateWrite(cfg, `socialAccounts/${auth.uid}`, patch),
+          ]).catch(() => {});
           return jsonResponse({
             error: friendlyPrSocialError(code, retryAfter),
             code,
@@ -1601,6 +1739,7 @@ export default {
           activeOrderIsExam: isExam,
           activeOrderExpiresAtMs: expiresAtMs,
           activeOrderRetryAtMs: 0,
+          nextRetryAtMs: 0,
           lastError: "",
           updatedAt: new Date(nowMs),
         };
@@ -1673,12 +1812,13 @@ export default {
         const statusStr = String(prCheck?.status || prCheck?.state || prCheck?.result || "").toLowerCase();
         const retrySec = Math.max(15, Math.min(300, Number(prCheck?.retry_after || 20) || 20));
 
-        // 1) Still verifying (on_check / checking / waiting / pending) -> ZERO credit yet!
+        // 1) Still verifying (on_check / checking / waiting / pending, or exam state="none") -> ZERO credit yet!
         const isPending = (
           statusStr === "on_check" ||
           statusStr === "checking" ||
           statusStr === "pending" ||
           statusStr === "waiting" ||
+          (isExamPost && statusStr === "none" && !errCode) ||
           errCode === "account_check_pending" ||
           errCode === "flood" ||
           errCode === "busy" ||
@@ -1711,7 +1851,7 @@ export default {
           statusStr === "closed" ||
           statusStr === "not_found" ||
           statusStr === "expired" ||
-          statusStr === "none"
+          (!isExamPost && statusStr === "none")
         );
         if (isFailed) {
           const msg = errCode
