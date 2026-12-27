@@ -642,9 +642,13 @@ function extractConfirmTask(payload) {
     : null;
   const confirmObj = (acctEntry?.confirm && typeof acctEntry.confirm === "object" ? acctEntry.confirm : null)
     || (payload.confirm && typeof payload.confirm === "object" ? payload.confirm : null);
+  const responseObj = payload.response && typeof payload.response === "object" && !Array.isArray(payload.response)
+    ? payload.response
+    : null;
   const candidates = [
     confirmObj,
     acctEntry,
+    responseObj,
     payload,
     payload.like_task,
     payload.post,
@@ -1623,7 +1627,9 @@ export default {
             }
             rawList = Array.isArray(prRes)
               ? prRes
-              : (Array.isArray(prRes.services) ? prRes.services : (Array.isArray(prRes.data) ? prRes.data : []));
+              : (Array.isArray(prRes.response)
+                  ? prRes.response
+                  : (Array.isArray(prRes.services) ? prRes.services : (Array.isArray(prRes.data) ? prRes.data : [])));
             prServicesMemCache = { ts: nowMs, services: rawList };
             if (cfCache) {
               await cfCache.put(
@@ -1647,7 +1653,7 @@ export default {
           if (kind === "FOLLOW" && !allowFollows) continue;
           const sid = String(svc.service_id ?? svc.id ?? "").trim();
           if (!sid) continue;
-          const rate = Number(svc.rate ?? svc.price ?? svc.pay_rate ?? 0) || 0;
+          const rate = Number(svc.reward ?? svc.rate ?? svc.price ?? svc.pay_rate ?? 0) || 0;
           const available = Number(svc.available ?? svc.orders ?? svc.count ?? svc.waiting ?? 0) || 0;
           const delaySec = Number(svc.delay ?? 0) || 0;
           igServices.push({
@@ -1880,10 +1886,13 @@ export default {
           }, 200);
         }
 
+        const orderPayload = (prOrder.response && typeof prOrder.response === "object" && !Array.isArray(prOrder.response))
+          ? prOrder.response
+          : prOrder;
         const parsedAny = extractConfirmTask(prOrder);
-        const orderUrl = normalizeTaskUrl(prOrder.url ?? prOrder.post_url ?? prOrder.link ?? parsedAny.url ?? "");
+        const orderUrl = normalizeTaskUrl(orderPayload.url ?? orderPayload.post_url ?? orderPayload.link ?? prOrder.url ?? parsedAny.url ?? "");
         const fallbackOrderId = (usedExamPost || isExam || preferExamPost) ? `exam_${nowMs}` : "";
-        const orderId = String(prOrder.order_id ?? prOrder.id ?? parsedAny.orderId ?? fallbackOrderId).trim();
+        const orderId = String(orderPayload.order_id ?? orderPayload.id ?? prOrder.order_id ?? prOrder.id ?? parsedAny.orderId ?? fallbackOrderId).trim();
         if (!orderId || !orderUrl) {
           const ep = preferExamPost && !shouldTryRegularOrder ? "confirm" : "order";
           return jsonResponse({
@@ -1891,14 +1900,18 @@ export default {
           }, 200);
         }
 
-        const rate = Number(prOrder.rate ?? prOrder.price ?? body.estimatedRate ?? 0) || 0;
+        const rate = Number(orderPayload.reward ?? orderPayload.rate ?? orderPayload.price ?? prOrder.reward ?? prOrder.rate ?? prOrder.price ?? body.estimatedRate ?? 0) || 0;
         const rewardLeaves = usedExamPost ? 0 : Math.max(1, Math.round(rate * multiplier));
+        const resolvedAction = String(orderPayload.action ?? "").toLowerCase();
+        const resolvedServiceType = usedExamPost
+          ? "EXAM_POST"
+          : (resolvedAction.includes("follow") ? "FOLLOW" : (resolvedAction.includes("like") ? "LIKE" : requestedType));
         const expiresAtMs = confirmUntilMs > nowMs ? confirmUntilMs : (nowMs + 600_000); // PR.Social 10-minute assignment lock
         const nextFields = {
           activeOrderId: orderId,
           activeOrderUrl: orderUrl,
-          activeServiceId: requestedServiceId || (usedExamPost ? "exam" : ""),
-          activeServiceType: usedExamPost ? "EXAM_POST" : requestedType,
+          activeServiceId: String(orderPayload.service_id ?? requestedServiceId ?? (usedExamPost ? "exam" : "")),
+          activeServiceType: resolvedServiceType,
           activeOrderRate: rate,
           activeOrderRewardLeaves: rewardLeaves,
           activeOrderStatus: isExam ? "EXAM" : "ASSIGNED",
@@ -1982,10 +1995,16 @@ export default {
           }
         }
 
-        const errCode = String(prCheck?.error || "").toLowerCase();
+        const checkPayload = (prCheck?.response && typeof prCheck.response === "object" && !Array.isArray(prCheck.response))
+          ? prCheck.response
+          : prCheck;
+        const errCode = String(prCheck?.error || checkPayload?.error || "").toLowerCase();
         const parsedCheckConfirm = isExamPost ? extractConfirmTask(prCheck) : null;
         const statusStr = String(
           (parsedCheckConfirm && parsedCheckConfirm.state) ||
+          checkPayload?.status ||
+          checkPayload?.state ||
+          checkPayload?.result ||
           prCheck?.status ||
           prCheck?.state ||
           prCheck?.result ||
@@ -1993,7 +2012,7 @@ export default {
         ).toLowerCase();
         const retrySec = Math.max(
           15,
-          Math.min(300, Number(parsedCheckConfirm?.retryAfter || prCheck?.retry_after || 20) || 20),
+          Math.min(300, Number(parsedCheckConfirm?.retryAfter || checkPayload?.retry_after || prCheck?.retry_after || 20) || 20),
         );
 
         // 1) Still verifying (on_check / checking / waiting / pending, or exam state="none") -> ZERO credit yet!
@@ -2096,7 +2115,10 @@ export default {
         }
 
         const multiplier = Math.max(1, Math.min(100000, Number(appCfg.prSocialCoinsMultiplier ?? 1000) || 1000));
-        const confirmedRate = Number(prCheck?.rate ?? prCheck?.paid ?? acct.activeOrderRate ?? 0) || Number(acct.activeOrderRate || 0);
+        const confirmedRate = Number(
+          checkPayload?.reward ?? checkPayload?.paid ?? checkPayload?.rate ??
+          prCheck?.reward ?? prCheck?.paid ?? prCheck?.rate ?? acct.activeOrderRate ?? 0
+        ) || Number(acct.activeOrderRate || 0);
         const leaves = Math.max(1, Number(acct.activeOrderRewardLeaves || 0) || Math.round(confirmedRate * multiplier));
         const currentMonth = monthUtcIso(now);
 
