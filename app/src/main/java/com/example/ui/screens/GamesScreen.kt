@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
@@ -132,6 +133,7 @@ fun GamesScreen(
     onAdFinished: (TaskType) -> Unit,
     onClaimReward: (TaskType, Long) -> Unit,
     onOpenOfferwall: () -> Unit = {},
+    onOpenSocial: () -> Unit = {},
 ) {
     val strings = LocalStrings.current
     val cfg = state.config
@@ -176,140 +178,163 @@ fun GamesScreen(
         if (currentGame == null) {
             SectionHeader(title = strings.gamesTitle, subtitle = null)
 
-            // Prominent Daily Check-In Card moved from Home to Earn page
+            // Prominent Daily Check-In Graphic Card matching internal game card style
             val lastCheckInMs = user?.lastCheckInAt?.toDate()?.time
             val checkedInToday = lastCheckInMs != null && ServerTimeProvider.sameUtcDay(lastCheckInMs, ServerTimeProvider.nowUtcMs())
             val checkInUserCoins = cfg.dailyCheckInCoins.coerceAtLeast(1L)
+            val isPreview = LocalInspectionMode.current
 
-            GlassCard(
-                accentBorder = if (checkedInToday) ElectricEmerald else AmberGold,
-                elevation = 8.dp,
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(152.dp)
+                    .shadow(10.dp, RoundedCornerShape(24.dp), spotColor = Color(0xFF10543C).copy(alpha = 0.28f))
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Color(0xFF103F2E)),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Box(
-                            modifier = Modifier
-                                .size(46.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background((if (checkedInToday) ElectricEmerald else AmberGold).copy(alpha = 0.16f)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = if (checkedInToday) Icons.Filled.CheckCircle else Icons.Filled.VerifiedUser,
-                                contentDescription = null,
-                                tint = if (checkedInToday) ElectricEmerald else AmberGold,
-                                modifier = Modifier.size(24.dp),
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                text = strings.dailyCheckIn,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = if (checkedInToday) {
-                                    "${strings.checkInNextIn} ${AppConstants.formatCountdown(state.nextCheckInRemainingSec)}"
-                                } else {
-                                    strings.checkInReady
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    CoinPill("+$checkInUserCoins")
-                }
-                Spacer(Modifier.height(12.dp))
-                Button(
-                    onClick = onClaimCheckIn,
-                    enabled = !checkedInToday && !state.isBusy,
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("daily_checkin_btn"),
-                ) {
-                    Icon(
-                        imageVector = if (checkedInToday) Icons.Filled.Schedule else Icons.Filled.CheckCircle,
+                if (!isPreview) {
+                    AsyncImage(
+                        model = R.drawable.img_earn_checkin_bg,
                         contentDescription = null,
-                        modifier = Modifier.size(18.dp),
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = 1.14f
+                                scaleY = 1.14f
+                            },
                     )
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (checkedInToday) strings.checkInDone else strings.checkInClaimBtn)
                 }
-            }
-
-            if (cfg.offerwallEnabled) {
-                GlassCard(
-                    accentBorder = CyberCyan,
-                    elevation = 7.dp,
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onOpenOfferwall)
-                        .testTag("earn_card_offerwall"),
+                        .fillMaxSize()
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(Color(0xF20A2F22), Color(0xD20C3627), Color(0x360C3627))
+                            )
+                        ),
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f),
-                        ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                             Box(
                                 modifier = Modifier
-                                    .size(46.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(CyberCyan.copy(alpha = 0.16f)),
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background((if (checkedInToday) ElectricEmerald else AmberGold).copy(alpha = 0.26f)),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.Public,
+                                    imageVector = if (checkedInToday) Icons.Filled.CheckCircle else Icons.Filled.VerifiedUser,
                                     contentDescription = null,
-                                    tint = CyberCyan,
-                                    modifier = Modifier.size(24.dp),
+                                    tint = if (checkedInToday) ElectricEmerald else Color(0xFFF3D9A4),
+                                    modifier = Modifier.size(22.dp),
                                 )
                             }
-                            Spacer(Modifier.width(12.dp))
+                            Spacer(Modifier.width(10.dp))
                             Column {
                                 Text(
-                                    text = if (strings.isBengali) "অফারওয়াল (Offers & Tasks)" else "Offerwall (Offers & Tasks)",
-                                    style = MaterialTheme.typography.titleMedium,
+                                    text = strings.dailyCheckIn,
+                                    style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    color = Color.White,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = if (strings.isBengali) "লগইন ছাড়াই অফার, সার্ভে ও শর্টলিংক করুন" else "Complete offers, surveys & links — no extra login",
+                                    text = if (checkedInToday) {
+                                        "${strings.checkInNextIn} ${AppConstants.formatCountdown(state.nextCheckInRemainingSec)}"
+                                    } else {
+                                        strings.checkInReady
+                                    },
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
+                                    color = Color(0xFFE3F0E7),
+                                    maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
                         Spacer(Modifier.width(8.dp))
-                        StatusChip(
-                            text = if (strings.isBengali) "খুলুন" else "Open",
-                            color = CyberCyan,
+                        Surface(shape = CircleShape, color = Color(0xE6332A19)) {
+                            Text(
+                                text = "+$checkInUserCoins ${strings.coinsLabel}",
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFF3D9A4),
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = onClaimCheckIn,
+                        enabled = !checkedInToday && !state.isBusy,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color.White,
+                            contentColor = Color(0xFF10543C),
+                            disabledContainerColor = Color.White.copy(alpha = 0.24f),
+                            disabledContentColor = Color.White,
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("daily_checkin_btn"),
+                    ) {
+                        Icon(
+                            imageVector = if (checkedInToday) Icons.Filled.Schedule else Icons.Filled.CheckCircle,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (checkedInToday) strings.checkInDone else strings.checkInClaimBtn,
+                            fontWeight = FontWeight.Bold,
                         )
                     }
                 }
+            }
+
+            if (cfg.socialEnabled) {
+                EarnSectionGraphicCard(
+                    title = if (strings.isBengali) "সোশ্যাল (Instagram)" else "Social (Instagram)",
+                    description = if (strings.isBengali) "লাইক ও ফলো করে পাতা আয় করুন — যাচাইয়ে অটো ক্রেডিট" else "Earn leaves with Instagram likes & follows",
+                    badgeText = if (strings.isBengali) "শুধু Instagram" else "Instagram Only",
+                    actionText = if (strings.isBengali) "টাস্ক দেখুন" else "Open",
+                    icon = Icons.Filled.Favorite,
+                    drawableRes = R.drawable.img_earn_social_bg,
+                    baseColor = Color(0xFF281227),
+                    scrimColors = listOf(Color(0xF01D0F1E), Color(0xCD1D1723), Color(0x321D0F1E)),
+                    accentColor = Color(0xFFFFCEE6),
+                    accentPillBg = Color(0xD9491B3D),
+                    onClick = onOpenSocial,
+                    testTag = "earn_card_social",
+                )
+            }
+
+            if (cfg.offerwallEnabled) {
+                EarnSectionGraphicCard(
+                    title = if (strings.isBengali) "অফারওয়াল (Offers)" else "Offerwall (Offers)",
+                    description = if (strings.isBengali) "লগইন ছাড়াই অফার, সার্ভে ও শর্টলিংক করুন" else "Complete offers, surveys & links — no extra login",
+                    badgeText = if (strings.isBengali) "অটো ক্রেডিট" else "Auto Credit",
+                    actionText = if (strings.isBengali) "খুলুন" else "Open",
+                    icon = Icons.Filled.Public,
+                    drawableRes = R.drawable.img_earn_offerwall_bg,
+                    baseColor = Color(0xFF0A2E33),
+                    scrimColors = listOf(Color(0xF0082529), Color(0xCB0A3035), Color(0x300A3035)),
+                    accentColor = Color(0xFFA6F2FA),
+                    accentPillBg = Color(0xD90E474E),
+                    onClick = onOpenOfferwall,
+                    testTag = "earn_card_offerwall",
+                )
             }
 
             val captchaNet = cfg.captchaCoins.coerceAtLeast(1L)
@@ -475,6 +500,110 @@ private data class GameMeta(
     val limit: Long,
     val cooldownSec: Long,
 )
+
+@Composable
+private fun EarnSectionGraphicCard(
+    title: String,
+    description: String,
+    badgeText: String,
+    actionText: String,
+    icon: ImageVector,
+    drawableRes: Int,
+    baseColor: Color,
+    scrimColors: List<Color>,
+    accentColor: Color,
+    accentPillBg: Color,
+    onClick: () -> Unit,
+    testTag: String,
+) {
+    val isPreview = LocalInspectionMode.current
+    val shape = RoundedCornerShape(24.dp)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(142.dp)
+            .shadow(10.dp, shape, spotColor = baseColor.copy(alpha = 0.35f))
+            .clip(shape)
+            .background(baseColor)
+            .clickable(onClick = onClick)
+            .testTag(testTag),
+    ) {
+        if (!isPreview) {
+            AsyncImage(
+                model = drawableRes,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Brush.horizontalGradient(scrimColors)),
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.White.copy(alpha = 0.2f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = description,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color(0xFFEAEFF0),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Surface(shape = CircleShape, color = accentPillBg) {
+                    Text(
+                        text = badgeText,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = accentColor,
+                    )
+                }
+                Surface(shape = CircleShape, color = Color.White) {
+                    Text(
+                        text = actionText,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = baseColor,
+                    )
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun GameSelectionCard(

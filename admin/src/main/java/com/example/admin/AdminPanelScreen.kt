@@ -132,6 +132,7 @@ private fun friendlyTaskName(raw: String): String = when (raw) {
     TaskType.CHECK_IN.name -> "Daily Check-In"
     TaskType.SPIN.name -> "Spin Bonus"
     "OFFERWALL" -> "Offerwall.me"
+    "SOCIAL" -> "PR.Social (Instagram)"
     else -> raw.replace("_", " ").lowercase(Locale.US).replaceFirstChar { it.uppercase() }
 }
 

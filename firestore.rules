@@ -33,74 +33,34 @@ service cloud.firestore {
       return ts is timestamp && ts <= request.time;
     }
 
-    function isValidAppConfigCore(data) {
+    function isValidAppConfig(data) {
       return data.appName is string && data.appName.size() >= 2 && data.appName.size() <= 30
-        && data.notice is string && data.notice.size() <= 400
         && data.maintenance is bool
-        && data.maintenanceMessage is string && data.maintenanceMessage.size() <= 400
-        && data.minRequiredVersionCode is number && data.minRequiredVersionCode >= 1 && data.minRequiredVersionCode <= 100000
-        && data.latestVersionCode is number && data.latestVersionCode >= 1 && data.latestVersionCode <= 100000
-        && data.latestVersionName is string && data.latestVersionName.size() <= 30
-        && data.updateUrl is string && data.updateUrl.size() <= 500
-        && data.updateMessage is string && data.updateMessage.size() <= 400
         && data.adNetwork in ['TEST', 'ADMOB', 'UNITY', 'APPLOVIN', 'STARTIO']
-        && data.adAppId is string && data.adAppId.size() <= 200
-        && data.adRewardedUnitId is string && data.adRewardedUnitId.size() <= 200
-        && data.securityEnforceVpn is bool
-        && data.securityEnforceAdBlock is bool
-        && data.securityEnforceRoot is bool
-        && data.securityEnforceMod is bool
-        && (!('workerUrl' in data) || (data.workerUrl is string && data.workerUrl.size() <= 200))
-        && isValidTimestamp(data.updatedAt);
-    }
-
-    function isValidAppConfigRewards(data) {
-      return data.ownerMarginPercent is number && data.ownerMarginPercent >= 0 && data.ownerMarginPercent <= 90
+        && data.ownerMarginPercent is number && data.ownerMarginPercent >= 0 && data.ownerMarginPercent <= 90
         && data.coinsPerUsd is number && data.coinsPerUsd >= 10 && data.coinsPerUsd <= 100000
         && data.usdToBdtRate is number && data.usdToBdtRate >= 10 && data.usdToBdtRate <= 500
-        && data.captchaCoins is number && data.captchaCoins >= 1 && data.captchaCoins <= 500
-        && data.quizCoins is number && data.quizCoins >= 1 && data.quizCoins <= 500
-        && data.scratchMinCoins is number && data.scratchMinCoins >= 1 && data.scratchMinCoins <= 500
-        && data.scratchMaxCoins is number && data.scratchMaxCoins >= data.scratchMinCoins && data.scratchMaxCoins <= 2000
+        && data.captchaCoins >= 1 && data.captchaCoins <= 500
+        && data.quizCoins >= 1 && data.quizCoins <= 500
+        && data.scratchMinCoins >= 1 && data.scratchMaxCoins >= data.scratchMinCoins && data.scratchMaxCoins <= 2000
         && data.spinRewards is list && data.spinRewards.size() >= 2 && data.spinRewards.size() <= 12
-        && data.dailyCheckInCoins is number && data.dailyCheckInCoins >= 1 && data.dailyCheckInCoins <= 500
-        && data.referralBonusCoins is number && data.referralBonusCoins >= 1 && data.referralBonusCoins <= 5000
-        && (!('referralCommissionPercent' in data) || (data.referralCommissionPercent is number && data.referralCommissionPercent >= 0 && data.referralCommissionPercent <= 50))
-        && data.captchaDailyLimit is number && data.captchaDailyLimit >= 1 && data.captchaDailyLimit <= 500
-        && data.quizDailyLimit is number && data.quizDailyLimit >= 1 && data.quizDailyLimit <= 500
-        && data.scratchDailyLimit is number && data.scratchDailyLimit >= 1 && data.scratchDailyLimit <= 500
-        && data.spinDailyLimit is number && data.spinDailyLimit >= 1 && data.spinDailyLimit <= 500
-        && data.cooldownSeconds is number && data.cooldownSeconds >= 0 && data.cooldownSeconds <= 3600
-        && data.minWithdrawCoins is number && data.minWithdrawCoins >= 10 && data.minWithdrawCoins <= 1000000
-        && (!('firstWithdrawMinCoins' in data) || (data.firstWithdrawMinCoins is number && data.firstWithdrawMinCoins >= 10 && data.firstWithdrawMinCoins <= 1000000))
-        && (!('subsequentWithdrawMinCoins' in data) || (data.subsequentWithdrawMinCoins is number && data.subsequentWithdrawMinCoins >= 10 && data.subsequentWithdrawMinCoins <= 1000000))
-        && (!('maxWithdrawPerDay' in data) || (data.maxWithdrawPerDay is number && data.maxWithdrawPerDay >= 1 && data.maxWithdrawPerDay <= 20))
-        && data.withdrawOptions is list && data.withdrawOptions.size() >= 1 && data.withdrawOptions.size() <= 20;
-    }
-
-    function isValidAppConfigContests(data) {
-      return (!('contestLeaderboardMinLevel' in data) || (data.contestLeaderboardMinLevel is number && data.contestLeaderboardMinLevel >= 1 && data.contestLeaderboardMinLevel <= 10))
-        && (!('contestLeaderboardMinParticipants' in data) || (data.contestLeaderboardMinParticipants is number && data.contestLeaderboardMinParticipants >= 1 && data.contestLeaderboardMinParticipants <= 10000))
-        && (!('contestLbPrize1Usd' in data) || (data.contestLbPrize1Usd is number && data.contestLbPrize1Usd >= 0 && data.contestLbPrize1Usd <= 100000))
-        && (!('contestLbPrize2Usd' in data) || (data.contestLbPrize2Usd is number && data.contestLbPrize2Usd >= 0 && data.contestLbPrize2Usd <= 100000))
-        && (!('contestLbPrize3Usd' in data) || (data.contestLbPrize3Usd is number && data.contestLbPrize3Usd >= 0 && data.contestLbPrize3Usd <= 100000))
-        && (!('contestReferralMinActive' in data) || (data.contestReferralMinActive is number && data.contestReferralMinActive >= 0 && data.contestReferralMinActive <= 10000))
-        && (!('contestReferralMinIncome' in data) || (data.contestReferralMinIncome is number && data.contestReferralMinIncome >= 0 && data.contestReferralMinIncome <= 10000000))
-        && (!('contestReferralMinParticipants' in data) || (data.contestReferralMinParticipants is number && data.contestReferralMinParticipants >= 1 && data.contestReferralMinParticipants <= 10000))
-        && (!('contestActiveRefMinEarned' in data) || (data.contestActiveRefMinEarned is number && data.contestActiveRefMinEarned >= 1 && data.contestActiveRefMinEarned <= 1000000))
-        && (!('contestRefPrize1Usd' in data) || (data.contestRefPrize1Usd is number && data.contestRefPrize1Usd >= 0 && data.contestRefPrize1Usd <= 100000))
-        && (!('contestRefPrize2Usd' in data) || (data.contestRefPrize2Usd is number && data.contestRefPrize2Usd >= 0 && data.contestRefPrize2Usd <= 100000))
-        && (!('contestRefPrize3Usd' in data) || (data.contestRefPrize3Usd is number && data.contestRefPrize3Usd >= 0 && data.contestRefPrize3Usd <= 100000))
-        && (!('contestContentPoolUsd' in data) || (data.contestContentPoolUsd is number && data.contestContentPoolUsd >= 0 && data.contestContentPoolUsd <= 1000000))
-        && (!('contestContentMaxSubmissions' in data) || (data.contestContentMaxSubmissions is number && data.contestContentMaxSubmissions >= 1 && data.contestContentMaxSubmissions <= 20))
-        && (!('offerwallEnabled' in data) || data.offerwallEnabled is bool)
-        && (!('offerwallCoinsMultiplier' in data) || (data.offerwallCoinsMultiplier is number && data.offerwallCoinsMultiplier >= 1 && data.offerwallCoinsMultiplier <= 100000));
-    }
-
-    function isValidAppConfig(data) {
-      return isValidAppConfigCore(data)
-        && isValidAppConfigRewards(data)
-        && isValidAppConfigContests(data);
+        && data.dailyCheckInCoins >= 1 && data.dailyCheckInCoins <= 500
+        && data.referralBonusCoins >= 1 && data.referralBonusCoins <= 5000
+        && data.get('referralCommissionPercent', 0) >= 0 && data.get('referralCommissionPercent', 0) <= 50
+        && data.minWithdrawCoins >= 10
+        && data.get('firstWithdrawMinCoins', 500) >= 10
+        && data.get('subsequentWithdrawMinCoins', 1000) >= 10
+        && data.get('maxWithdrawPerDay', 3) >= 1 && data.get('maxWithdrawPerDay', 3) <= 20
+        && data.withdrawOptions is list && data.withdrawOptions.size() >= 1 && data.withdrawOptions.size() <= 20
+        && data.get('contestLeaderboardMinParticipants', 10) >= 1
+        && data.get('contestReferralMinParticipants', 10) >= 1
+        && data.get('offerwallEnabled', true) is bool
+        && data.get('offerwallCoinsMultiplier', 1) >= 1 && data.get('offerwallCoinsMultiplier', 1) <= 100000
+        && data.get('socialEnabled', true) is bool
+        && data.get('prSocialCoinsMultiplier', 1000) >= 1 && data.get('prSocialCoinsMultiplier', 1000) <= 100000
+        && data.get('socialAllowLikes', true) is bool
+        && data.get('socialAllowFollows', true) is bool
+        && isValidTimestamp(data.updatedAt);
     }
 
     function isValidUser(data) {
@@ -719,7 +679,24 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
-    // 14. Audit logs (legacy/optional)
+    // 14. PR.Social (Instagram) linked accounts, username uniqueness lock & task logs (written ONLY by Worker Admin SDK)
+    match /socialAccounts/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isOwner());
+      allow list: if isOwner();
+      allow create, update, delete: if false;
+    }
+
+    match /socialUsernames/{igUsername} {
+      allow get, list: if isOwner();
+      allow create, update, delete: if false;
+    }
+
+    match /socialTaskLogs/{txId} {
+      allow get, list: if isSignedIn() && (resource.data.userId == request.auth.uid || isOwner());
+      allow create, update, delete: if false;
+    }
+
+    // 15. Audit logs (legacy/optional)
     match /auditLogs/{eventId} {
       allow get, list: if isOwner();
       allow create: if isOwner()

@@ -97,6 +97,10 @@ fun AdminSettingsTab(
     var enforceMod by remember(config.securityEnforceMod) { mutableStateOf(config.securityEnforceMod) }
     var offerwallEnabled by remember(config.offerwallEnabled) { mutableStateOf(config.offerwallEnabled) }
     var offerwallMultiplier by remember(config.offerwallCoinsMultiplier) { mutableStateOf(config.offerwallCoinsMultiplier.toString()) }
+    var socialEnabled by remember(config.socialEnabled) { mutableStateOf(config.socialEnabled) }
+    var prSocialMultiplier by remember(config.prSocialCoinsMultiplier) { mutableStateOf(config.prSocialCoinsMultiplier.toString()) }
+    var socialAllowLikes by remember(config.socialAllowLikes) { mutableStateOf(config.socialAllowLikes) }
+    var socialAllowFollows by remember(config.socialAllowFollows) { mutableStateOf(config.socialAllowFollows) }
 
     val withdrawList = remember(config.withdrawOptions) {
         mutableStateListOf<WithdrawOption>().apply { addAll(config.withdrawOptions) }
@@ -328,6 +332,27 @@ fun AdminSettingsTab(
         }
 
         item {
+            GlassCard(accentBorder = AmberGold, elevation = 7.dp) {
+                SectionHeader(title = "PR.Social (Instagram)", subtitle = "Token stays in Cloudflare Secret • PR_SOCIAL_API_TOKEN")
+                Spacer(Modifier.height(6.dp))
+                ToggleRow("Enable Social Section for Users", socialEnabled) { socialEnabled = it }
+                ToggleRow("Allow Instagram Likes", socialAllowLikes) { socialAllowLikes = it }
+                ToggleRow("Allow Instagram Follows", socialAllowFollows) { socialAllowFollows = it }
+                Spacer(Modifier.height(8.dp))
+                SoftTextField(
+                    value = prSocialMultiplier,
+                    onValueChange = { prSocialMultiplier = it.filter(Char::isDigit).take(6) },
+                    label = "Reward Multiplier (1000 = \$0.001 → 1 leaf)",
+                    placeholder = "1000",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    testTag = "admin_prsocial_multiplier_input",
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+
+        item {
             GlassCard(accentBorder = RoseError, elevation = 7.dp) {
                 SectionHeader(title = "Security Enforcement", subtitle = "Toggle strict blocking rules")
                 Spacer(Modifier.height(6.dp))
@@ -380,6 +405,10 @@ fun AdminSettingsTab(
                             securityEnforceMod = enforceMod,
                             offerwallEnabled = offerwallEnabled,
                             offerwallCoinsMultiplier = (offerwallMultiplier.toLongOrNull() ?: 1L).coerceIn(1L, 100000L),
+                            socialEnabled = socialEnabled,
+                            prSocialCoinsMultiplier = (prSocialMultiplier.toLongOrNull() ?: 1000L).coerceIn(1L, 100000L),
+                            socialAllowLikes = socialAllowLikes,
+                            socialAllowFollows = socialAllowFollows,
                             // Preserve existing Cloudflare Worker URL silently without exposing it in UI
                             workerUrl = config.workerUrl.trim().trimEnd('/'),
                         )

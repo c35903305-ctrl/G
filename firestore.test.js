@@ -1003,10 +1003,15 @@ test("Contests, active referrals, nonCheckInEarned, contentSubmissions, and news
   cfg.contestReferralMinParticipants = 10;
   cfg.offerwallEnabled = true;
   cfg.offerwallCoinsMultiplier = 100;
+  cfg.socialEnabled = true;
+  cfg.prSocialCoinsMultiplier = 1000;
+  cfg.socialAllowLikes = true;
+  cfg.socialAllowFollows = true;
   await assertSucceeds(ownerDb.collection("appConfig").doc("public").set(cfg));
   await assertFails(ownerDb.collection("appConfig").doc("public").set(Object.assign({}, cfg, { contestLeaderboardMinParticipants: 0 })));
   await assertFails(ownerDb.collection("appConfig").doc("public").set(Object.assign({}, cfg, { contestReferralMinParticipants: 0 })));
   await assertFails(ownerDb.collection("appConfig").doc("public").set(Object.assign({}, cfg, { offerwallCoinsMultiplier: 0 })));
+  await assertFails(ownerDb.collection("appConfig").doc("public").set(Object.assign({}, cfg, { prSocialCoinsMultiplier: 0 })));
 
   // Clients cannot forge offerwallLogs; users can read own, owner can read all
   await assertFails(aliceDb.collection("offerwallLogs").doc("ow_fake1").set({
@@ -1026,10 +1031,42 @@ test("Contests, active referrals, nonCheckInEarned, contentSubmissions, and news
       coins: 50,
       createdAt: ts,
     });
+    await ctx.firestore().collection("socialAccounts").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      igUsername: "alice_ig",
+      status: "CONFIRMED",
+      totalCompleted: 1,
+      totalLeavesEarned: 10,
+      updatedAt: ts,
+    });
+    await ctx.firestore().collection("socialUsernames").doc("alice_ig").set({
+      userId: ALICE_UID,
+      igUsername: "alice_ig",
+      createdAt: ts,
+    });
+    await ctx.firestore().collection("socialTaskLogs").doc("soc_tx1").set({
+      userId: ALICE_UID,
+      orderId: "123",
+      leaves: 10,
+      status: "PAID",
+      createdAt: ts,
+    });
   });
   await assertSucceeds(aliceDb.collection("offerwallLogs").doc("ow_tx1").get());
   await assertFails(bobDb.collection("offerwallLogs").doc("ow_tx1").get());
   await assertSucceeds(ownerDb.collection("offerwallLogs").doc("ow_tx1").get());
+
+  // PR.Social zero-trust checks: clients cannot write; users read own account/log; username lock owner-only
+  await assertFails(aliceDb.collection("socialAccounts").doc(ALICE_UID).set({ userId: ALICE_UID, igUsername: "fake", status: "CONFIRMED" }));
+  await assertSucceeds(aliceDb.collection("socialAccounts").doc(ALICE_UID).get());
+  await assertFails(bobDb.collection("socialAccounts").doc(ALICE_UID).get());
+  await assertSucceeds(ownerDb.collection("socialAccounts").doc(ALICE_UID).get());
+  await assertFails(aliceDb.collection("socialUsernames").doc("alice_ig").get());
+  await assertSucceeds(ownerDb.collection("socialUsernames").doc("alice_ig").get());
+  await assertFails(aliceDb.collection("socialTaskLogs").doc("soc_fake").set({ userId: ALICE_UID, leaves: 999, status: "PAID" }));
+  await assertSucceeds(aliceDb.collection("socialTaskLogs").doc("soc_tx1").get());
+  await assertFails(bobDb.collection("socialTaskLogs").doc("soc_tx1").get());
+  await assertSucceeds(ownerDb.collection("socialTaskLogs").doc("soc_tx1").get());
 
   // Seed Alice & Bob profiles
   await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validUser(ALICE_UID, "alice@example.com", ts)));

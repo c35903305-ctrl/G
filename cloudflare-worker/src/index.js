@@ -508,6 +508,152 @@ async function addReferralCommissionWrite(cfg, accessToken, writes, {
 
 // --- Route Handler ---
 
+function fsDeleteWrite(cfg, docPath) {
+  return { delete: docName(cfg, docPath) };
+}
+
+// --- PR.Social Worker API v1 Helpers (Instagram-only Social Tasks) ---
+
+const PR_SOCIAL_BASE = "https://api.pr.social/api/v1";
+
+function normalizeIgUsername(raw) {
+  let clean = String(raw || "").trim();
+  clean = clean.replace(/^https?:\/\/(www\.)?instagram\.com\//i, "");
+  clean = clean.split("?")[0].split("#")[0].split("/")[0];
+  clean = clean.replace(/^@+/, "").trim().toLowerCase();
+  if (!/^[a-z0-9._]{1,30}$/.test(clean)) return "";
+  return clean;
+}
+
+function classifyInstagramService(svc) {
+  const hay = [
+    svc?.platform,
+    svc?.network,
+    svc?.category,
+    svc?.type,
+    svc?.name,
+    svc?.title,
+  ].filter(Boolean).join(" ").toLowerCase();
+  const isIg = hay.includes("instagram") || /\big\b/.test(hay) || hay.startsWith("ig_");
+  if (!isIg) return null;
+  if (hay.includes("follow") || hay.includes("subscrib")) return "FOLLOW";
+  if (hay.includes("like") || hay.includes("heart")) return "LIKE";
+  return null;
+}
+
+function friendlyPrSocialError(code, retryAfter = 0) {
+  const c = String(code || "").toLowerCase();
+  switch (c) {
+    case "empty":
+      return `No Instagram tasks available right now. Please retry in ${retryAfter || 60}s.`;
+    case "flood":
+      return `Too many requests. Please wait ${retryAfter || 60}s and try again.`;
+    case "account_limit":
+      return `Instagram daily/hourly limit reached. Please wait ${retryAfter || 120}s.`;
+    case "account_paused":
+      return `Your Instagram account is temporarily paused. Retry in ${retryAfter || 120}s.`;
+    case "account_check_pending":
+      return "Your Instagram account check is still in progress. Please wait a moment.";
+    case "account_check_failed":
+      return "Your Instagram account failed verification. Check it is public and active.";
+    case "account_not_linked":
+      return "Your Instagram username is not linked. Please link it again.";
+    case "taken":
+      return "This Instagram username is already linked to another account on PR.Social.";
+    case "on_site":
+      return "This Instagram username is already registered directly on PR.Social website.";
+    case "completion_not_registered":
+      return "The task closed before your action was verified.";
+    case "order_not_taken":
+      return "This task assignment expired. Please grab a new task.";
+    case "service_id_invalid":
+      return "This task service is no longer active. Please refresh tasks.";
+    case "api_token_invalid":
+    case "api_key_not_active":
+    case "api_key_blocked":
+      return "Social tasks service is temporarily unavailable (admin key issue).";
+    case "service_unavailable":
+    case "server_error":
+    case "busy":
+      return "PR.Social is busy right now. Please retry shortly.";
+    default:
+      return code ? `Task error: ${code}` : "Unable to reach PR.Social right now.";
+  }
+}
+
+async function prSocialRequest(apiToken, method, endpoint, { query = {}, body = null } = {}) {
+  const url = new URL(`${PR_SOCIAL_BASE}${endpoint}`);
+  url.searchParams.set("api_token", apiToken);
+  for (const [k, v] of Object.entries(query)) {
+    if (v !== undefined && v !== null && String(v) !== "") {
+      url.searchParams.set(k, String(v));
+    }
+  }
+  const init = { method, headers: {} };
+  if (method === "POST" && body !== null) {
+    init.headers["Content-Type"] = "application/json";
+    init.body = JSON.stringify(body);
+  }
+  const res = await fetch(url.toString(), init);
+  if (res.status === 429) {
+    const retry = Math.max(15, parseInt(res.headers.get("Retry-After") || "60", 10) || 60);
+    return { error: "flood", retry_after: retry, _httpStatus: 429 };
+  }
+  const data = await res.json().catch(() => ({ error: "server_error" }));
+  if (!res.ok && !data.error) {
+    return { error: res.status === 400 ? "bad_request" : "service_unavailable", _httpStatus: res.status };
+  }
+  return data;
+}
+
+function parseActiveOrderFromAccount(acct, nowMs = Date.now()) {
+  if (!acct || !acct.activeOrderId) return null;
+  const expiresAtMs = Number(acct.activeOrderExpiresAtMs || 0);
+  const status = String(acct.activeOrderStatus || "ASSIGNED").toUpperCase();
+  if (status === "ASSIGNED" && expiresAtMs > 0 && nowMs > expiresAtMs) {
+    return null;
+  }
+  return {
+    orderId: String(acct.activeOrderId),
+    url: String(acct.activeOrderUrl || ""),
+    serviceId: String(acct.activeServiceId || ""),
+    serviceType: String(acct.activeServiceType || "LIKE"),
+    rate: Number(acct.activeOrderRate || 0),
+    rewardLeaves: Math.max(1, Number(acct.activeOrderRewardLeaves || 1)),
+    status,
+    isExam: status === "EXAM" || Boolean(acct.activeOrderIsExam),
+    expiresAtMs,
+    retryAtMs: Number(acct.activeOrderRetryAtMs || 0),
+  };
+}
+
+function buildSocialAccountResponse(acct, nowMs = Date.now()) {
+  if (!acct) return null;
+  return {
+    igUsername: String(acct.igUsername || ""),
+    status: String(acct.status || "EXAM"),
+    totalCompleted: Number(acct.totalCompleted || 0),
+    totalLeavesEarned: Number(acct.totalLeavesEarned || 0),
+    lastError: String(acct.lastError || ""),
+    activeOrder: parseActiveOrderFromAccount(acct, nowMs),
+  };
+}
+
+function emptyActiveOrderFields() {
+  return {
+    activeOrderId: "",
+    activeOrderUrl: "",
+    activeServiceId: "",
+    activeServiceType: "",
+    activeOrderRate: 0,
+    activeOrderRewardLeaves: 0,
+    activeOrderStatus: "",
+    activeOrderIsExam: false,
+    activeOrderExpiresAtMs: 0,
+    activeOrderRetryAtMs: 0,
+  };
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === "OPTIONS") {
@@ -1159,6 +1305,599 @@ export default {
           ok: true,
           url: signedUrl,
           expiresAt: Number(expires),
+        });
+      }
+
+      // 9) PR.Social (Instagram-only) Status
+      if (path === "/api/social/status") {
+        const [appCfgDoc, acctDoc] = await Promise.all([
+          fsGet(cfg, accessToken, "appConfig/public"),
+          fsGet(cfg, accessToken, `socialAccounts/${auth.uid}`),
+        ]);
+        const appCfg = appCfgDoc?.data || {};
+        const nowMs = Date.now();
+        let acct = acctDoc?.data || null;
+
+        // Clear stale expired ASSIGNED order automatically (never clear ON_CHECK while PR.Social verifies)
+        if (acct && acct.activeOrderId && String(acct.activeOrderStatus || "ASSIGNED") === "ASSIGNED") {
+          const exp = Number(acct.activeOrderExpiresAtMs || 0);
+          if (exp > 0 && nowMs > exp) {
+            const cleared = { ...emptyActiveOrderFields(), updatedAt: new Date(nowMs) };
+            await fsCommit(cfg, accessToken, [
+              fsUpdateWrite(cfg, `socialAccounts/${auth.uid}`, cleared),
+            ]).catch(() => {});
+            acct = { ...acct, ...cleared };
+          }
+        }
+
+        return jsonResponse({
+          ok: true,
+          enabled: appCfg.socialEnabled !== false,
+          configured: Boolean(String(env.PR_SOCIAL_API_TOKEN || "").trim()),
+          multiplier: Math.max(1, Math.min(100000, Number(appCfg.prSocialCoinsMultiplier ?? 1000) || 1000)),
+          allowLikes: appCfg.socialAllowLikes !== false,
+          allowFollows: appCfg.socialAllowFollows !== false,
+          serverNowMs: nowMs,
+          account: buildSocialAccountResponse(acct, nowMs),
+        });
+      }
+
+      // 10) PR.Social Link Instagram Account
+      if (path === "/api/social/link") {
+        const apiToken = String(env.PR_SOCIAL_API_TOKEN || "").trim();
+        if (!apiToken) {
+          return jsonResponse({ error: "PR.Social API token not configured on Cloudflare Worker." }, 503);
+        }
+        const igUsername = normalizeIgUsername(body.username);
+        if (!igUsername) {
+          return jsonResponse({ error: "Enter a valid Instagram username (letters, numbers, . or _)." }, 400);
+        }
+
+        const [appCfgDoc, userDoc, existingAcctDoc, usernameLockDoc] = await Promise.all([
+          fsGet(cfg, accessToken, "appConfig/public"),
+          fsGet(cfg, accessToken, `users/${auth.uid}`),
+          fsGet(cfg, accessToken, `socialAccounts/${auth.uid}`),
+          fsGet(cfg, accessToken, `socialUsernames/${igUsername}`),
+        ]);
+        const appCfg = appCfgDoc?.data || {};
+        if (appCfg.socialEnabled === false) {
+          return jsonResponse({ error: "Social tasks are currently disabled." }, 403);
+        }
+        if (userDoc?.data?.banned) {
+          return jsonResponse({ error: "Account is suspended." }, 403);
+        }
+        if (usernameLockDoc?.data?.userId && usernameLockDoc.data.userId !== auth.uid) {
+          return jsonResponse({ error: "This Instagram username is already linked to another Leaf Rewards user." }, 409);
+        }
+
+        const prevAcct = existingAcctDoc?.data || null;
+        const prRes = await prSocialRequest(apiToken, "POST", "/accounts/add", {
+          body: { platform: "instagram", usernames: [igUsername] },
+        });
+        if (prRes.error) {
+          return jsonResponse({
+            error: friendlyPrSocialError(prRes.error, prRes.retry_after),
+            code: prRes.error,
+            retryAfter: Number(prRes.retry_after || 0),
+          }, 200);
+        }
+
+        // Inspect per-account result if PR.Social returns detailed lists/maps
+        let nextStatus = "EXAM";
+        const resultStr = JSON.stringify(prRes).toLowerCase();
+        if (resultStr.includes('"taken"') && !resultStr.includes("added")) {
+          return jsonResponse({ error: friendlyPrSocialError("taken"), code: "taken" }, 200);
+        }
+        if (resultStr.includes('"on_site"') && !resultStr.includes("added")) {
+          return jsonResponse({ error: friendlyPrSocialError("on_site"), code: "on_site" }, 200);
+        }
+        if (resultStr.includes('"confirmed"')) {
+          nextStatus = "CONFIRMED";
+        } else if (resultStr.includes('"account_check_pending"') || resultStr.includes('"checking"')) {
+          nextStatus = "PENDING";
+        }
+
+        // Best-effort unlink old username if switching
+        const oldUsername = normalizeIgUsername(prevAcct?.igUsername);
+        if (oldUsername && oldUsername !== igUsername) {
+          await prSocialRequest(apiToken, "POST", "/accounts/unlink", {
+            body: { platform: "instagram", usernames: [oldUsername] },
+          }).catch(() => {});
+        }
+
+        const now = new Date();
+        const acctData = {
+          userId: auth.uid,
+          igUsername,
+          status: prevAcct && oldUsername === igUsername && prevAcct.status === "CONFIRMED" ? "CONFIRMED" : nextStatus,
+          totalCompleted: Number(prevAcct?.totalCompleted || 0),
+          totalLeavesEarned: Number(prevAcct?.totalLeavesEarned || 0),
+          lastError: "",
+          ...emptyActiveOrderFields(),
+          updatedAt: now,
+        };
+        const writes = [
+          fsSetWrite(cfg, `socialAccounts/${auth.uid}`, acctData),
+          fsSetWrite(cfg, `socialUsernames/${igUsername}`, {
+            userId: auth.uid,
+            igUsername,
+            createdAt: now,
+          }),
+        ];
+        if (oldUsername && oldUsername !== igUsername) {
+          writes.push(fsDeleteWrite(cfg, `socialUsernames/${oldUsername}`));
+        }
+        await fsCommit(cfg, accessToken, writes);
+
+        return jsonResponse({
+          ok: true,
+          account: buildSocialAccountResponse(acctData, now.getTime()),
+        });
+      }
+
+      // 11) PR.Social List Available Instagram Services ONLY
+      if (path === "/api/social/services") {
+        const apiToken = String(env.PR_SOCIAL_API_TOKEN || "").trim();
+        if (!apiToken) {
+          return jsonResponse({ error: "PR.Social API token not configured on Cloudflare Worker." }, 503);
+        }
+        const appCfgDoc = await fsGet(cfg, accessToken, "appConfig/public");
+        const appCfg = appCfgDoc?.data || {};
+        if (appCfg.socialEnabled === false) {
+          return jsonResponse({ error: "Social tasks are currently disabled." }, 403);
+        }
+        const multiplier = Math.max(1, Math.min(100000, Number(appCfg.prSocialCoinsMultiplier ?? 1000) || 1000));
+        const allowLikes = appCfg.socialAllowLikes !== false;
+        const allowFollows = appCfg.socialAllowFollows !== false;
+
+        const prRes = await prSocialRequest(apiToken, "GET", "/services");
+        if (prRes.error) {
+          return jsonResponse({
+            error: friendlyPrSocialError(prRes.error, prRes.retry_after),
+            code: prRes.error,
+            retryAfter: Number(prRes.retry_after || 0),
+          }, 200);
+        }
+
+        const rawList = Array.isArray(prRes)
+          ? prRes
+          : (Array.isArray(prRes.services) ? prRes.services : (Array.isArray(prRes.data) ? prRes.data : []));
+
+        const igServices = [];
+        for (const svc of rawList) {
+          const kind = classifyInstagramService(svc);
+          if (!kind) continue;
+          if (kind === "LIKE" && !allowLikes) continue;
+          if (kind === "FOLLOW" && !allowFollows) continue;
+          const sid = String(svc.service_id ?? svc.id ?? "").trim();
+          if (!sid) continue;
+          const rate = Number(svc.rate ?? svc.price ?? svc.pay_rate ?? 0) || 0;
+          const available = Number(svc.available ?? svc.orders ?? svc.count ?? svc.waiting ?? 0) || 0;
+          const delaySec = Number(svc.delay ?? 0) || 0;
+          igServices.push({
+            serviceId: sid,
+            name: String(svc.name || svc.title || `Instagram ${kind === "LIKE" ? "Like" : "Follow"}`),
+            serviceType: kind,
+            rate,
+            rewardLeaves: Math.max(1, Math.round(rate * multiplier)),
+            available,
+            delaySec,
+          });
+        }
+        igServices.sort((a, b) => {
+          if (a.serviceType !== b.serviceType) return a.serviceType === "LIKE" ? -1 : 1;
+          return b.available - a.available;
+        });
+
+        return jsonResponse({ ok: true, services: igServices, multiplier });
+      }
+
+      // 12) PR.Social Take One Instagram Order (Single Mode /getOrder + Exam Fallback)
+      if (path === "/api/social/order") {
+        const apiToken = String(env.PR_SOCIAL_API_TOKEN || "").trim();
+        if (!apiToken) {
+          return jsonResponse({ error: "PR.Social API token not configured on Cloudflare Worker." }, 503);
+        }
+        const [appCfgDoc, userDoc, acctDoc] = await Promise.all([
+          fsGet(cfg, accessToken, "appConfig/public"),
+          fsGet(cfg, accessToken, `users/${auth.uid}`),
+          fsGet(cfg, accessToken, `socialAccounts/${auth.uid}`),
+        ]);
+        const appCfg = appCfgDoc?.data || {};
+        if (appCfg.socialEnabled === false) {
+          return jsonResponse({ error: "Social tasks are currently disabled." }, 403);
+        }
+        if (userDoc?.data?.banned) {
+          return jsonResponse({ error: "Account is suspended." }, 403);
+        }
+        const acct = acctDoc?.data || null;
+        if (!acct || !acct.igUsername) {
+          return jsonResponse({ error: "Please link your Instagram username first.", code: "account_not_linked" }, 400);
+        }
+
+        const nowMs = Date.now();
+        const existingActive = parseActiveOrderFromAccount(acct, nowMs);
+        if (existingActive) {
+          return jsonResponse({
+            ok: true,
+            activeOrder: existingActive,
+            account: buildSocialAccountResponse(acct, nowMs),
+          });
+        }
+
+        const multiplier = Math.max(1, Math.min(100000, Number(appCfg.prSocialCoinsMultiplier ?? 1000) || 1000));
+        const requestedServiceId = String(body.serviceId || "").trim();
+        const requestedType = String(body.serviceType || "LIKE").toUpperCase() === "FOLLOW" ? "FOLLOW" : "LIKE";
+        const isExam = Boolean(body.isExam) || acct.status === "EXAM";
+
+        let prOrder = null;
+        let usedExamPost = false;
+
+        if (requestedServiceId) {
+          prOrder = await prSocialRequest(apiToken, "GET", "/getOrder", {
+            query: {
+              service_id: requestedServiceId,
+              account_identity: acct.igUsername,
+            },
+          });
+        }
+
+        // If account needs first-like exam and regular like orders are empty, fall back to PR.Social confirmation post
+        if (isExam && (!prOrder || prOrder.error === "empty" || !requestedServiceId)) {
+          const examRes = await prSocialRequest(apiToken, "GET", "/accounts/confirm", {
+            query: {
+              platform: "instagram",
+              account_identity: acct.igUsername,
+              post: 1,
+            },
+          });
+          if (!examRes.error && (examRes.url || examRes.post_url || examRes.link)) {
+            prOrder = examRes;
+            usedExamPost = true;
+          } else if (!prOrder) {
+            prOrder = examRes;
+          }
+        }
+
+        if (!prOrder || prOrder.error) {
+          const code = prOrder?.error || "empty";
+          const retryAfter = Math.max(15, Number(prOrder?.retry_after || 60) || 60);
+          const nextAcctStatus = code === "account_check_failed"
+            ? "FAILED"
+            : (code === "account_check_pending" ? "PENDING" : acct.status);
+          if (nextAcctStatus !== acct.status) {
+            await fsCommit(cfg, accessToken, [
+              fsUpdateWrite(cfg, `socialAccounts/${auth.uid}`, {
+                status: nextAcctStatus,
+                lastError: friendlyPrSocialError(code, retryAfter),
+                updatedAt: new Date(nowMs),
+              }),
+            ]).catch(() => {});
+          }
+          return jsonResponse({
+            error: friendlyPrSocialError(code, retryAfter),
+            code,
+            retryAfter,
+          }, 200);
+        }
+
+        const orderId = String(prOrder.order_id ?? prOrder.id ?? (usedExamPost ? `exam_${nowMs}` : "")).trim();
+        const orderUrl = String(prOrder.url ?? prOrder.post_url ?? prOrder.link ?? "").trim();
+        if (!orderId || !orderUrl || (!orderUrl.startsWith("https://") && !orderUrl.startsWith("http://"))) {
+          return jsonResponse({ error: "Received an invalid task link from PR.Social. Please retry." }, 200);
+        }
+
+        const rate = Number(prOrder.rate ?? prOrder.price ?? body.estimatedRate ?? 0) || 0;
+        const rewardLeaves = usedExamPost ? 0 : Math.max(1, Math.round(rate * multiplier));
+        const expiresAtMs = nowMs + 600_000; // PR.Social 10-minute assignment lock
+        const nextFields = {
+          activeOrderId: orderId,
+          activeOrderUrl: orderUrl,
+          activeServiceId: requestedServiceId || (usedExamPost ? "exam" : ""),
+          activeServiceType: usedExamPost ? "EXAM_POST" : requestedType,
+          activeOrderRate: rate,
+          activeOrderRewardLeaves: rewardLeaves,
+          activeOrderStatus: isExam ? "EXAM" : "ASSIGNED",
+          activeOrderIsExam: isExam,
+          activeOrderExpiresAtMs: expiresAtMs,
+          activeOrderRetryAtMs: 0,
+          lastError: "",
+          updatedAt: new Date(nowMs),
+        };
+        const updatedAcct = { ...acct, ...nextFields };
+        await fsCommit(cfg, accessToken, [
+          fsUpdateWrite(cfg, `socialAccounts/${auth.uid}`, nextFields),
+        ]);
+
+        return jsonResponse({
+          ok: true,
+          activeOrder: parseActiveOrderFromAccount(updatedAcct, nowMs),
+          account: buildSocialAccountResponse(updatedAcct, nowMs),
+        });
+      }
+
+      // 13) PR.Social Check & Credit (Supports Auto-Poll & Manual Check; ONLY credits when confirmed/paid!)
+      if (path === "/api/social/check") {
+        const apiToken = String(env.PR_SOCIAL_API_TOKEN || "").trim();
+        if (!apiToken) {
+          return jsonResponse({ error: "PR.Social API token not configured on Cloudflare Worker." }, 503);
+        }
+        const [appCfgDoc, userDoc, acctDoc] = await Promise.all([
+          fsGet(cfg, accessToken, "appConfig/public"),
+          fsGet(cfg, accessToken, `users/${auth.uid}`),
+          fsGet(cfg, accessToken, `socialAccounts/${auth.uid}`),
+        ]);
+        const appCfg = appCfgDoc?.data || {};
+        const user = userDoc?.data || null;
+        const acct = acctDoc?.data || null;
+        const nowMs = Date.now();
+        const now = new Date(nowMs);
+
+        if (!user || !acct || !acct.activeOrderId) {
+          return jsonResponse({
+            ok: true,
+            state: "NONE",
+            account: buildSocialAccountResponse(acct, nowMs),
+          });
+        }
+
+        const orderId = String(acct.activeOrderId);
+        const igUsername = String(acct.igUsername);
+        const isExamPost = String(acct.activeServiceType) === "EXAM_POST";
+        const isExam = Boolean(acct.activeOrderIsExam) || acct.status === "EXAM";
+        const txDocId = sanitizeDocId(`${orderId}_${igUsername}`, "soc_");
+
+        // Idempotency guard: never credit the same PR.Social order twice
+        const existingLog = await fsGet(cfg, accessToken, `socialTaskLogs/${txDocId}`);
+        if (existingLog?.data?.status === "PAID") {
+          const cleared = { ...emptyActiveOrderFields(), status: "CONFIRMED", updatedAt: now };
+          await fsCommit(cfg, accessToken, [fsUpdateWrite(cfg, `socialAccounts/${auth.uid}`, cleared)]);
+          return jsonResponse({
+            ok: true,
+            state: "PAID",
+            alreadyCredited: true,
+            leaves: 0,
+            account: buildSocialAccountResponse({ ...acct, ...cleared }, nowMs),
+          });
+        }
+
+        const prCheck = isExamPost
+          ? await prSocialRequest(apiToken, "GET", "/accounts/confirm", {
+              query: { platform: "instagram", account_identity: igUsername },
+            })
+          : await prSocialRequest(apiToken, "GET", "/check", {
+              query: { order_id: orderId, account_identity: igUsername },
+            });
+
+        const errCode = String(prCheck?.error || "").toLowerCase();
+        const statusStr = String(prCheck?.status || prCheck?.state || prCheck?.result || "").toLowerCase();
+        const retrySec = Math.max(15, Math.min(300, Number(prCheck?.retry_after || 20) || 20));
+
+        // 1) Still verifying (on_check / checking / waiting / pending) -> ZERO credit yet!
+        const isPending = (
+          statusStr === "on_check" ||
+          statusStr === "checking" ||
+          statusStr === "pending" ||
+          statusStr === "waiting" ||
+          errCode === "account_check_pending" ||
+          errCode === "flood" ||
+          errCode === "busy" ||
+          errCode === "service_unavailable"
+        );
+        if (isPending) {
+          const patch = {
+            activeOrderStatus: "ON_CHECK",
+            activeOrderRetryAtMs: nowMs + retrySec * 1000,
+            lastError: "",
+            updatedAt: now,
+          };
+          await fsCommit(cfg, accessToken, [fsUpdateWrite(cfg, `socialAccounts/${auth.uid}`, patch)]);
+          return jsonResponse({
+            ok: true,
+            state: "ON_CHECK",
+            retryAfter: retrySec,
+            message: errCode === "flood"
+              ? `Rate limit reached — retrying automatically in ${retrySec}s.`
+              : `PR.Social is verifying your action — auto-checking in ${retrySec}s.`,
+            account: buildSocialAccountResponse({ ...acct, ...patch }, nowMs),
+          });
+        }
+
+        // 2) Failed / closed / unseen -> close task with ZERO credit
+        const isFailed = Boolean(errCode) || (
+          statusStr === "failed" ||
+          statusStr === "rejected" ||
+          statusStr === "unpaid" ||
+          statusStr === "closed" ||
+          statusStr === "not_found" ||
+          statusStr === "expired" ||
+          statusStr === "none"
+        );
+        if (isFailed) {
+          const msg = errCode
+            ? friendlyPrSocialError(errCode, retrySec)
+            : "PR.Social could not verify this action, so it closed unpaid.";
+          const patch = {
+            ...emptyActiveOrderFields(),
+            status: errCode === "account_check_failed" ? "FAILED" : acct.status,
+            lastError: msg,
+            updatedAt: now,
+          };
+          const writes = [fsUpdateWrite(cfg, `socialAccounts/${auth.uid}`, patch)];
+          if (!isExamPost) {
+            writes.push(fsSetWrite(cfg, `socialTaskLogs/${txDocId}`, {
+              userId: auth.uid,
+              igUsername,
+              orderId,
+              serviceId: String(acct.activeServiceId || ""),
+              serviceType: String(acct.activeServiceType || "LIKE"),
+              rate: Number(acct.activeOrderRate || 0),
+              leaves: 0,
+              status: "FAILED",
+              errorCode: errCode || statusStr,
+              createdAt: now,
+            }));
+          }
+          await fsCommit(cfg, accessToken, writes);
+          return jsonResponse({
+            ok: true,
+            state: "FAILED",
+            code: errCode || statusStr,
+            message: msg,
+            account: buildSocialAccountResponse({ ...acct, ...patch }, nowMs),
+          });
+        }
+
+        // 3) Confirmed / Paid!
+        if (isExamPost) {
+          const patch = {
+            ...emptyActiveOrderFields(),
+            status: "CONFIRMED",
+            lastError: "",
+            updatedAt: now,
+          };
+          await fsCommit(cfg, accessToken, [fsUpdateWrite(cfg, `socialAccounts/${auth.uid}`, patch)]);
+          return jsonResponse({
+            ok: true,
+            state: "CONFIRMED_EXAM",
+            leaves: 0,
+            message: "Instagram account verified! You can now complete paid Instagram tasks.",
+            account: buildSocialAccountResponse({ ...acct, ...patch }, nowMs),
+          });
+        }
+
+        const multiplier = Math.max(1, Math.min(100000, Number(appCfg.prSocialCoinsMultiplier ?? 1000) || 1000));
+        const confirmedRate = Number(prCheck?.rate ?? prCheck?.paid ?? acct.activeOrderRate ?? 0) || Number(acct.activeOrderRate || 0);
+        const leaves = Math.max(1, Number(acct.activeOrderRewardLeaves || 0) || Math.round(confirmedRate * multiplier));
+        const currentMonth = monthUtcIso(now);
+
+        const nextCoins = Number(user.coins || 0) + leaves;
+        const nextTotalEarned = Number(user.totalEarned || 0) + leaves;
+        const nextNonCheckIn = Number(user.nonCheckInEarned || 0) + leaves;
+        const nextMonthly = user.earnedMonth === currentMonth
+          ? Number(user.monthlyEarned || 0) + leaves
+          : leaves;
+        const notifId = `n_soc_${nowMs}`;
+
+        const acctPatch = {
+          ...emptyActiveOrderFields(),
+          status: isExam ? "CONFIRMED" : (acct.status || "CONFIRMED"),
+          totalCompleted: Number(acct.totalCompleted || 0) + 1,
+          totalLeavesEarned: Number(acct.totalLeavesEarned || 0) + leaves,
+          lastError: "",
+          updatedAt: now,
+        };
+
+        const writes = [
+          fsUpdateWrite(cfg, `users/${auth.uid}`, {
+            coins: nextCoins,
+            totalEarned: nextTotalEarned,
+            nonCheckInEarned: nextNonCheckIn,
+            monthlyEarned: nextMonthly,
+            earnedMonth: currentMonth,
+            updatedAt: now,
+          }, userDoc.updateTime),
+          fsUpdateWrite(cfg, `socialAccounts/${auth.uid}`, acctPatch),
+          fsSetWrite(cfg, `socialTaskLogs/${txDocId}`, {
+            userId: auth.uid,
+            igUsername,
+            orderId,
+            serviceId: String(acct.activeServiceId || ""),
+            serviceType: String(acct.activeServiceType || "LIKE"),
+            rate: confirmedRate,
+            multiplier,
+            leaves,
+            status: "PAID",
+            createdAt: now,
+          }),
+          fsSetWrite(cfg, `users/${auth.uid}/taskLogs/${txDocId}`, {
+            userId: auth.uid,
+            taskType: "SOCIAL",
+            referenceId: txDocId,
+            grossCoins: leaves,
+            ownerMarginPercent: 0,
+            ownerProfitCoins: 0,
+            userCoins: leaves,
+            adVerified: true,
+            createdAt: now,
+          }),
+          fsSetWrite(cfg, `leaderboard/${currentMonth}/entries/${auth.uid}`, {
+            userId: auth.uid,
+            maskedName: maskName(user.displayName),
+            monthlyCoins: nextMonthly,
+            totalEarned: nextTotalEarned,
+            month: currentMonth,
+            updatedAt: now,
+          }),
+          fsSetWrite(cfg, `users/${auth.uid}/notifications/${notifId}`, {
+            title: "Social Task Reward Credited!",
+            body: `You earned +${leaves} leaves from Instagram task.`,
+            category: "GENERAL",
+            read: false,
+            targetScreen: "ACTIVITIES",
+            targetId: txDocId,
+            createdAt: now,
+          }),
+        ];
+
+        await addReferralCommissionWrite(cfg, accessToken, writes, {
+          fromUid: auth.uid,
+          fromName: user.displayName,
+          referrerUid: user.referrerUid,
+          sourceTask: "SOCIAL",
+          earnedCoins: leaves,
+          commissionPercent: appCfg.referralCommissionPercent ?? 10,
+        });
+
+        await fsCommit(cfg, accessToken, writes);
+
+        if (user.fcmToken) {
+          await sendFcm(cfg, accessToken, {
+            token: user.fcmToken,
+            title: "Social Task Reward Credited!",
+            body: `You earned +${leaves} leaves from Instagram task.`,
+            category: "GENERAL",
+            notifId,
+            targetScreen: "ACTIVITIES",
+            targetId: txDocId,
+          }).catch(() => {});
+        }
+
+        return jsonResponse({
+          ok: true,
+          state: "PAID",
+          leaves,
+          message: `Confirmed! +${leaves} leaves credited to your balance.`,
+          account: buildSocialAccountResponse({ ...acct, ...acctPatch }, nowMs),
+        });
+      }
+
+      // 14) PR.Social Skip (/ignore) or Broken Link (/cancel)
+      if (path === "/api/social/skip") {
+        const apiToken = String(env.PR_SOCIAL_API_TOKEN || "").trim();
+        const acctDoc = await fsGet(cfg, accessToken, `socialAccounts/${auth.uid}`);
+        const acct = acctDoc?.data || null;
+        const nowMs = Date.now();
+        const now = new Date(nowMs);
+        if (!acct || !acct.activeOrderId) {
+          return jsonResponse({ ok: true, account: buildSocialAccountResponse(acct, nowMs) });
+        }
+        const reason = String(body.reason || "ignore").toLowerCase() === "cancel" ? "cancel" : "ignore";
+        if (apiToken && String(acct.activeServiceType) !== "EXAM_POST") {
+          await prSocialRequest(apiToken, "GET", reason === "cancel" ? "/cancel" : "/ignore", {
+            query: {
+              order_id: acct.activeOrderId,
+              account_identity: acct.igUsername,
+            },
+          }).catch(() => {});
+        }
+        const cleared = { ...emptyActiveOrderFields(), lastError: "", updatedAt: now };
+        await fsCommit(cfg, accessToken, [
+          fsUpdateWrite(cfg, `socialAccounts/${auth.uid}`, cleared),
+        ]);
+        return jsonResponse({
+          ok: true,
+          account: buildSocialAccountResponse({ ...acct, ...cleared }, nowMs),
         });
       }
 

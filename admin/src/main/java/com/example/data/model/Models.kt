@@ -151,6 +151,10 @@ data class AppConfig(
     val contestContentMaxSubmissions: Long = 5L,
     val offerwallEnabled: Boolean = true,
     val offerwallCoinsMultiplier: Long = 1L,
+    val socialEnabled: Boolean = true,
+    val prSocialCoinsMultiplier: Long = 1000L,
+    val socialAllowLikes: Boolean = true,
+    val socialAllowFollows: Boolean = true,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
     fun toMap(): Map<String, Any> = mapOf(
@@ -208,6 +212,10 @@ data class AppConfig(
         "contestContentMaxSubmissions" to contestContentMaxSubmissions.coerceIn(1L, 20L),
         "offerwallEnabled" to offerwallEnabled,
         "offerwallCoinsMultiplier" to offerwallCoinsMultiplier.coerceIn(1L, 100000L),
+        "socialEnabled" to socialEnabled,
+        "prSocialCoinsMultiplier" to prSocialCoinsMultiplier.coerceIn(1L, 100000L),
+        "socialAllowLikes" to socialAllowLikes,
+        "socialAllowFollows" to socialAllowFollows,
         "updatedAt" to FieldValue.serverTimestamp(),
     )
 
@@ -279,6 +287,10 @@ data class AppConfig(
                 contestContentMaxSubmissions = ((raw["contestContentMaxSubmissions"] as? Number)?.toLong() ?: 5L).coerceIn(1L, 20L),
                 offerwallEnabled = raw["offerwallEnabled"] as? Boolean ?: true,
                 offerwallCoinsMultiplier = ((raw["offerwallCoinsMultiplier"] as? Number)?.toLong() ?: 1L).coerceIn(1L, 100000L),
+                socialEnabled = raw["socialEnabled"] as? Boolean ?: true,
+                prSocialCoinsMultiplier = ((raw["prSocialCoinsMultiplier"] as? Number)?.toLong() ?: 1000L).coerceIn(1L, 100000L),
+                socialAllowLikes = raw["socialAllowLikes"] as? Boolean ?: true,
+                socialAllowFollows = raw["socialAllowFollows"] as? Boolean ?: true,
                 updatedAt = raw["updatedAt"] as? Timestamp,
             )
         }
