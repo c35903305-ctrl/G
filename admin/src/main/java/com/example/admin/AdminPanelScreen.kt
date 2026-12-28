@@ -150,7 +150,8 @@ fun AdminPanelScreen(
     vm: AdminViewModel,
     onSignOut: () -> Unit,
 ) {
-    val tabs = listOf("Overview", "Withdraws", "Users", "Tickets", "Contests", "News", "Notify", "Settings")
+    val mpAlertCount = state.marketplace.disputeCounts.totalOpen + state.marketplace.reportCounts.open
+    val tabs = listOf("Overview", if (mpAlertCount > 0) "Tasks ($mpAlertCount)" else "Tasks", "Withdraws", "Users", "Tickets", "Contests", "News", "Notify", "Settings")
     var selectedTab by remember { mutableIntStateOf(0) }
     var showAlertsSheet by remember { mutableStateOf(false) }
     var inspectTargetUser by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -313,8 +314,19 @@ fun AdminPanelScreen(
                 }
 
                 when (selectedTab) {
-                    0 -> AdminOverviewTab(state)
-                    1 -> AdminWithdrawsTab(
+                    0 -> AdminDashboardTab(
+                        state = state,
+                        onRefreshMarketplace = vm::loadAdminMarketplace,
+                        onOpenTab = { idx -> selectedTab = idx },
+                    )
+                    1 -> AdminMarketplaceTab(
+                        mp = state.marketplace,
+                        onRefresh = vm::loadAdminMarketplace,
+                        onResolveDispute = vm::resolveMarketplaceDispute,
+                        onCampaignAction = vm::adminCampaignAction,
+                        onResolveReport = vm::resolveMarketplaceReport,
+                    )
+                    2 -> AdminWithdrawsTab(
                         withdraws = state.withdraws,
                         isBusy = state.isBusy,
                         onInspectUser = { uid, name ->
@@ -324,7 +336,7 @@ fun AdminPanelScreen(
                         onApprove = { wd, note -> vm.processWithdraw(wd, true, note) },
                         onRequestReject = { wd, note -> rejectTargetWithdraw = wd to note },
                     )
-                    2 -> AdminUsersTab(
+                    3 -> AdminUsersTab(
                         users = state.users,
                         isBusy = state.isBusy,
                         onOpenDetails = { u ->
@@ -336,7 +348,7 @@ fun AdminPanelScreen(
                         onClearRisk = vm::clearRiskFlag,
                         onNotifyUser = { directNotifyUser = it },
                     )
-                    3 -> AdminTicketsTab(
+                    4 -> AdminTicketsTab(
                         state = state,
                         onRefresh = vm::refreshTickets,
                         onOpenTicket = { t ->
@@ -344,14 +356,14 @@ fun AdminPanelScreen(
                             vm.loadTicketMessages(t.id)
                         },
                     )
-                    4 -> AdminContestsTab(
+                    5 -> AdminContestsTab(
                         state = state,
                         onUpdateSubmission = { sub, status, days, note, onDone ->
                             vm.updateContentSubmission(sub, status, days, note, onDone)
                         },
                         onSaveConfig = vm::saveConfig,
                     )
-                    5 -> AdminNewsTab(
+                    6 -> AdminNewsTab(
                         newsItems = state.newsItems,
                         isBusy = state.isBusy,
                         onCreateNews = { t, b, tag, pinned, sendPush, onDone ->
@@ -360,7 +372,7 @@ fun AdminPanelScreen(
                         onTogglePin = vm::toggleNewsPin,
                         onDeleteNews = vm::deleteNewsItem,
                     )
-                    6 -> AdminBroadcastTab(
+                    7 -> AdminBroadcastTab(
                         isBusy = state.isBusy,
                         onSendGlobal = { t, b, c -> vm.sendGlobalNotification(t, b, c) },
                     )

@@ -22,8 +22,10 @@ import com.example.data.model.TaskLog
 import com.example.data.model.TicketMessage
 import com.example.data.model.UserProfile
 import com.example.data.model.WithdrawRequest
+import com.example.data.remote.BackendApiClient
 import com.example.data.remote.ExchangeRateRepository
 import com.example.data.repository.FirestoreRepository
+import org.json.JSONObject
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -64,6 +66,7 @@ data class AdminUiState(
     val isBusy: Boolean = false,
     val isLoadingTickets: Boolean = false,
     val isLoadingMessages: Boolean = false,
+    val marketplace: AdminMarketplaceState = AdminMarketplaceState(),
     val bannerMessage: String? = null,
     val errorMessage: String? = null,
 )
@@ -135,8 +138,11 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
 
         jobs += viewModelScope.launch {
             repository.observeAppConfig().catch { }.collect { cfg ->
-                com.example.data.remote.BackendApiClient.workerUrl = cfg.workerUrl
+                BackendApiClient.workerUrl = cfg.workerUrl
                 _uiState.update { it.copy(config = cfg) }
+                if (!_uiState.value.marketplace.loadedOnce && BackendApiClient.isConfigured()) {
+                    loadAdminMarketplace()
+                }
             }
         }
         jobs += viewModelScope.launch {
@@ -474,6 +480,152 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
             repository.deleteNewsItem(id)
                 .onSuccess { _uiState.update { it.copy(isBusy = false, bannerMessage = "News item deleted") } }
                 .onFailure { err -> _uiState.update { it.copy(isBusy = false, errorMessage = err.toUserFriendlyMessage()) } }
+        }
+    }
+
+    fun loadAdminMarketplace() {
+        if (!BackendApiClient.isConfigured()) {
+            _uiState.update {
+                it.copy(marketplace = it.marketplace.copy(isLoading = false, error = "Worker URL not configured."))
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(marketplace = it.marketplace.copy(isLoading = true, error = null))
+            }
+            BackendApiClient.post("/api/admin/marketplace/overview", JSONObject())
+                .onSuccess { json ->
+                    if (json.has("error") && !json.optBoolean("ok", false)) {
+                        _uiState.update {
+                            it.copy(marketplace = it.marketplace.copy(isLoading = false, error = json.optString("error")))
+                        }
+                    } else {
+                        _uiState.update { it.copy(marketplace = parseAdminMarketplaceOverview(json)) }
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(marketplace = it.marketplace.copy(isLoading = false, error = err.toUserFriendlyMessage()))
+                    }
+                }
+        }
+    }
+
+    fun resolveMarketplaceDispute(disputeId: String, action: String, adminNote: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(marketplace = it.marketplace.copy(isActionBusy = true), errorMessage = null, bannerMessage = null) }
+            val body = JSONObject()
+                .put("disputeId", disputeId)
+                .put("action", action)
+                .put("adminNote", adminNote)
+            BackendApiClient.post("/api/admin/marketplace/dispute/resolve", body)
+                .onSuccess { json ->
+                    if (json.has("error") && !json.optBoolean("ok", false)) {
+                        _uiState.update {
+                            it.copy(
+                                marketplace = it.marketplace.copy(isActionBusy = false),
+                                errorMessage = json.optString("error"),
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                marketplace = it.marketplace.copy(isActionBusy = false),
+                                bannerMessage = "Dispute resolved (${json.optString("resolution", action)})!",
+                            )
+                        }
+                        loadAdminMarketplace()
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            marketplace = it.marketplace.copy(isActionBusy = false),
+                            errorMessage = err.toUserFriendlyMessage(),
+                        )
+                    }
+                }
+        }
+    }
+
+    fun adminCampaignAction(campaignId: String, action: String, reason: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(marketplace = it.marketplace.copy(isActionBusy = true), errorMessage = null, bannerMessage = null) }
+            val body = JSONObject()
+                .put("campaignId", campaignId)
+                .put("action", action)
+                .put("reason", reason)
+            BackendApiClient.post("/api/admin/marketplace/campaign/action", body)
+                .onSuccess { json ->
+                    if (json.has("error") && !json.optBoolean("ok", false)) {
+                        _uiState.update {
+                            it.copy(
+                                marketplace = it.marketplace.copy(isActionBusy = false),
+                                errorMessage = json.optString("error"),
+                            )
+                        }
+                    } else {
+                        val refunded = json.optDouble("refundedUsd", 0.0)
+                        val msg = if (action == "CANCEL" && refunded > 0.0) {
+                            "Task cancelled & $${String.format(java.util.Locale.US, "%.2f", refunded)} refunded!"
+                        } else {
+                            "Task updated (${json.optString("status", action)})!"
+                        }
+                        _uiState.update {
+                            it.copy(
+                                marketplace = it.marketplace.copy(isActionBusy = false),
+                                bannerMessage = msg,
+                            )
+                        }
+                        loadAdminMarketplace()
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            marketplace = it.marketplace.copy(isActionBusy = false),
+                            errorMessage = err.toUserFriendlyMessage(),
+                        )
+                    }
+                }
+        }
+    }
+
+    fun resolveMarketplaceReport(reportId: String, status: String, adminNote: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(marketplace = it.marketplace.copy(isActionBusy = true), errorMessage = null, bannerMessage = null) }
+            val body = JSONObject()
+                .put("reportId", reportId)
+                .put("status", status)
+                .put("adminNote", adminNote)
+            BackendApiClient.post("/api/admin/marketplace/report/resolve", body)
+                .onSuccess { json ->
+                    if (json.has("error") && !json.optBoolean("ok", false)) {
+                        _uiState.update {
+                            it.copy(
+                                marketplace = it.marketplace.copy(isActionBusy = false),
+                                errorMessage = json.optString("error"),
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                marketplace = it.marketplace.copy(isActionBusy = false),
+                                bannerMessage = "Report marked $status.",
+                            )
+                        }
+                        loadAdminMarketplace()
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            marketplace = it.marketplace.copy(isActionBusy = false),
+                            errorMessage = err.toUserFriendlyMessage(),
+                        )
+                    }
+                }
         }
     }
 

@@ -73,6 +73,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.core.AnalyticsTracker
 import com.example.core.DashboardMode
 import com.example.core.LocalStrings
 import com.example.core.NotificationHelper
@@ -169,6 +170,9 @@ private fun CoinMintRoot(
         val current = Firebase.auth.currentUser
         activeUid = current?.uid
         activeUid?.let {
+            AnalyticsTracker.init(context)
+            AnalyticsTracker.setUserId(it)
+            AnalyticsTracker.logLogin("google")
             vm.bindUserSession(it)
             NotificationSyncWorker.schedule(context)
             requestNotifPermissionIfNeeded()
@@ -462,6 +466,26 @@ private fun UserAppShell(
         state.errorMessage?.let { snackbarHost.showSnackbar(it); vm.clearMessages() }
     }
 
+    LaunchedEffect(currentTab, overlayPage, menuSubScreen, isAdvMode) {
+        val screenName = when {
+            overlayPage != OverlayPage.NONE -> overlayPage.name
+            currentTab == menuTabIdx && menuSubScreen != MenuSubScreen.NONE -> "MENU_${menuSubScreen.name}"
+            isAdvMode -> when (currentTab) {
+                0 -> "ADVERTISER_DASHBOARD"
+                1 -> "ADVERTISER_WALLET"
+                else -> "ADVERTISER_MENU"
+            }
+            else -> when (currentTab) {
+                0 -> "HOME"
+                1 -> "CONTESTS"
+                2 -> "EARN"
+                3 -> "WALLET"
+                else -> "MENU"
+            }
+        }
+        AnalyticsTracker.logScreen(screenName)
+    }
+
     val menuContent: @Composable () -> Unit = {
         when (menuSubScreen) {
             MenuSubScreen.PROFILE -> {
@@ -718,10 +742,6 @@ private fun UserAppShell(
                                     },
                                     onNavigateToEarn = { currentTab = 2 },
                                     onNavigateToWithdraw = { currentTab = 3 },
-                                    onOpenSocialPage = { page, serviceId ->
-                                        socialInitialServiceId = serviceId
-                                        overlayPage = if (page == SocialTaskPage.FOLLOW) OverlayPage.SOCIAL_FOLLOW else OverlayPage.SOCIAL_LIKE
-                                    },
                                 )
                                 1 -> ContestsScreen(
                                     state = state,

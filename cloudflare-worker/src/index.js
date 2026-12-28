@@ -2812,6 +2812,7 @@ export default {
           const patch = {
             ...emptyActiveOrderFields(),
             status: errCode === "account_check_failed" ? "FAILED" : acct.status,
+            nextRetryAtMs: nowMs + 5000,
             lastError: msg,
             updatedAt: now,
           };
@@ -2834,6 +2835,7 @@ export default {
           return jsonResponse({
             ok: true,
             state: "FAILED",
+            retryAfter: 5,
             code: errCode || statusStr,
             message: msg,
             account: buildSocialAccountResponse({ ...acct, ...patch }, nowMs),
@@ -2845,6 +2847,7 @@ export default {
           const patch = {
             ...emptyActiveOrderFields(),
             status: "CONFIRMED",
+            nextRetryAtMs: nowMs + 5000,
             lastError: "",
             updatedAt: now,
           };
@@ -2852,6 +2855,7 @@ export default {
           return jsonResponse({
             ok: true,
             state: "CONFIRMED_EXAM",
+            retryAfter: 5,
             leaves: 0,
             message: "Instagram account verified! You can now complete paid Instagram tasks.",
             account: buildSocialAccountResponse({ ...acct, ...patch }, nowMs),
@@ -2879,6 +2883,7 @@ export default {
           status: isExam ? "CONFIRMED" : (acct.status || "CONFIRMED"),
           totalCompleted: Number(acct.totalCompleted || 0) + 1,
           totalLeavesEarned: Number(acct.totalLeavesEarned || 0) + leaves,
+          nextRetryAtMs: nowMs + 5000,
           lastError: "",
           updatedAt: now,
         };
@@ -2961,6 +2966,7 @@ export default {
         return jsonResponse({
           ok: true,
           state: "PAID",
+          retryAfter: 5,
           leaves,
           message: `Confirmed! +${leaves} leaves credited to your balance.`,
           account: buildSocialAccountResponse({ ...acct, ...acctPatch }, nowMs),
@@ -2987,12 +2993,13 @@ export default {
             },
           }).catch((e) => ({ error: e?.message || "skip_request_failed" }));
         }
-        const cleared = { ...emptyActiveOrderFields(), lastError: "", updatedAt: now };
+        const cleared = { ...emptyActiveOrderFields(), nextRetryAtMs: nowMs + 5000, lastError: "", updatedAt: now };
         await fsCommit(cfg, accessToken, [
           fsUpdateWrite(cfg, `socialAccounts/${auth.uid}`, cleared),
         ]);
         return jsonResponse({
           ok: true,
+          retryAfter: 5,
           prError: prSkipResponse?.error ? String(prSkipResponse.error) : "",
           account: buildSocialAccountResponse({ ...acct, ...cleared }, nowMs),
         });
@@ -3436,12 +3443,18 @@ export default {
           } else if (st === "PENDING" || st === "RECHECK_PENDING" || st === "RESERVED") {
             workerStats.pending++;
             if (st !== "RESERVED") {
-              workerStats.pendingLeaves += Math.max(1, Math.round(Number(d.workerNetUsd || 0) * gw.coinsPerUsd));
+              workerStats.pendingLeaves += Number(d.workerLeaves || 0) > 0
+                ? Number(d.workerLeaves)
+                : Math.max(1, Math.round(Number(d.workerNetUsd || 0) * gw.coinsPerUsd));
             }
           } else if (st === "REJECTED_OPEN") {
             workerStats.rejectedOpen++;
           } else if (st === "FINAL_REJECTED") {
             workerStats.rejected++;
+          } else if (st === "APPEALED") {
+            workerStats.pendingLeaves += Number(d.workerLeaves || 0) > 0
+              ? Number(d.workerLeaves)
+              : Math.max(1, Math.round(Number(d.workerNetUsd || 0) * gw.coinsPerUsd));
           }
           if (d.recheckUsed || st === "RECHECK_PENDING") workerStats.recheckCount++;
           if (st === "APPEALED") workerStats.appealCount++;
@@ -4188,25 +4201,25 @@ export default {
             createdAt: now,
             updatedAt: now,
           }),
-        ]);
-        await Promise.allSettled([
-          notifyMarketplaceUser(cfg, accessToken, {
-            uid: s.workerId,
-            notifId: `n_mp_cb_w_${nowMs}`,
-            title: "Chargeback Review Opened",
-            body: `Advertiser requested Admin chargeback review for "${s.campaignName || "a task"}".`,
-            targetId: sid,
-            now,
-          }),
-          notifyMarketplaceUser(cfg, accessToken, {
-            uid: auth.uid,
-            notifId: `n_mp_cb_a_${nowMs}`,
-            title: "Chargeback Request Sent",
-            body: `Your chargeback request for "${s.campaignName || "your task"}" is under Admin review.`,
-            targetId: sid,
-            now,
+          fsSetWrite(cfg, `ownerNotifications/oa_cb_${nowMs}`, {
+            title: "New Chargeback Request",
+            body: `Chargeback opened for "${s.campaignName || "task"}" ($${usdRound(s.rewardUsd || 0).toFixed(2)}).`,
+            category: "GENERAL",
+            read: false,
+            targetScreen: "ADMIN_MARKETPLACE",
+            targetId: dispId,
+            createdAt: now,
           }),
         ]);
+        // Only notify the advertiser (do NOT push/notify worker on chargeback request)
+        await notifyMarketplaceUser(cfg, accessToken, {
+          uid: auth.uid,
+          notifId: `n_mp_cb_a_${nowMs}`,
+          title: "Chargeback Request Sent",
+          body: `Your chargeback request for "${s.campaignName || "your task"}" is under Admin review.`,
+          targetId: sid,
+          now,
+        }).catch(() => {});
         return jsonResponse({ ok: true, status: "CHARGEBACK_OPEN", disputeId: dispId });
       }
 
@@ -4241,6 +4254,547 @@ export default {
           }),
         ]);
         return jsonResponse({ ok: true, reportId: rid });
+      }
+
+      // ================================================================
+      // ADMIN MARKETPLACE ANALYTICS & CONTROLS (OWNER ONLY)
+      // ================================================================
+      if (path === "/api/admin/marketplace/overview") {
+        if (!isOwner) return jsonResponse({ error: "Owner only" }, 403);
+        const appCfgDoc = await fsGet(cfg, accessToken, "appConfig/public");
+        const appCfg = appCfgDoc?.data || {};
+        await reconcileMarketplace(cfg, accessToken, appCfg).catch(() => {});
+
+        const [wallets, camps, subs, disputes, deposits, reports] = await Promise.all([
+          fsQuery(cfg, accessToken, "advertiserWallets", [], 300),
+          fsQuery(cfg, accessToken, "marketplaceCampaigns", [], 300),
+          fsQuery(cfg, accessToken, "marketplaceSubmissions", [], 500),
+          fsQuery(cfg, accessToken, "marketplaceDisputes", [], 200),
+          fsQuery(cfg, accessToken, "marketplaceDeposits", [], 200),
+          fsQuery(cfg, accessToken, "marketplaceReports", [], 150),
+        ]);
+
+        const walletTotals = {
+          advertiserCount: wallets.length,
+          totalAvailableUsd: 0,
+          totalReservedUsd: 0,
+          totalFrozenUsd: 0,
+          totalSpentUsd: 0,
+          totalDepositedUsd: 0,
+          totalCommissionUsd: 0,
+          totalPurchasedReferrals: 0,
+        };
+        for (const w of wallets) {
+          const d = w.data || {};
+          walletTotals.totalAvailableUsd = usdRound(walletTotals.totalAvailableUsd + Number(d.availableUsd || 0));
+          walletTotals.totalReservedUsd = usdRound(walletTotals.totalReservedUsd + Number(d.reservedUsd || 0));
+          walletTotals.totalFrozenUsd = usdRound(walletTotals.totalFrozenUsd + Number(d.frozenUsd || 0));
+          walletTotals.totalSpentUsd = usdRound(walletTotals.totalSpentUsd + Number(d.spentUsd || 0));
+          walletTotals.totalDepositedUsd = usdRound(walletTotals.totalDepositedUsd + Number(d.totalDepositedUsd || 0));
+          walletTotals.totalPurchasedReferrals += Number(d.totalPurchasedReferrals || 0);
+        }
+
+        const campaignCounts = { active: 0, paused: 0, completed: 0, cancelled: 0, total: camps.length };
+        const campById = new Map();
+        for (const c of camps) {
+          campById.set(c.id, c.data || {});
+          const st = String(c.data?.status || "").toUpperCase();
+          if (st === "ACTIVE") campaignCounts.active++;
+          else if (st === "PAUSED") campaignCounts.paused++;
+          else if (st === "COMPLETED") campaignCounts.completed++;
+          else if (st === "CANCELLED") campaignCounts.cancelled++;
+        }
+
+        const submissionCounts = {
+          approved: 0,
+          autoApproved: 0,
+          pending: 0,
+          recheckPending: 0,
+          rejectedOpen: 0,
+          appealed: 0,
+          finalRejected: 0,
+          chargebackApproved: 0,
+          total: 0,
+        };
+        const subById = new Map();
+        const pendingByCamp = new Map();
+
+        // Build 7-day UTC bucket series
+        const nowDate = new Date();
+        const dayBuckets = [];
+        const bucketMap = new Map();
+        for (let i = 6; i >= 0; i--) {
+          const d = new Date(Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth(), nowDate.getUTCDate() - i));
+          const key = d.toISOString().slice(0, 10);
+          const label = d.toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" });
+          const entry = { dateKey: key, label, submissions: 0, approvals: 0, depositsUsd: 0 };
+          dayBuckets.push(entry);
+          bucketMap.set(key, entry);
+        }
+
+        for (const s of subs) {
+          const d = s.data || {};
+          subById.set(s.id, d);
+          const st = String(d.status || "").toUpperCase();
+          if (!MP_SUBMITTED_STATUSES.has(st) && st !== "CHARGEBACK_APPROVED") continue;
+          submissionCounts.total++;
+          const createdKey = String(d.submittedAt || d.createdAt || "").slice(0, 10);
+          if (bucketMap.has(createdKey)) bucketMap.get(createdKey).submissions++;
+          if (st === "APPROVED") {
+            submissionCounts.approved++;
+            walletTotals.totalCommissionUsd = usdRound(walletTotals.totalCommissionUsd + Number(d.commissionUsd || Number(d.rewardUsd || 0) * MP_COMMISSION_RATE));
+            const decKey = String(d.decidedAt || d.updatedAt || "").slice(0, 10);
+            if (bucketMap.has(decKey)) bucketMap.get(decKey).approvals++;
+          } else if (st === "AUTO_APPROVED") {
+            submissionCounts.autoApproved++;
+            walletTotals.totalCommissionUsd = usdRound(walletTotals.totalCommissionUsd + Number(d.commissionUsd || Number(d.rewardUsd || 0) * MP_COMMISSION_RATE));
+            const decKey = String(d.decidedAt || d.updatedAt || "").slice(0, 10);
+            if (bucketMap.has(decKey)) bucketMap.get(decKey).approvals++;
+          } else if (st === "PENDING") {
+            submissionCounts.pending++;
+            const cid = String(d.campaignId || "");
+            pendingByCamp.set(cid, (pendingByCamp.get(cid) || 0) + 1);
+          } else if (st === "RECHECK_PENDING") {
+            submissionCounts.recheckPending++;
+            const cid = String(d.campaignId || "");
+            pendingByCamp.set(cid, (pendingByCamp.get(cid) || 0) + 1);
+          } else if (st === "REJECTED_OPEN") {
+            submissionCounts.rejectedOpen++;
+          } else if (st === "APPEALED") {
+            submissionCounts.appealed++;
+          } else if (st === "FINAL_REJECTED") {
+            submissionCounts.finalRejected++;
+          } else if (st === "CHARGEBACK_APPROVED") {
+            submissionCounts.chargebackApproved++;
+          }
+        }
+
+        const depositCounts = { paidCount: 0, paidUsd: 0, epsUsd: 0, binanceUsd: 0, pendingCount: 0 };
+        for (const dep of deposits) {
+          const d = dep.data || {};
+          const st = String(d.status || "").toUpperCase();
+          const amt = Number(d.usdAmount || d.amountUsd || 0);
+          if (st === "PAID" || st === "COMPLETED" || st === "CREDITED" || st === "VERIFIED") {
+            depositCounts.paidCount++;
+            depositCounts.paidUsd = usdRound(depositCounts.paidUsd + amt);
+            const gw = String(d.gateway || d.method || "").toUpperCase();
+            if (gw.includes("BINANCE")) depositCounts.binanceUsd = usdRound(depositCounts.binanceUsd + amt);
+            else depositCounts.epsUsd = usdRound(depositCounts.epsUsd + amt);
+            const dk = String(d.paidAt || d.createdAt || "").slice(0, 10);
+            if (bucketMap.has(dk)) bucketMap.get(dk).depositsUsd = usdRound(bucketMap.get(dk).depositsUsd + amt);
+          } else if (st === "PENDING") {
+            depositCounts.pendingCount++;
+          }
+        }
+
+        const disputeCounts = { openAppeals: 0, openChargebacks: 0, openRechecks: 0, resolved: 0, totalOpen: 0 };
+        const enrichedDisputes = disputes.map((dsp) => {
+          const d = dsp.data || {};
+          const st = String(d.status || "OPEN").toUpperCase();
+          const tp = String(d.type || "").toUpperCase();
+          if (st === "OPEN") {
+            disputeCounts.totalOpen++;
+            if (tp === "APPEAL") disputeCounts.openAppeals++;
+            else if (tp === "CHARGEBACK") disputeCounts.openChargebacks++;
+            else if (tp === "RECHECK") disputeCounts.openRechecks++;
+          } else {
+            disputeCounts.resolved++;
+          }
+          const sub = subById.get(String(d.submissionId || "")) || {};
+          const camp = campById.get(String(d.campaignId || sub.campaignId || "")) || {};
+          return {
+            id: dsp.id,
+            ...d,
+            campaignName: String(d.campaignName || sub.campaignName || camp.name || "Task"),
+            workerName: String(sub.workerName || "Worker"),
+            advertiserName: String(camp.advertiserName || ""),
+            proofText: String(sub.proofText || ""),
+            proofImageUrls: Array.isArray(sub.proofImageUrls) ? sub.proofImageUrls : [],
+            submissionStatus: String(sub.status || ""),
+            rewardUsd: usdRound(d.rewardUsd || sub.rewardUsd || camp.rewardUsd || 0),
+            workerLeaves: Number(d.workerLeaves || sub.workerLeaves || 0),
+          };
+        }).sort((a, b) => {
+          const ao = String(a.status || "").toUpperCase() === "OPEN" ? 0 : 1;
+          const bo = String(b.status || "").toUpperCase() === "OPEN" ? 0 : 1;
+          if (ao !== bo) return ao - bo;
+          return String(b.createdAt || "").localeCompare(String(a.createdAt || ""));
+        });
+
+        const reportCounts = { open: 0, resolved: 0 };
+        const sortedReports = reports.map((r) => {
+          const d = r.data || {};
+          if (String(d.status || "OPEN").toUpperCase() === "OPEN") reportCounts.open++;
+          else reportCounts.resolved++;
+          return { id: r.id, ...d };
+        }).sort((a, b) => {
+          const ao = String(a.status || "").toUpperCase() === "OPEN" ? 0 : 1;
+          const bo = String(b.status || "").toUpperCase() === "OPEN" ? 0 : 1;
+          if (ao !== bo) return ao - bo;
+          return String(b.createdAt || "").localeCompare(String(a.createdAt || ""));
+        });
+
+        const enrichedCampaigns = camps.map((c) => {
+          const d = c.data || {};
+          const totalSlots = Number(d.totalSlots || 0);
+          const usedSlots = Number(d.usedSlots || 0);
+          return {
+            id: c.id,
+            ...d,
+            remainingSlots: Math.max(0, totalSlots - usedSlots),
+            pendingReviewCount: pendingByCamp.get(c.id) || 0,
+          };
+        }).sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+
+        const sortedDeposits = deposits.map((dep) => ({ id: dep.id, ...(dep.data || {}) }))
+          .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")))
+          .slice(0, 80);
+
+        return jsonResponse({
+          ok: true,
+          walletTotals,
+          campaignCounts,
+          submissionCounts,
+          disputeCounts,
+          reportCounts,
+          depositCounts,
+          dailySeries: dayBuckets,
+          disputes: enrichedDisputes,
+          campaigns: enrichedCampaigns,
+          deposits: sortedDeposits,
+          reports: sortedReports,
+        });
+      }
+
+      if (path === "/api/admin/marketplace/dispute/resolve") {
+        if (!isOwner) return jsonResponse({ error: "Owner only" }, 403);
+        const disputeId = String(body.disputeId || "").trim();
+        const action = String(body.action || "").trim().toUpperCase();
+        const adminNote = String(body.adminNote || "").trim().slice(0, 500);
+        if (!disputeId || !["APPROVE_WORKER", "UPHOLD_REJECT", "APPROVE_CHARGEBACK", "REJECT_CHARGEBACK"].includes(action)) {
+          return jsonResponse({ error: "Invalid disputeId or action." }, 400);
+        }
+
+        const dDoc = await fsGet(cfg, accessToken, `marketplaceDisputes/${disputeId}`);
+        if (!dDoc) return jsonResponse({ error: "Dispute not found." }, 404);
+        const dsp = dDoc.data || {};
+        if (String(dsp.status || "").toUpperCase() !== "OPEN") {
+          return jsonResponse({ error: "Dispute is already resolved." }, 409);
+        }
+
+        const sDoc = await fsGet(cfg, accessToken, `marketplaceSubmissions/${dsp.submissionId}`);
+        if (!sDoc) return jsonResponse({ error: "Submission not found." }, 404);
+        const s = sDoc.data || {};
+        const appCfgDoc = await fsGet(cfg, accessToken, "appConfig/public");
+        const appCfg = appCfgDoc?.data || {};
+        const nowMs = Date.now();
+        const now = new Date(nowMs);
+        const rewardUsd = usdRound(s.rewardUsd || dsp.rewardUsd || 0);
+
+        if (dsp.type === "APPEAL" && action === "APPROVE_WORKER") {
+          if (s.status !== "APPEALED" && s.status !== "REJECTED_OPEN") {
+            return jsonResponse({ error: `Cannot approve submission in status ${s.status}.` }, 409);
+          }
+          // Shift funds from frozenUsd back to reservedUsd so approveSubmissionAtomic deducts reservedUsd cleanly
+          const wDoc = await fsGet(cfg, accessToken, `advertiserWallets/${s.advertiserId}`);
+          const w = wDoc?.data || defaultAdvWallet(s.advertiserId);
+          await fsCommit(cfg, accessToken, [
+            fsSetWrite(cfg, `advertiserWallets/${s.advertiserId}`, {
+              ...w,
+              userId: s.advertiserId,
+              frozenUsd: usdRound(Math.max(0, Number(w.frozenUsd || 0) - rewardUsd)),
+              reservedUsd: usdRound(Number(w.reservedUsd || 0) + rewardUsd),
+              updatedAt: now,
+            }),
+          ]);
+          const freshSub = await fsGet(cfg, accessToken, `marketplaceSubmissions/${dsp.submissionId}`);
+          const res = await approveSubmissionAtomic(cfg, accessToken, freshSub, appCfg, false);
+          if (!res?.ok) return jsonResponse({ error: res?.error || "Approve failed." }, 500);
+          await fsCommit(cfg, accessToken, [
+            fsUpdateWrite(cfg, dDoc.path, {
+              status: "RESOLVED",
+              resolution: "APPROVE_WORKER",
+              adminNote,
+              lockedFinal: true,
+              resolvedAt: now,
+              updatedAt: now,
+            }, dDoc.updateTime),
+          ]);
+          return jsonResponse({ ok: true, resolution: "APPROVE_WORKER" });
+        }
+
+        if (dsp.type === "APPEAL" && action === "UPHOLD_REJECT") {
+          const [wDoc, cDoc] = await Promise.all([
+            fsGet(cfg, accessToken, `advertiserWallets/${s.advertiserId}`),
+            fsGet(cfg, accessToken, `marketplaceCampaigns/${s.campaignId}`),
+          ]);
+          const w = wDoc?.data || defaultAdvWallet(s.advertiserId);
+          const campStillOpen = Boolean(cDoc && (cDoc.data.status === "ACTIVE" || cDoc.data.status === "PAUSED"));
+          const shouldFreeSlot = campStillOpen && s.slotReserved !== false;
+          const nextFrozen = usdRound(Math.max(0, Number(w.frozenUsd || 0) - rewardUsd));
+          const nextAvail = shouldFreeSlot ? usdRound(Number(w.availableUsd || 0)) : usdRound(Number(w.availableUsd || 0) + rewardUsd);
+          const nextReserved = shouldFreeSlot ? usdRound(Number(w.reservedUsd || 0) + rewardUsd) : usdRound(Number(w.reservedUsd || 0));
+          const writes = [
+            fsUpdateWrite(cfg, dDoc.path, {
+              status: "RESOLVED",
+              resolution: "UPHOLD_REJECT",
+              adminNote,
+              lockedFinal: true,
+              resolvedAt: now,
+              updatedAt: now,
+            }, dDoc.updateTime),
+            fsUpdateWrite(cfg, sDoc.path, {
+              status: "FINAL_REJECTED",
+              slotReserved: false,
+              adminNote,
+              decidedAtMs: nowMs,
+              updatedAt: now,
+            }, sDoc.updateTime),
+            fsSetWrite(cfg, `advertiserWallets/${s.advertiserId}`, {
+              ...w,
+              userId: s.advertiserId,
+              frozenUsd: nextFrozen,
+              reservedUsd: nextReserved,
+              availableUsd: nextAvail,
+              updatedAt: now,
+            }),
+            ledgerWrite(cfg, s.advertiserId, shouldFreeSlot ? "FREEZE_TO_RESERVE" : "FREEZE_RELEASE", rewardUsd, {
+              campaignId: s.campaignId,
+              submissionId: sDoc.id,
+              note: adminNote || "Admin upheld rejection",
+              balanceAfterUsd: nextAvail,
+            }, now),
+          ];
+          if (cDoc) {
+            const campPatch = {
+              finalRejectedCount: Number(cDoc.data.finalRejectedCount || 0) + 1,
+              updatedAt: now,
+            };
+            if (shouldFreeSlot) campPatch.usedSlots = Math.max(0, Number(cDoc.data.usedSlots || 0) - 1);
+            writes.push(fsUpdateWrite(cfg, `marketplaceCampaigns/${s.campaignId}`, campPatch, cDoc.updateTime));
+          }
+          await fsCommit(cfg, accessToken, writes);
+          await Promise.allSettled([
+            notifyMarketplaceUser(cfg, accessToken, {
+              uid: s.workerId,
+              notifId: `n_mp_admrj_w_${nowMs}`,
+              title: "Appeal Final Decision",
+              body: `Admin upheld rejection for "${s.campaignName || "task"}"${adminNote ? `: ${adminNote}` : "."}`,
+              targetId: sDoc.id,
+              now,
+            }),
+            notifyMarketplaceUser(cfg, accessToken, {
+              uid: s.advertiserId,
+              notifId: `n_mp_admrj_a_${nowMs}`,
+              title: "Appeal Resolved",
+              body: shouldFreeSlot
+                ? `Admin upheld rejection on "${s.campaignName || "task"}" — 1 slot reopened.`
+                : `Admin upheld rejection on "${s.campaignName || "task"}" — $${rewardUsd.toFixed(2)} refunded.`,
+              targetId: sDoc.id,
+              now,
+            }),
+          ]);
+          return jsonResponse({ ok: true, resolution: "UPHOLD_REJECT" });
+        }
+
+        if (dsp.type === "CHARGEBACK" && action === "APPROVE_CHARGEBACK") {
+          const [wDoc, workerDoc] = await Promise.all([
+            fsGet(cfg, accessToken, `advertiserWallets/${s.advertiserId}`),
+            fsGet(cfg, accessToken, `users/${s.workerId}`),
+          ]);
+          const w = wDoc?.data || defaultAdvWallet(s.advertiserId);
+          const nextAvail = usdRound(Number(w.availableUsd || 0) + rewardUsd);
+          const nextSpent = usdRound(Math.max(0, Number(w.spentUsd || 0) - rewardUsd));
+          const nextPurchased = Math.max(0, Number(w.totalPurchasedReferrals || 0) - 1);
+          const coinsPerUsd = Math.max(10, Math.min(100000, Number(appCfg.coinsPerUsd ?? 1000) || 1000));
+          const deductLeaves = Math.max(
+            0,
+            Number(s.workerLeaves || dsp.workerLeaves || 0) || Math.round(Number(s.workerNetUsd || rewardUsd * (1 - MP_COMMISSION_RATE)) * coinsPerUsd)
+          );
+          const writes = [
+            fsUpdateWrite(cfg, dDoc.path, {
+              status: "RESOLVED",
+              resolution: "CHARGEBACK_APPROVED",
+              adminNote,
+              lockedFinal: true,
+              resolvedAt: now,
+              updatedAt: now,
+            }, dDoc.updateTime),
+            fsUpdateWrite(cfg, sDoc.path, {
+              status: "CHARGEBACK_APPROVED",
+              chargebackStatus: "APPROVED",
+              chargebackDeductedLeaves: deductLeaves,
+              adminNote,
+              updatedAt: now,
+            }, sDoc.updateTime),
+            fsSetWrite(cfg, `advertiserWallets/${s.advertiserId}`, {
+              ...w,
+              userId: s.advertiserId,
+              availableUsd: nextAvail,
+              spentUsd: nextSpent,
+              totalPurchasedReferrals: nextPurchased,
+              updatedAt: now,
+            }),
+            ledgerWrite(cfg, s.advertiserId, "CHARGEBACK_REFUND", rewardUsd, {
+              campaignId: s.campaignId,
+              submissionId: sDoc.id,
+              note: adminNote || "Admin approved chargeback refund",
+              balanceAfterUsd: nextAvail,
+            }, now),
+          ];
+          if (workerDoc && deductLeaves > 0) {
+            const u = workerDoc.data || {};
+            const prevCoins = Number(u.coins || 0);
+            const nextCoins = Math.max(0, prevCoins - deductLeaves);
+            const actualDeducted = prevCoins - nextCoins;
+            writes.push(fsUpdateWrite(cfg, `users/${s.workerId}`, {
+              coins: nextCoins,
+              updatedAt: now,
+            }, workerDoc.updateTime));
+            writes.push(fsSetWrite(cfg, `users/${s.workerId}/balanceLogs/cb_${nowMs}`, {
+              userId: s.workerId,
+              amount: -actualDeducted,
+              reason: `Chargeback approved: ${s.campaignName || "Task"}${adminNote ? ` (${adminNote})` : ""}`,
+              balanceBefore: prevCoins,
+              balanceAfter: nextCoins,
+              createdAt: now,
+            }));
+          }
+          await fsCommit(cfg, accessToken, writes);
+          await Promise.allSettled([
+            notifyMarketplaceUser(cfg, accessToken, {
+              uid: s.workerId,
+              notifId: `n_mp_cbapp_w_${nowMs}`,
+              title: "Chargeback Reversal",
+              body: `Admin approved chargeback for "${s.campaignName || "a task"}". -${deductLeaves} leaves adjusted.`,
+              targetId: sDoc.id,
+              now,
+            }),
+            notifyMarketplaceUser(cfg, accessToken, {
+              uid: s.advertiserId,
+              notifId: `n_mp_cbapp_a_${nowMs}`,
+              title: "Chargeback Approved!",
+              body: `$${rewardUsd.toFixed(2)} refunded to your Advertiser Wallet for "${s.campaignName || "your task"}".`,
+              targetId: sDoc.id,
+              now,
+            }),
+          ]);
+          return jsonResponse({ ok: true, resolution: "CHARGEBACK_APPROVED", refundedUsd: rewardUsd, deductedLeaves: deductLeaves });
+        }
+
+        if (dsp.type === "CHARGEBACK" && action === "REJECT_CHARGEBACK") {
+          await fsCommit(cfg, accessToken, [
+            fsUpdateWrite(cfg, dDoc.path, {
+              status: "RESOLVED",
+              resolution: "CHARGEBACK_REJECTED",
+              adminNote,
+              lockedFinal: true,
+              resolvedAt: now,
+              updatedAt: now,
+            }, dDoc.updateTime),
+            fsUpdateWrite(cfg, sDoc.path, {
+              chargebackStatus: "REJECTED",
+              adminNote,
+              updatedAt: now,
+            }, sDoc.updateTime),
+          ]);
+          await notifyMarketplaceUser(cfg, accessToken, {
+            uid: s.advertiserId,
+            notifId: `n_mp_cbrej_a_${nowMs}`,
+            title: "Chargeback Declined",
+            body: `Admin reviewed and declined chargeback for "${s.campaignName || "your task"}"${adminNote ? `: ${adminNote}` : "."}`,
+            targetId: sDoc.id,
+            now,
+          }).catch(() => {});
+          return jsonResponse({ ok: true, resolution: "CHARGEBACK_REJECTED" });
+        }
+
+        return jsonResponse({ error: `Action ${action} does not match dispute type ${dsp.type}.` }, 400);
+      }
+
+      if (path === "/api/admin/marketplace/campaign/action") {
+        if (!isOwner) return jsonResponse({ error: "Owner only" }, 403);
+        const cid = String(body.campaignId || "").trim();
+        const action = String(body.action || "").trim().toUpperCase();
+        const reason = String(body.reason || "Admin moderation").trim().slice(0, 200);
+        if (!cid || !["PAUSE", "RESUME", "CANCEL"].includes(action)) {
+          return jsonResponse({ error: "Invalid campaignId or action." }, 400);
+        }
+        const cDoc = await fsGet(cfg, accessToken, `marketplaceCampaigns/${cid}`);
+        if (!cDoc) return jsonResponse({ error: "Campaign not found." }, 404);
+        const c = cDoc.data || {};
+        const nowMs = Date.now();
+        const now = new Date(nowMs);
+
+        if (action === "PAUSE" || action === "RESUME") {
+          if (c.status === "CANCELLED" || c.status === "COMPLETED") {
+            return jsonResponse({ error: `Cannot ${action.toLowerCase()} a ${c.status} campaign.` }, 409);
+          }
+          const nextStatus = action === "PAUSE" ? "PAUSED" : "ACTIVE";
+          await fsCommit(cfg, accessToken, [
+            fsUpdateWrite(cfg, cDoc.path, { status: nextStatus, updatedAt: now }, cDoc.updateTime),
+          ]);
+          await notifyMarketplaceUser(cfg, accessToken, {
+            uid: c.advertiserId,
+            notifId: `n_mp_adm_c_${nowMs}`,
+            title: nextStatus === "PAUSED" ? "Task Paused by Admin" : "Task Resumed by Admin",
+            body: `"${c.name || "Your task"}" was ${nextStatus === "PAUSED" ? "paused" : "resumed"} by Admin.`,
+            targetId: cid,
+            now,
+          }).catch(() => {});
+          return jsonResponse({ ok: true, status: nextStatus });
+        }
+
+        // CANCEL -> refund unused escrow slots back to advertiser availableUsd
+        if (c.status === "CANCELLED") return jsonResponse({ error: "Campaign is already cancelled." }, 409);
+        const totalSlots = Number(c.totalSlots || 0);
+        const usedSlots = Number(c.usedSlots || 0);
+        const unusedSlots = Math.max(0, totalSlots - usedSlots);
+        const refundUsd = usdRound(unusedSlots * Number(c.rewardUsd || 0));
+        const wDoc = await fsGet(cfg, accessToken, `advertiserWallets/${c.advertiserId}`);
+        const w = wDoc?.data || defaultAdvWallet(c.advertiserId);
+        const nextReserved = usdRound(Math.max(0, Number(w.reservedUsd || 0) - refundUsd));
+        const nextAvail = usdRound(Number(w.availableUsd || 0) + refundUsd);
+        await fsCommit(cfg, accessToken, [
+          fsUpdateWrite(cfg, cDoc.path, { status: "CANCELLED", adminReason: reason, updatedAt: now }, cDoc.updateTime),
+          fsSetWrite(cfg, `advertiserWallets/${c.advertiserId}`, {
+            ...w,
+            userId: c.advertiserId,
+            reservedUsd: nextReserved,
+            availableUsd: nextAvail,
+            updatedAt: now,
+          }),
+          ledgerWrite(cfg, c.advertiserId, "CAMPAIGN_CANCEL_REFUND", refundUsd, {
+            campaignId: cid,
+            note: `Admin cancelled (${unusedSlots} unused slots): ${reason}`,
+            balanceAfterUsd: nextAvail,
+          }, now),
+        ]);
+        await notifyMarketplaceUser(cfg, accessToken, {
+          uid: c.advertiserId,
+          notifId: `n_mp_adm_cx_${nowMs}`,
+          title: "Task Cancelled by Admin",
+          body: `"${c.name || "Your task"}" was cancelled. $${refundUsd.toFixed(2)} refunded to Available.`,
+          targetId: cid,
+          now,
+        }).catch(() => {});
+        return jsonResponse({ ok: true, status: "CANCELLED", refundedUsd: refundUsd });
+      }
+
+      if (path === "/api/admin/marketplace/report/resolve") {
+        if (!isOwner) return jsonResponse({ error: "Owner only" }, 403);
+        const reportId = String(body.reportId || "").trim();
+        const status = String(body.status || "RESOLVED").trim().toUpperCase();
+        const adminNote = String(body.adminNote || "").trim().slice(0, 300);
+        if (!reportId || !["RESOLVED", "DISMISSED"].includes(status)) {
+          return jsonResponse({ error: "Invalid reportId or status." }, 400);
+        }
+        const rDoc = await fsGet(cfg, accessToken, `marketplaceReports/${reportId}`);
+        if (!rDoc) return jsonResponse({ error: "Report not found." }, 404);
+        await fsCommit(cfg, accessToken, [
+          fsUpdateWrite(cfg, rDoc.path, { status, adminNote, resolvedAt: new Date(), updatedAt: new Date() }, rDoc.updateTime),
+        ]);
+        return jsonResponse({ ok: true, status });
       }
 
       return jsonResponse({ error: "Not found" }, 404);

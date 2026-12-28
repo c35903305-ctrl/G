@@ -4,6 +4,7 @@ import android.app.Application
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.AnalyticsTracker
 import com.example.core.AppLanguage
 import com.example.core.AppPreferences
 import com.example.core.DashboardMode
@@ -152,11 +153,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setLanguage(language: AppLanguage) {
         prefs.setLanguage(language)
+        AnalyticsTracker.setUserProperty("app_language", language.key)
         _uiState.update { it.copy(language = language) }
     }
 
     fun setDashboardMode(mode: DashboardMode) {
         prefs.setDashboardMode(mode)
+        AnalyticsTracker.setUserProperty("dashboard_mode", mode.key)
+        AnalyticsTracker.logDashboardSwitch(mode.key)
         _uiState.update { it.copy(dashboardMode = mode) }
     }
 
@@ -202,6 +206,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun bindUserSession(uid: String) {
         if (currentUid == uid && profileJob?.isActive == true) return
         currentUid = uid
+        AnalyticsTracker.init(getApplication())
+        AnalyticsTracker.setUserId(uid)
+        AnalyticsTracker.setUserProperty("dashboard_mode", _uiState.value.dashboardMode.key)
+        AnalyticsTracker.setUserProperty("app_language", _uiState.value.language.key)
         securityReportedForSession = false
         globalBaselineSeeded = false
         userBaselineSeeded = false
@@ -365,6 +373,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearSession() {
         currentUid = null
+        AnalyticsTracker.setUserId(null)
         configJob?.cancel()
         profileJob?.cancel()
         logsJob?.cancel()
@@ -672,6 +681,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ServerTimeProvider.sync()
             repository.claimDailyCheckIn(state.config)
                 .onSuccess { earned ->
+                    AnalyticsTracker.logTaskEarned("CHECK_IN", earned)
                     _uiState.update {
                         it.copy(isBusy = false, bannerMessage = "+$earned Coins added!")
                     }
@@ -694,6 +704,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 config = state.config,
                 adVerified = true,
             ).onSuccess { credited ->
+                AnalyticsTracker.logTaskEarned(taskType.name, credited)
                 _uiState.update {
                     it.copy(isBusy = false, bannerMessage = "+$credited Coins earned!")
                 }
@@ -716,6 +727,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 config = state.config,
                 usdtToBdtRate = state.usdtToBdtRate,
             ).onSuccess {
+                AnalyticsTracker.logWithdrawRequest(option.id, coins)
                 prefs.saveAccountCache(option.id, account)
                 _uiState.update {
                     it.copy(isBusy = false, bannerMessage = "Withdraw request submitted!")

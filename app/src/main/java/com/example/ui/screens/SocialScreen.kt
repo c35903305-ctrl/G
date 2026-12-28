@@ -75,6 +75,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.core.AnalyticsTracker
+import com.example.core.AppPreferences
 import com.example.core.LocalStrings
 import com.example.data.remote.BackendApiClient
 import com.example.ui.components.CoinPill
@@ -177,10 +179,24 @@ fun SocialScreen(
     var debugJson by remember { mutableStateOf<String?>(null) }
     var debugLoading by remember { mutableStateOf(false) }
 
+    val prefs = remember(context) { AppPreferences(context) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var autoCheckAttempts by remember { mutableIntStateOf(0) }
     var autoRetryRemainingSec by remember { mutableIntStateOf(0) }
-    var globalCooldownSec by remember { mutableIntStateOf(0) }
+    var globalCooldownSec by remember {
+        val rem = ((prefs.getSocialCooldownUntilMs() - System.currentTimeMillis()) / 1000L).toInt().coerceIn(0, 60)
+        mutableIntStateOf(rem)
+    }
+
+    fun applyGlobalCooldown(seconds: Int) {
+        val clamped = seconds.coerceIn(0, 60)
+        if (clamped <= 0) return
+        val until = System.currentTimeMillis() + clamped * 1000L
+        if (until > prefs.getSocialCooldownUntilMs()) {
+            prefs.setSocialCooldownUntilMs(until)
+        }
+        globalCooldownSec = maxOf(globalCooldownSec, clamped)
+    }
 
     BackHandler { onBack() }
 
@@ -215,7 +231,7 @@ fun SocialScreen(
         svcRes.onSuccess { json ->
             if (json.has("error")) {
                 val retry = json.optInt("retryAfter", 0)
-                if (retry > 0) globalCooldownSec = retry.coerceAtMost(60)
+                if (retry > 0) applyGlobalCooldown(retry)
                 return@onSuccess
             }
             services = parseSocialServicesJson(json)
@@ -239,7 +255,7 @@ fun SocialScreen(
                 account = parsedAcct
                 usernameInput = parsedAcct?.igUsername.orEmpty()
                 val serverRetry = json.optInt("retryAfter", 0).coerceIn(0, 60)
-                if (serverRetry > 0) globalCooldownSec = maxOf(globalCooldownSec, serverRetry)
+                if (serverRetry > 0) applyGlobalCooldown(serverRetry)
                 val serverNow = json.optLong("serverNowMs", System.currentTimeMillis())
                 nowMs = serverNow
                 val active = parsedAcct?.activeOrder
@@ -286,7 +302,11 @@ fun SocialScreen(
                     "PAID" -> {
                         autoCheckAttempts = 0
                         autoRetryRemainingSec = 0
+                        applyGlobalCooldown(maxOf(json.optInt("retryAfter", 5), 5))
                         val earned = json.optLong("leaves", 0L)
+                        if (!json.optBoolean("alreadyCredited", false)) {
+                            AnalyticsTracker.logSocialEvent("paid", targetFilterType.lowercase(), earned)
+                        }
                         feedbackMsg = if (json.optBoolean("alreadyCredited", false)) {
                             if (isBn) "এই টাস্কের পাতা আগেই যোগ হয়েছে।" else "Leaves for this task were already credited."
                         } else {
@@ -296,12 +316,15 @@ fun SocialScreen(
                     "CONFIRMED_EXAM" -> {
                         autoCheckAttempts = 0
                         autoRetryRemainingSec = 0
+                        applyGlobalCooldown(maxOf(json.optInt("retryAfter", 5), 5))
+                        AnalyticsTracker.logSocialEvent("exam_confirmed", targetFilterType.lowercase())
                         feedbackMsg = if (isBn) "Instagram অ্যাকাউন্ট ভেরিফাই হয়েছে! এখন পেইড টাস্ক করতে পারবেন।" else "Instagram account verified! You can now do paid tasks."
                         loadServices()
                     }
                     "FAILED" -> {
                         autoCheckAttempts = 0
                         autoRetryRemainingSec = 0
+                        applyGlobalCooldown(maxOf(json.optInt("retryAfter", 5), 5))
                         errorMsg = json.optString("message").ifBlank {
                             if (isBn) "কাজটি যাচাই করা যায়নি, কোনো পাতা যোগ হয়নি।" else "Action could not be verified — no leaves credited."
                         }
@@ -322,7 +345,8 @@ fun SocialScreen(
         while (true) {
             delay(1000L)
             nowMs = System.currentTimeMillis()
-            if (globalCooldownSec > 0) globalCooldownSec--
+            val prefRem = ((prefs.getSocialCooldownUntilMs() - nowMs) / 1000L).toInt().coerceIn(0, 60)
+            globalCooldownSec = prefRem
             if (autoRetryRemainingSec > 0) autoRetryRemainingSec--
         }
     }
@@ -582,6 +606,25 @@ fun SocialScreen(
                         }
                     }
                 }
+                if (globalCooldownSec > 0) {
+                    GlassCard(accentBorder = AmberGold, elevation = 3.dp, contentPadding = PaddingValues(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = if (isBn) "গ্লোবাল কুলডাউন চলছে (Like ও Follow উভয়ের জন্য)" else "Global cooldown active (applies to Like & Follow)",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            StatusChip(text = "${globalCooldownSec}s", color = AmberGold)
+                        }
+                    }
+                }
 
                 val acct = account
                 if (acct == null || showChangeAccount) {
@@ -632,7 +675,7 @@ fun SocialScreen(
                                                 if (json.has("error")) {
                                                     errorMsg = json.optString("error")
                                                     val retry = json.optInt("retryAfter", 0).coerceIn(0, 60)
-                                                    if (retry > 0) globalCooldownSec = maxOf(globalCooldownSec, retry)
+                                                    if (retry > 0) applyGlobalCooldown(retry)
                                                 } else {
                                                     account = parseSocialAccount(json.optJSONObject("account"))
                                                     showChangeAccount = false
@@ -740,6 +783,7 @@ fun SocialScreen(
                                                 account = parseSocialAccount(json.optJSONObject("account"))
                                                 autoRetryRemainingSec = 0
                                                 autoCheckAttempts = 0
+                                                applyGlobalCooldown(maxOf(json.optInt("retryAfter", 5), 5))
                                                 feedbackMsg = if (isBn) "টাস্ক স্কিপ হয়েছে। অন্য টাস্ক নিতে পারেন।" else "Task skipped. Pick another task."
                                             }
                                         }
@@ -759,6 +803,7 @@ fun SocialScreen(
                                                 account = parseSocialAccount(json.optJSONObject("account"))
                                                 autoRetryRemainingSec = 0
                                                 autoCheckAttempts = 0
+                                                applyGlobalCooldown(maxOf(json.optInt("retryAfter", 5), 5))
                                                 feedbackMsg = if (isBn) "ভাঙা লিংক PR.Social-এ রিপোর্ট করা হয়েছে। নতুন টাস্ক নিতে পারেন।" else "Broken link reported to PR.Social. Pick another task."
                                             }
                                         }
@@ -802,7 +847,7 @@ fun SocialScreen(
                                                     if (json.has("error")) {
                                                         errorMsg = json.optString("error")
                                                         val retry = json.optInt("retryAfter", 0).coerceIn(0, 60)
-                                                        if (retry > 0) globalCooldownSec = maxOf(globalCooldownSec, retry)
+                                                        if (retry > 0) applyGlobalCooldown(retry)
                                                     } else if (json.optBoolean("alreadyConfirmed", false)) {
                                                         account = parseSocialAccount(json.optJSONObject("account"))
                                                         feedbackMsg = if (isBn) "আপনার Instagram অ্যাকাউন্ট আগেই ভেরিফাই হয়েছে!" else "Your Instagram account is already verified!"
@@ -981,7 +1026,7 @@ fun SocialScreen(
                                                         if (json.has("error")) {
                                                             errorMsg = json.optString("error")
                                                             val retry = json.optInt("retryAfter", 0)
-                                                            if (retry > 0) globalCooldownSec = maxOf(globalCooldownSec, retry.coerceAtMost(60))
+                                                            if (retry > 0) applyGlobalCooldown(retry)
                                                         } else {
                                                             account = parseSocialAccount(json.optJSONObject("account"))
                                                             autoCheckAttempts = 0

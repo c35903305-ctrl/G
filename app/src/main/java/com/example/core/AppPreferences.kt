@@ -163,6 +163,12 @@ class AppPreferences(context: Context) {
         prefs.edit().putBoolean("${KEY_PUSH_SEEDED_PREFIX}$scope", seeded).apply()
     }
 
+    fun getSocialCooldownUntilMs(): Long = prefs.getLong(KEY_SOCIAL_COOLDOWN_UNTIL_MS, 0L)
+
+    fun setSocialCooldownUntilMs(untilMs: Long) {
+        prefs.edit().putLong(KEY_SOCIAL_COOLDOWN_UNTIL_MS, untilMs).apply()
+    }
+
     companion object {
         private val pushLock = Any()
         private const val KEY_THEME = "theme_mode"
@@ -178,5 +184,6 @@ class AppPreferences(context: Context) {
         private const val KEY_PUSH_ENABLED = "push_enabled"
         private const val KEY_SHOWN_PUSH_IDS = "shown_push_ids"
         private const val KEY_PUSH_SEEDED_PREFIX = "push_seeded_"
+        private const val KEY_SOCIAL_COOLDOWN_UNTIL_MS = "social_cooldown_until_ms"
     }
 }
