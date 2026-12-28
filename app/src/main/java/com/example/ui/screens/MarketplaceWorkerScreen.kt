@@ -72,11 +72,22 @@ import com.example.ui.theme.AmberGold
 import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.RoseError
 import com.google.firebase.auth.FirebaseAuth
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
 private enum class WorkerSortMode { REWARD, SLOTS, APPROVAL }
+
+private enum class WorkerSubFilter {
+    ALL,
+    APPROVED,
+    PENDING,
+    PENDING_LEAVES,
+    RECHECK,
+    APPEALED,
+    FINAL_REJECTED,
+}
 
 @Composable
 fun MarketplaceWorkerScreen(
@@ -100,6 +111,8 @@ fun MarketplaceWorkerScreen(
     var selectedDevice by remember { mutableStateOf("ALL") }
     var showFilterPanel by remember { mutableStateOf(false) }
     var sortMode by remember { mutableStateOf(WorkerSortMode.REWARD) }
+    var subFilter by remember { mutableStateOf(WorkerSubFilter.ALL) }
+    var nowTickMs by remember { mutableStateOf(System.currentTimeMillis()) }
 
     var detailCampaign by remember { mutableStateOf<MarketplaceCampaign?>(null) }
     var submitTarget by remember { mutableStateOf<MarketplaceSubmission?>(null) }
@@ -131,7 +144,11 @@ fun MarketplaceWorkerScreen(
     val currentUid = remember { runCatching { FirebaseAuth.getInstance().currentUser?.uid }.getOrNull().orEmpty() }
     val gw = overview?.gateways ?: MarketplaceGateways()
     val rawCampaigns = overview?.activeCampaigns.orEmpty()
-        .filter { currentUid.isBlank() || it.advertiserId != currentUid }
+        .filter { c ->
+            val notOwn = currentUid.isBlank() || c.advertiserId != currentUid
+            val underLimit = c.myAttemptCount < c.maxPerUser
+            notOwn && underLimit
+        }
     val filteredCampaigns = rawCampaigns.filter { c ->
         val matchesTag = selectedTag == "ALL" || c.tags.any { it.equals(selectedTag, ignoreCase = true) }
         val matchesDevice = selectedDevice == "ALL" ||
@@ -151,10 +168,43 @@ fun MarketplaceWorkerScreen(
         }
     }
     val mySubs = overview?.mySubmissions.orEmpty()
+        .filter { s ->
+            when (s.status.uppercase()) {
+                "EXPIRED", "CANCELLED" -> false
+                "RESERVED" -> s.reservedUntilMs == 0L || s.reservedUntilMs > nowTickMs
+                else -> true
+            }
+        }
+    val hasActiveWaitTimer = mySubs.any { it.status == "RESERVED" && it.submitUnlockAtMs > nowTickMs }
+    LaunchedEffect(hasActiveWaitTimer) {
+        if (hasActiveWaitTimer) {
+            while (true) {
+                delay(1000L)
+                nowTickMs = System.currentTimeMillis()
+                if (mySubs.none { it.status == "RESERVED" && it.submitUnlockAtMs > nowTickMs }) break
+            }
+        }
+    }
+    val filteredMySubs = when (subFilter) {
+        WorkerSubFilter.ALL -> mySubs
+        WorkerSubFilter.APPROVED -> mySubs.filter { it.status == "APPROVED" || it.status == "AUTO_APPROVED" }
+        WorkerSubFilter.PENDING -> mySubs.filter { it.status == "PENDING" }
+        WorkerSubFilter.PENDING_LEAVES -> mySubs.filter {
+            it.status == "PENDING" || it.status == "RECHECK_PENDING" || it.status == "APPEALED"
+        }
+        WorkerSubFilter.RECHECK -> mySubs.filter { it.status == "RECHECK_PENDING" }
+        WorkerSubFilter.APPEALED -> mySubs.filter { it.status == "APPEALED" }
+        WorkerSubFilter.FINAL_REJECTED -> mySubs.filter { it.status == "FINAL_REJECTED" || it.status == "REJECTED_OPEN" }
+    }
     val stats = overview?.workerStats ?: MarketplaceWorkerStats()
-    val nowCheckMs = System.currentTimeMillis()
+    val computedEarnedLeaves = if (stats.earnedLeaves > 0L) {
+        stats.earnedLeaves
+    } else {
+        mySubs.filter { it.status == "APPROVED" || it.status == "AUTO_APPROVED" }
+            .sumOf { it.estimatedLeaves(gw.coinsPerUsd) }
+    }
     val activeStartedSub = mySubs.firstOrNull {
-        it.status == "RESERVED" && (it.reservedUntilMs == 0L || it.reservedUntilMs > nowCheckMs)
+        it.status == "RESERVED" && (it.reservedUntilMs == 0L || it.reservedUntilMs > nowTickMs)
     }
 
     fun requestCancelSubmission(sub: MarketplaceSubmission) {
@@ -231,9 +281,9 @@ fun MarketplaceWorkerScreen(
                 Text(
                     text = when {
                         submitTarget != null -> if (isBn) "প্রুফ জমা" else "Submit Proof"
-                        detailCampaign != null -> if (isBn) "ক্যাম্পেইন বিবরণ" else "Campaign Details"
+                        detailCampaign != null -> if (isBn) "টাস্ক বিবরণ" else "Task Details"
                         activeTab == 1 -> if (isBn) "আমার টাস্ক" else "My Tasks"
-                        else -> if (isBn) "রেফার টাস্ক" else "Refer Tasks"
+                        else -> if (isBn) "টাস্ক সমূহ" else "Tasks"
                     },
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
@@ -241,9 +291,9 @@ fun MarketplaceWorkerScreen(
                 )
                 Text(
                     text = if (activeTab == 1) {
-                        if (isBn) "আপনার রেফারেল কার্যক্রম দেখুন" else "Track your referral activity"
+                        if (isBn) "আপনার টাস্ক কার্যক্রম ও আয় দেখুন" else "Track your tasks & Leaves earned"
                     } else {
-                        if (isBn) "রেফারেল সম্পন্ন করে Leaves আয় করুন" else "Complete referrals & earn Leaves"
+                        if (isBn) "টাস্ক সম্পন্ন করে Leaves আয় করুন" else "Complete tasks & earn Leaves"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -444,7 +494,7 @@ fun MarketplaceWorkerScreen(
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        placeholder = { Text(if (isBn) "ক্যাম্পেইন খুঁজুন..." else "Search campaigns...") },
+                        placeholder = { Text(if (isBn) "টাস্ক খুঁজুন..." else "Search tasks...") },
                         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
                         singleLine = true,
                         shape = CircleShape,
@@ -575,7 +625,7 @@ fun MarketplaceWorkerScreen(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            text = if (isBn) "এই মুহূর্তে কোনো মিল থাকা রেফার ক্যাম্পেইন নেই।" else "No matching referral campaigns right now.",
+                            text = if (isBn) "এই মুহূর্তে কোনো মিল থাকা টাস্ক নেই।" else "No matching tasks right now.",
                             modifier = Modifier.padding(20.dp),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -592,48 +642,184 @@ fun MarketplaceWorkerScreen(
                     }
                 }
             } else {
-                // Panel 2: 2x3 Color-Tinted KPI Card Grid
+                // Earned Leaves Summary Banner
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MpDeepEmerald.copy(alpha = if (dark) 0.28f else 0.12f),
+                    border = BorderStroke(1.dp, MpDeepEmerald.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth().testTag("mp_worker_earned_leaves_card"),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = if (isBn) "মোট অর্জিত Leaves (অনুমোদিত)" else "Earned Leaves (Approved)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = "+${AppConstants.formatCoins(computedEarnedLeaves)} L",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,
+                            )
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = AmberGold.copy(alpha = 0.16f),
+                        ) {
+                            Text(
+                                text = "${if (isBn) "পেন্ডিং" else "Pending"}: ${AppConstants.formatCoins(stats.pendingLeaves)} L",
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (dark) Color(0xFFFDE68A) else Color(0xFF92400E),
+                            )
+                        }
+                    }
+                }
+
+                // Panel 2: 2x3 Clickable Color-Tinted KPI Card Grid
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    MpTintedKpiCard(Icons.Filled.CheckCircle, if (isBn) "অনুমোদিত" else "Approved", stats.approved.toString().padStart(2, '0'), MpDeepEmerald, Modifier.weight(1f))
-                    MpTintedKpiCard(Icons.Filled.Schedule, if (isBn) "পেন্ডিং" else "Pending", stats.pending.toString().padStart(2, '0'), AmberGold, Modifier.weight(1f))
+                    MpTintedKpiCard(
+                        icon = Icons.Filled.CheckCircle,
+                        label = if (isBn) "অনুমোদিত" else "Approved",
+                        value = stats.approved.toString().padStart(2, '0'),
+                        tint = MpDeepEmerald,
+                        selected = subFilter == WorkerSubFilter.APPROVED,
+                        onClick = { subFilter = if (subFilter == WorkerSubFilter.APPROVED) WorkerSubFilter.ALL else WorkerSubFilter.APPROVED },
+                        testTag = "mp_kpi_approved",
+                        modifier = Modifier.weight(1f),
+                    )
+                    MpTintedKpiCard(
+                        icon = Icons.Filled.Schedule,
+                        label = if (isBn) "পেন্ডিং" else "Pending",
+                        value = stats.pending.toString().padStart(2, '0'),
+                        tint = AmberGold,
+                        selected = subFilter == WorkerSubFilter.PENDING,
+                        onClick = { subFilter = if (subFilter == WorkerSubFilter.PENDING) WorkerSubFilter.ALL else WorkerSubFilter.PENDING },
+                        testTag = "mp_kpi_pending",
+                        modifier = Modifier.weight(1f),
+                    )
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    MpTintedKpiCard(Icons.Filled.Eco, if (isBn) "পেন্ডিং Leaves" else "Pending Leaves", AppConstants.formatCoins(stats.pendingLeaves), MpTealEmerald, Modifier.weight(1f))
-                    MpTintedKpiCard(Icons.Filled.Sync, if (isBn) "রিচেক" else "Recheck", stats.recheckCount.toString().padStart(2, '0'), CyberCyan, Modifier.weight(1f))
+                    MpTintedKpiCard(
+                        icon = Icons.Filled.Eco,
+                        label = if (isBn) "পেন্ডিং Leaves" else "Pending Leaves",
+                        value = AppConstants.formatCoins(stats.pendingLeaves),
+                        tint = MpTealEmerald,
+                        selected = subFilter == WorkerSubFilter.PENDING_LEAVES,
+                        onClick = { subFilter = if (subFilter == WorkerSubFilter.PENDING_LEAVES) WorkerSubFilter.ALL else WorkerSubFilter.PENDING_LEAVES },
+                        testTag = "mp_kpi_pending_leaves",
+                        modifier = Modifier.weight(1f),
+                    )
+                    MpTintedKpiCard(
+                        icon = Icons.Filled.Sync,
+                        label = if (isBn) "রিচেক" else "Recheck",
+                        value = stats.recheckCount.toString().padStart(2, '0'),
+                        tint = CyberCyan,
+                        selected = subFilter == WorkerSubFilter.RECHECK,
+                        onClick = { subFilter = if (subFilter == WorkerSubFilter.RECHECK) WorkerSubFilter.ALL else WorkerSubFilter.RECHECK },
+                        testTag = "mp_kpi_recheck",
+                        modifier = Modifier.weight(1f),
+                    )
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    MpTintedKpiCard(Icons.Filled.Balance, if (isBn) "আপিল" else "Appealed", stats.appealCount.toString().padStart(2, '0'), AmberGold, Modifier.weight(1f))
-                    MpTintedKpiCard(Icons.Filled.Cancel, if (isBn) "চূড়ান্ত বাতিল" else "Final Rej.", stats.rejected.toString().padStart(2, '0'), RoseError, Modifier.weight(1f))
+                    MpTintedKpiCard(
+                        icon = Icons.Filled.Balance,
+                        label = if (isBn) "আপিল" else "Appealed",
+                        value = stats.appealCount.toString().padStart(2, '0'),
+                        tint = AmberGold,
+                        selected = subFilter == WorkerSubFilter.APPEALED,
+                        onClick = { subFilter = if (subFilter == WorkerSubFilter.APPEALED) WorkerSubFilter.ALL else WorkerSubFilter.APPEALED },
+                        testTag = "mp_kpi_appealed",
+                        modifier = Modifier.weight(1f),
+                    )
+                    MpTintedKpiCard(
+                        icon = Icons.Filled.Cancel,
+                        label = if (isBn) "বাতিল" else "Rejected",
+                        value = (stats.rejected + stats.rejectedOpen).toString().padStart(2, '0'),
+                        tint = RoseError,
+                        selected = subFilter == WorkerSubFilter.FINAL_REJECTED,
+                        onClick = { subFilter = if (subFilter == WorkerSubFilter.FINAL_REJECTED) WorkerSubFilter.ALL else WorkerSubFilter.FINAL_REJECTED },
+                        testTag = "mp_kpi_rejected",
+                        modifier = Modifier.weight(1f),
+                    )
                 }
 
                 Spacer(Modifier.height(2.dp))
+                val filteredLeavesTotal = filteredMySubs.sumOf { it.estimatedLeaves(gw.coinsPerUsd) }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(if (isBn) "টাস্ক হিস্টোরি" else "Task History", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text("${mySubs.size} ${if (isBn) "টি" else "total"}", style = MaterialTheme.typography.labelMedium, color = MpDeepEmerald, fontWeight = FontWeight.SemiBold)
+                    Column {
+                        Text(
+                            text = when (subFilter) {
+                                WorkerSubFilter.ALL -> if (isBn) "টাস্ক হিস্টোরি" else "Task History"
+                                WorkerSubFilter.APPROVED -> if (isBn) "অনুমোদিত টাস্ক" else "Approved Tasks"
+                                WorkerSubFilter.PENDING -> if (isBn) "পেন্ডিং টাস্ক" else "Pending Tasks"
+                                WorkerSubFilter.PENDING_LEAVES -> if (isBn) "পেন্ডিং আয় টাস্ক" else "Pending Earnings Tasks"
+                                WorkerSubFilter.RECHECK -> if (isBn) "রিচেক টাস্ক" else "Recheck Tasks"
+                                WorkerSubFilter.APPEALED -> if (isBn) "আপিল টাস্ক" else "Appealed Tasks"
+                                WorkerSubFilter.FINAL_REJECTED -> if (isBn) "বাতিল টাস্ক" else "Rejected Tasks"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "${filteredMySubs.size} ${if (isBn) "টি" else "items"} • ${AppConstants.formatCoins(filteredLeavesTotal)} L",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    if (subFilter != WorkerSubFilter.ALL) {
+                        Surface(
+                            onClick = { subFilter = WorkerSubFilter.ALL },
+                            shape = CircleShape,
+                            color = MpDeepEmerald.copy(alpha = 0.14f),
+                            modifier = Modifier.height(48.dp).testTag("mp_kpi_reset_all"),
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
+                                Text(
+                                    text = if (isBn) "সব দেখুন" else "All",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
                 }
 
-                if (mySubs.isEmpty()) {
+                if (filteredMySubs.isEmpty()) {
                     Surface(
                         shape = RoundedCornerShape(20.dp),
                         color = if (dark) Color(0xFF1D2824) else Color.White,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            text = if (isBn) "আপনি এখনো কোনো রেফার টাস্ক শুরু করেননি।" else "You haven't started any referral tasks yet.",
+                            text = if (subFilter == WorkerSubFilter.ALL) {
+                                if (isBn) "আপনি এখনো কোনো টাস্ক শুরু করেননি।" else "You haven't started any tasks yet."
+                            } else {
+                                if (isBn) "এই ক্যাটাগরিতে কোনো টাস্ক নেই।" else "No tasks in this filter."
+                            },
                             modifier = Modifier.padding(20.dp),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 } else {
-                    mySubs.forEach { sub ->
+                    filteredMySubs.forEach { sub ->
                         WorkerSubmissionCard(
                             sub = sub,
                             coinsPerUsd = gw.coinsPerUsd,
+                            nowMs = nowTickMs,
                             isBn = isBn,
                             onSubmitProof = { submitTarget = sub },
                             onCancelTask = { requestCancelSubmission(sub) },
@@ -742,6 +928,13 @@ private fun WorkerCampaignCard(
                     MpSoftTagChip(tag.lowercase().replaceFirstChar { it.uppercase() }, MpDeepEmerald)
                 }
                 MpSoftTagChip(campaign.displayCountries(isBn), MpTealEmerald)
+                MpSoftTagChip("${campaign.maxPerUser}x/${if (isBn) "জন" else "user"}", CyberCyan)
+                if (campaign.minSubmitMinutes > 0) {
+                    MpSoftTagChip(
+                        if (isBn) "অপেক্ষা ${campaign.minSubmitMinutes} মি." else "Wait ${campaign.minSubmitMinutes}m",
+                        AmberGold,
+                    )
+                }
             }
 
             Row(
@@ -791,7 +984,7 @@ private fun WorkerCampaignCard(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
-                            text = if (isBn) "বিস্তারিত" else "View Campaign",
+                            text = if (isBn) "বিস্তারিত" else "View Task",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
@@ -808,6 +1001,7 @@ private fun WorkerCampaignCard(
 private fun WorkerSubmissionCard(
     sub: MarketplaceSubmission,
     coinsPerUsd: Long,
+    nowMs: Long,
     isBn: Boolean,
     onSubmitProof: () -> Unit,
     onCancelTask: () -> Unit,
@@ -816,8 +1010,9 @@ private fun WorkerSubmissionCard(
 ) {
     val dark = isAppDarkTheme()
     val stColor = marketplaceStatusColor(sub.status)
-    val nowMs = System.currentTimeMillis()
     val relTime = formatRelativeIsoTime(sub.createdAt, sub.submittedAtMs)
+    val waitRemaining = sub.submitUnlockAtMs > nowMs
+    val waitLabel = if (waitRemaining) formatCountdownMmSs(sub.submitUnlockAtMs, nowMs) else ""
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -830,9 +1025,13 @@ private fun WorkerSubmissionCard(
                 MarketplaceLogo(logoUrl = sub.campaignLogoUrl, contentDescription = sub.campaignName, size = 44.dp)
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(sub.campaignName.ifBlank { "Campaign" }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(sub.campaignName.ifBlank { "Task" }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (relTime.isNotBlank()) {
                         Text(relTime, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (sub.chargebackRequested) {
+                        Spacer(Modifier.height(2.dp))
+                        MpSoftTagChip(if (isBn) "চার্জব্যাক ওপেন" else "Chargeback Open", AmberGold)
                     }
                 }
                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -857,14 +1056,32 @@ private fun WorkerSubmissionCard(
                     ) {
                         Text(
                             text = if (isBn) {
-                                "ক্যাম্পেইন স্ট্যাটাস: $campStLabel — এখন প্রুফ জমা বন্ধ আছে। অনুগ্রহ করে টাস্ক বাতিল করুন।"
+                                "টাস্ক স্ট্যাটাস: $campStLabel — এখন প্রুফ জমা বন্ধ আছে। অনুগ্রহ করে টাস্ক বাতিল করুন।"
                             } else {
-                                "Campaign status: $campStLabel — submission is disabled. Please cancel this task."
+                                "Task status: $campStLabel — submission is disabled. Please cancel this task."
                             },
                             modifier = Modifier.padding(10.dp),
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.SemiBold,
                             color = RoseError,
+                        )
+                    }
+                } else if (waitRemaining) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = AmberGold.copy(alpha = 0.14f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = if (isBn) {
+                                "সাবমিট আনলক হতে বাকি: $waitLabel • অপেক্ষা শেষে প্রুফ জমা দিন"
+                            } else {
+                                "Wait $waitLabel before submitting proof"
+                            },
+                            modifier = Modifier.padding(10.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (dark) Color(0xFFFDE68A) else Color(0xFF92400E),
                         )
                     }
                 } else {
@@ -889,12 +1106,19 @@ private fun WorkerSubmissionCard(
                     }
                     Button(
                         onClick = onSubmitProof,
-                        enabled = campActive,
+                        enabled = campActive && !waitRemaining,
                         colors = ButtonDefaults.buttonColors(containerColor = MpDeepEmerald),
                         shape = CircleShape,
                         modifier = Modifier.weight(1.3f).height(48.dp).testTag("mp_open_submit_${sub.id}"),
                     ) {
-                        Text(if (isBn) "প্রুফ জমা দিন" else "Submit Proof", fontWeight = FontWeight.Bold)
+                        Text(
+                            text = when {
+                                waitRemaining -> if (isBn) "অপেক্ষা $waitLabel" else "Wait $waitLabel"
+                                else -> if (isBn) "প্রুফ জমা দিন" else "Submit Proof"
+                            },
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
                     }
                 }
             } else if ((sub.status == "PENDING" || sub.status == "RECHECK_PENDING") && sub.reviewDeadlineMs > nowMs) {

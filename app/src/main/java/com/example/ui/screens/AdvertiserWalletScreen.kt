@@ -1,8 +1,8 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +20,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
@@ -66,6 +68,12 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.util.Locale
 
+private enum class DepositSubPage {
+    NONE,
+    EPS,
+    BINANCE,
+}
+
 @Composable
 fun AdvertiserWalletScreen(
     state: MainUiState,
@@ -85,7 +93,7 @@ fun AdvertiserWalletScreen(
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var idCopied by remember { mutableStateOf(false) }
 
-    var selectedProvider by remember { mutableStateOf("BINANCE_PAY") }
+    var depositPage by remember { mutableStateOf(DepositSubPage.NONE) }
     var amountText by remember { mutableStateOf("1.00") }
     var binanceOrderId by remember { mutableStateOf("") }
 
@@ -102,15 +110,458 @@ fun AdvertiserWalletScreen(
 
     LaunchedEffect(Unit) { loadOverview() }
 
+    BackHandler(enabled = depositPage != DepositSubPage.NONE) {
+        depositPage = DepositSubPage.NONE
+        errorMsg = null
+        feedbackMsg = null
+    }
+
     val wallet = overview?.wallet ?: MarketplaceWallet()
     val gw = overview?.gateways ?: MarketplaceGateways(usdToBdtRate = state.usdtToBdtRate)
     val usdRate = if (gw.usdToBdtRate > 1.0) gw.usdToBdtRate else state.usdtToBdtRate
     val parsedAmount = amountText.trim().toDoubleOrNull() ?: 0.0
     val previewBdt = parsedAmount * usdRate
-    val isEps = selectedProvider == "EPS"
-    val selectedConfigured = if (isEps) gw.epsConfigured else gw.binanceConfigured
     val cardColor = if (dark) Color(0xFF1D2824) else Color.White
 
+    // Dedicated EPS Pay Deposit Sub-Page
+    if (depositPage == DepositSubPage.EPS) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(
+                    onClick = {
+                        depositPage = DepositSubPage.NONE
+                        errorMsg = null
+                        feedbackMsg = null
+                    },
+                    modifier = Modifier.testTag("adv_eps_back_btn"),
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isBn) "EPS Pay ডিপোজিট" else "EPS Pay Deposit",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = if (isBn) "BDT পেমেন্ট গেটওয়ে" else "Pay securely in BDT",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                MpSoftTagChip(
+                    if (gw.epsConfigured) (if (isBn) "চালু" else "Live") else (if (isBn) "কী বাকি" else "Setup"),
+                    if (gw.epsConfigured) MpDeepEmerald else AmberGold,
+                )
+            }
+
+            if (!gw.epsConfigured) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = AmberGold.copy(alpha = 0.14f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Filled.Info, contentDescription = null, tint = AmberGold, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = if (isBn) "EPS Pay বর্তমানে সেটআপে রয়েছে।" else "EPS Pay is not configured on the server yet.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+                color = cardColor,
+                shadowElevation = 2.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = if (isBn) "ডিপোজিট পরিমাণ (সর্বনিম্ন $${String.format(Locale.US, "%.2f", gw.minDepositUsd)})" else "Deposit Amount (Min $${String.format(Locale.US, "%.2f", gw.minDepositUsd)})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    SoftTextField(
+                        value = amountText,
+                        onValueChange = { raw -> amountText = raw.filter { it.isDigit() || it == '.' }.take(8) },
+                        label = if (isBn) "পরিমাণ (USD)" else "Amount (USD)",
+                        placeholder = "1.00",
+                        singleLine = true,
+                        testTag = "adv_eps_amount_input",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf("0.10", "1", "5", "10").forEach { preset ->
+                            val active = amountText == preset || (preset == "1" && amountText == "1.00")
+                            Surface(
+                                onClick = { amountText = preset },
+                                shape = CircleShape,
+                                color = if (active) MpDeepEmerald else MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.height(48.dp).testTag("adv_eps_preset_$preset"),
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 16.dp)) {
+                                    Text(
+                                        text = "$$preset",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MpDeepEmerald.copy(alpha = if (dark) 0.22f else 0.08f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = if (isBn) "পরিশোধযোগ্য আনুমানিক BDT" else "Estimated Payable BDT",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = "৳${String.format(Locale.US, "%.2f", previewBdt)}",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,
+                            )
+                            Text(
+                                text = "1 USD = ৳${String.format(Locale.US, "%.2f", usdRate)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    feedbackMsg?.let { msg ->
+                        Surface(shape = RoundedCornerShape(12.dp), color = MpDeepEmerald.copy(alpha = 0.13f), modifier = Modifier.fillMaxWidth()) {
+                            Text(msg, modifier = Modifier.padding(10.dp), style = MaterialTheme.typography.bodySmall, color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    errorMsg?.let { msg ->
+                        Surface(shape = RoundedCornerShape(12.dp), color = RoseError.copy(alpha = 0.14f), modifier = Modifier.fillMaxWidth()) {
+                            Text(msg, modifier = Modifier.padding(10.dp), style = MaterialTheme.typography.bodySmall, color = RoseError, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            if (parsedAmount < gw.minDepositUsd) {
+                                errorMsg = if (isBn) "সর্বনিম্ন ডিপোজিট $${String.format(Locale.US, "%.2f", gw.minDepositUsd)} USD" else "Minimum deposit is $${String.format(Locale.US, "%.2f", gw.minDepositUsd)} USD"
+                                return@Button
+                            }
+                            submitting = true
+                            errorMsg = null
+                            feedbackMsg = null
+                            scope.launch {
+                                BackendApiClient.post(
+                                    "/api/marketplace/deposit/init",
+                                    JSONObject().put("provider", "EPS").put("amountUsd", parsedAmount),
+                                ).onSuccess { resp ->
+                                    if (!resp.optBoolean("ok", false)) {
+                                        errorMsg = resp.optString("error").ifBlank { "EPS Pay is currently unavailable." }
+                                    } else {
+                                        val checkoutUrl = resp.optString("checkoutUrl").trim()
+                                        val orderId = resp.optString("orderId")
+                                        if (checkoutUrl.isNotBlank()) {
+                                            openExternalUrl(context, checkoutUrl)
+                                            feedbackMsg = if (isBn) "পেমেন্ট পেজ খোলা হয়েছে (অর্ডার: $orderId)" else "Checkout opened (Order: $orderId). Balance updates after verification."
+                                        }
+                                        loadOverview()
+                                    }
+                                }.onFailure { errorMsg = it.message ?: "Deposit init failed" }
+                                submitting = false
+                            }
+                        },
+                        enabled = !submitting && parsedAmount >= gw.minDepositUsd,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(containerColor = MpDeepEmerald),
+                        modifier = Modifier.fillMaxWidth().height(52.dp).testTag("adv_eps_submit_btn"),
+                    ) {
+                        if (submitting) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Filled.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (isBn) "EPS Pay দিয়ে এগিয়ে যান" else "Continue to EPS Pay", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+        }
+        return
+    }
+
+    // Dedicated Binance Pay Deposit Sub-Page
+    if (depositPage == DepositSubPage.BINANCE) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(
+                    onClick = {
+                        depositPage = DepositSubPage.NONE
+                        errorMsg = null
+                        feedbackMsg = null
+                    },
+                    modifier = Modifier.testTag("adv_binance_back_btn"),
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isBn) "Binance Pay ডিপোজিট" else "Binance Pay Deposit",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = if (isBn) "Pay ID তে USDT সেন্ড করে যাচাই করুন" else "Send USDT to Pay ID & verify",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                MpSoftTagChip(
+                    if (gw.binanceConfigured) (if (isBn) "চালু" else "Live") else (if (isBn) "কী বাকি" else "Setup"),
+                    if (gw.binanceConfigured) MpDeepEmerald else AmberGold,
+                )
+            }
+
+            if (!gw.binanceConfigured) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = AmberGold.copy(alpha = 0.14f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Filled.Info, contentDescription = null, tint = AmberGold, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = if (isBn) "Binance যাচাই সেবা বর্তমানে সেটআপে রয়েছে।" else "Binance verification is not configured on the server yet.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+
+            // Personal Pay ID Card
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MpDeepEmerald.copy(alpha = if (dark) 0.24f else 0.08f),
+                border = BorderStroke(1.2.dp, MpDeepEmerald.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                if (isBn) "Binance Pay ID (ম্যানুয়াল ট্রান্সফার)" else "Binance Pay ID (Send USDT here)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = gw.binancePayId,
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,
+                            )
+                        }
+                        Surface(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(gw.binancePayId))
+                                idCopied = true
+                            },
+                            shape = CircleShape,
+                            color = MpDeepEmerald,
+                            modifier = Modifier.height(48.dp).testTag("adv_copy_binance_id_btn"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    if (idCopied) Icons.Filled.Check else Icons.Filled.ContentCopy,
+                                    contentDescription = "Copy Binance Pay ID",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    if (idCopied) (if (isBn) "কপি হয়েছে" else "Copied") else (if (isBn) "কপি" else "Copy"),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = if (isBn) {
+                            "১. উপরের Binance Pay ID তে ঠিক যত USDT পাঠাতে চান সেন্ড করুন।\n২. নিচে সঠিক পরিমাণ ও Binance Pay Order ID দিন।\n৩. 'যাচাই করুন' চাপলে পেমেন্ট যাচাই হয়ে ব্যালেন্স যোগ হবে।"
+                        } else {
+                            "1. Send exact USDT to the Binance Pay ID above.\n2. Enter the exact amount and paste your Binance Pay Order ID below.\n3. Tap Verify — duplicate Order IDs are blocked automatically."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+                color = cardColor,
+                shadowElevation = 2.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SoftTextField(
+                        value = amountText,
+                        onValueChange = { raw -> amountText = raw.filter { it.isDigit() || it == '.' }.take(8) },
+                        label = if (isBn) "পাঠানো সঠিক পরিমাণ (USDT)" else "Exact Amount Sent (USDT)",
+                        placeholder = "1.00",
+                        singleLine = true,
+                        testTag = "adv_binance_amount_input",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf("0.10", "1", "5", "10").forEach { preset ->
+                            val active = amountText == preset || (preset == "1" && amountText == "1.00")
+                            Surface(
+                                onClick = { amountText = preset },
+                                shape = CircleShape,
+                                color = if (active) MpDeepEmerald else MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.height(48.dp).testTag("adv_binance_preset_$preset"),
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 16.dp)) {
+                                    Text(
+                                        text = "$$preset",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    SoftTextField(
+                        value = binanceOrderId,
+                        onValueChange = { binanceOrderId = it.trim().take(64) },
+                        label = if (isBn) "Binance Pay Order ID *" else "Binance Pay Order ID *",
+                        placeholder = if (isBn) "ট্রান্সফার হিস্টোরি থেকে কপি করুন" else "Paste Order ID from Binance history",
+                        singleLine = true,
+                        testTag = "adv_binance_order_id_input",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    feedbackMsg?.let { msg ->
+                        Surface(shape = RoundedCornerShape(12.dp), color = MpDeepEmerald.copy(alpha = 0.13f), modifier = Modifier.fillMaxWidth()) {
+                            Text(msg, modifier = Modifier.padding(10.dp), style = MaterialTheme.typography.bodySmall, color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    errorMsg?.let { msg ->
+                        Surface(shape = RoundedCornerShape(12.dp), color = RoseError.copy(alpha = 0.14f), modifier = Modifier.fillMaxWidth()) {
+                            Text(msg, modifier = Modifier.padding(10.dp), style = MaterialTheme.typography.bodySmall, color = RoseError, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            if (parsedAmount < gw.minDepositUsd) {
+                                errorMsg = if (isBn) "সর্বনিম্ন ডিপোজিট $${String.format(Locale.US, "%.2f", gw.minDepositUsd)} USD" else "Minimum deposit is $${String.format(Locale.US, "%.2f", gw.minDepositUsd)} USD"
+                                return@Button
+                            }
+                            if (binanceOrderId.trim().length < 6) {
+                                errorMsg = if (isBn) "সঠিক Binance Pay Order ID দিন।" else "Enter a valid Binance Pay Order ID."
+                                return@Button
+                            }
+                            submitting = true
+                            errorMsg = null
+                            feedbackMsg = null
+                            scope.launch {
+                                BackendApiClient.post(
+                                    "/api/marketplace/deposit/binance-verify",
+                                    JSONObject()
+                                        .put("amountUsd", parsedAmount)
+                                        .put("orderId", binanceOrderId.trim()),
+                                ).onSuccess { resp ->
+                                    if (!resp.optBoolean("ok", false)) {
+                                        errorMsg = resp.optString("error").ifBlank { "Payment rejected. Please contact support if needed." }
+                                    } else {
+                                        val credited = resp.optDouble("amountUsd", parsedAmount)
+                                        feedbackMsg = if (isBn) {
+                                            "পেমেন্ট যাচাই হয়েছে! ${formatUsd(credited, 2)} আপনার ওয়ালেটে যোগ হয়েছে।"
+                                        } else {
+                                            "Payment verified! ${formatUsd(credited, 2)} credited to your wallet."
+                                        }
+                                        binanceOrderId = ""
+                                        loadOverview()
+                                    }
+                                }.onFailure { errorMsg = it.message ?: "Payment verification failed. Please contact support." }
+                                submitting = false
+                            }
+                        },
+                        enabled = !submitting && parsedAmount >= gw.minDepositUsd && binanceOrderId.trim().length >= 6,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(containerColor = MpDeepEmerald),
+                        modifier = Modifier.fillMaxWidth().height(52.dp).testTag("adv_binance_submit_btn"),
+                    ) {
+                        if (submitting) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Filled.Verified, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (isBn) "Binance পেমেন্ট যাচাই করুন" else "Verify Binance Payment", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+        }
+        return
+    }
+
+    // Main Advertiser Wallet View
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -118,7 +569,6 @@ fun AdvertiserWalletScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // Header matching Panel 6
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -131,7 +581,7 @@ fun AdvertiserWalletScreen(
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = if (isBn) "আপনার ক্যাম্পেইন ফান্ড পরিচালনা করুন" else "Manage your campaign funds",
+                    text = if (isBn) "আপনার টাস্ক ফান্ড পরিচালনা করুন" else "Manage your task budget & deposits",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -147,7 +597,6 @@ fun AdvertiserWalletScreen(
             }
         }
 
-        // Exact matching Deep Emerald Hero Card
         MpEmeraldHeroCard(
             title = if (isBn) "ব্যবহারযোগ্য ব্যালেন্স" else "Available Balance",
             balanceUsd = wallet.availableUsd,
@@ -191,292 +640,41 @@ fun AdvertiserWalletScreen(
             }
         }
 
-        // Deposit Funds Card
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(22.dp),
-            color = cardColor,
-            shadowElevation = 2.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = if (isBn) "ডিপোজিট করুন (সর্বনিম্ন $0.10)" else "Deposit Funds (Min $0.10)",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    GatewaySelectCard(
-                        title = "EPS Pay",
-                        subtitle = if (isBn) "BDT পেমেন্ট" else "BDT Payment",
-                        icon = Icons.Filled.AccountBalance,
-                        selected = isEps,
-                        configured = gw.epsConfigured,
-                        isBn = isBn,
-                        onClick = {
-                            selectedProvider = "EPS"
-                            errorMsg = null
-                            feedbackMsg = null
-                        },
-                        modifier = Modifier.weight(1f).testTag("adv_gw_eps"),
-                    )
-                    GatewaySelectCard(
-                        title = "Binance Pay",
-                        subtitle = if (isBn) "Pay ID ট্রান্সফার" else "Manual ID Transfer",
-                        icon = Icons.Filled.CurrencyBitcoin,
-                        selected = !isEps,
-                        configured = gw.binanceConfigured,
-                        isBn = isBn,
-                        onClick = {
-                            selectedProvider = "BINANCE_PAY"
-                            errorMsg = null
-                            feedbackMsg = null
-                        },
-                        modifier = Modifier.weight(1f).testTag("adv_gw_binance"),
-                    )
-                }
+        // Two Dedicated Deposit Method Cards (each opens its own Deposit Page)
+        Text(
+            text = if (isBn) "ডিপোজিট মাধ্যম নির্বাচন করুন" else "Choose Deposit Method",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+        )
 
-                if (!selectedConfigured) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = AmberGold.copy(alpha = 0.14f),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(Icons.Filled.Info, contentDescription = null, tint = AmberGold, modifier = Modifier.size(18.dp))
-                            Text(
-                                text = if (isBn) {
-                                    "${if (isEps) "EPS Pay" else "Binance Pay"} এর API Key এখনো সার্ভারে যোগ করা হয়নি।"
-                                } else {
-                                    "${if (isEps) "EPS Pay" else "Binance Pay"} API keys are not configured on the Worker yet."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                    }
-                }
+        DepositMethodCard(
+            title = "EPS Pay",
+            subtitle = if (isBn) "BDT পেমেন্ট গেটওয়ে • সর্বনিম্ন $${String.format(Locale.US, "%.2f", gw.minDepositUsd)}" else "BDT Payment Gateway • Min $${String.format(Locale.US, "%.2f", gw.minDepositUsd)}",
+            icon = Icons.Filled.AccountBalance,
+            configured = gw.epsConfigured,
+            isBn = isBn,
+            onClick = {
+                errorMsg = null
+                feedbackMsg = null
+                depositPage = DepositSubPage.EPS
+            },
+            testTag = "adv_open_eps_page_card",
+        )
 
-                // Manual Binance Personal Pay ID Card
-                if (!isEps) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MpDeepEmerald.copy(alpha = if (dark) 0.24f else 0.08f),
-                        border = BorderStroke(1.dp, MpDeepEmerald.copy(alpha = 0.45f)),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        if (isBn) "Binance Pay ID (ম্যানুয়াল ট্রান্সফার)" else "Binance Pay ID (Send USDT here)",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Text(
-                                        text = gw.binancePayId,
-                                        style = MaterialTheme.typography.headlineSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,
-                                    )
-                                }
-                                Surface(
-                                    onClick = {
-                                        clipboard.setText(AnnotatedString(gw.binancePayId))
-                                        idCopied = true
-                                    },
-                                    shape = CircleShape,
-                                    color = MpDeepEmerald,
-                                    modifier = Modifier.height(48.dp).testTag("adv_copy_binance_id_btn"),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Icon(
-                                            if (idCopied) Icons.Filled.Check else Icons.Filled.ContentCopy,
-                                            contentDescription = "Copy Binance Pay ID",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                        Text(
-                                            if (idCopied) (if (isBn) "কপি হয়েছে" else "Copied") else (if (isBn) "কপি" else "Copy"),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.White,
-                                        )
-                                    }
-                                }
-                            }
-                            Text(
-                                text = if (isBn) {
-                                    "১. উপরের Binance Pay ID তে ঠিক যত USD/USDT পাঠাতে চান সেন্ড করুন।\n২. নিচে সঠিক পরিমাণ ও Binance Pay Order ID দিন।\n৩. 'যাচাই করুন' চাপলে সার্ভার সরাসরি Binance থেকে Read-Only যাচাই করবে (একই Order ID বারবার ব্যবহার হবে না)।"
-                                } else {
-                                    "1. Send exact USDT to the Binance Pay ID above.\n2. Enter the exact amount and paste your Binance Pay Order ID below.\n3. Tap Verify — server checks Binance read-only & blocks duplicate Order IDs."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-
-                SoftTextField(
-                    value = amountText,
-                    onValueChange = { raw -> amountText = raw.filter { it.isDigit() || it == '.' }.take(8) },
-                    label = if (isEps) (if (isBn) "ডিপোজিট পরিমাণ (USD)" else "Deposit Amount (USD)") else (if (isBn) "পাঠানো সঠিক পরিমাণ (USDT)" else "Exact Amount Sent (USDT)"),
-                    placeholder = "1.00",
-                    singleLine = true,
-                    testTag = "adv_deposit_amount_input",
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    listOf("0.10", "1", "5", "10").forEach { preset ->
-                        val active = amountText == preset || (preset == "1" && amountText == "1.00")
-                        Surface(
-                            onClick = { amountText = preset },
-                            shape = CircleShape,
-                            color = if (active) MpDeepEmerald else MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.height(48.dp).testTag("adv_preset_$preset"),
-                        ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 16.dp)) {
-                                Text(
-                                    text = "$$preset",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (!isEps) {
-                    SoftTextField(
-                        value = binanceOrderId,
-                        onValueChange = { binanceOrderId = it.trim().take(64) },
-                        label = if (isBn) "Binance Pay Order ID *" else "Binance Pay Order ID *",
-                        placeholder = if (isBn) "ট্রান্সফার হিস্টোরি থেকে কপি করুন" else "Paste Order ID from Binance history",
-                        singleLine = true,
-                        testTag = "adv_binance_order_id_input",
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                } else {
-                    Text(
-                        text = if (isBn) {
-                            "পরিশোধযোগ্য আনুমানিক BDT: ৳${String.format(Locale.US, "%.2f", previewBdt)} (রেট: ৳${String.format(Locale.US, "%.2f", usdRate)}/USD)"
-                        } else {
-                            "Estimated BDT: ৳${String.format(Locale.US, "%.2f", previewBdt)} (Rate: ৳${String.format(Locale.US, "%.2f", usdRate)}/USD)"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,
-                    )
-                }
-
-                feedbackMsg?.let { msg ->
-                    Surface(shape = RoundedCornerShape(12.dp), color = MpDeepEmerald.copy(alpha = 0.13f), modifier = Modifier.fillMaxWidth()) {
-                        Text(msg, modifier = Modifier.padding(10.dp), style = MaterialTheme.typography.bodySmall, color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-                errorMsg?.let { msg ->
-                    Surface(shape = RoundedCornerShape(12.dp), color = RoseError.copy(alpha = 0.14f), modifier = Modifier.fillMaxWidth()) {
-                        Text(msg, modifier = Modifier.padding(10.dp), style = MaterialTheme.typography.bodySmall, color = RoseError, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-
-                Button(
-                    onClick = {
-                        if (parsedAmount < gw.minDepositUsd) {
-                            errorMsg = if (isBn) "সর্বনিম্ন ডিপোজিট $${String.format(Locale.US, "%.2f", gw.minDepositUsd)} USD" else "Minimum deposit is $${String.format(Locale.US, "%.2f", gw.minDepositUsd)} USD"
-                            return@Button
-                        }
-                        if (!isEps && binanceOrderId.trim().length < 6) {
-                            errorMsg = if (isBn) "সঠিক Binance Pay Order ID দিন।" else "Enter a valid Binance Pay Order ID."
-                            return@Button
-                        }
-                        submitting = true
-                        errorMsg = null
-                        feedbackMsg = null
-                        scope.launch {
-                            if (isEps) {
-                                BackendApiClient.post(
-                                    "/api/marketplace/deposit/init",
-                                    JSONObject().put("provider", "EPS").put("amountUsd", parsedAmount),
-                                ).onSuccess { resp ->
-                                    if (!resp.optBoolean("ok", false)) {
-                                        errorMsg = resp.optString("error").ifBlank { "EPS gateway awaiting live keys." }
-                                    } else {
-                                        val checkoutUrl = resp.optString("checkoutUrl").trim()
-                                        val orderId = resp.optString("orderId")
-                                        if (checkoutUrl.isNotBlank()) {
-                                            openExternalUrl(context, checkoutUrl)
-                                            feedbackMsg = if (isBn) "পেমেন্ট পেজ খোলা হয়েছে (অর্ডার: $orderId)" else "Checkout opened (Order: $orderId). Balance updates after verification."
-                                        }
-                                        loadOverview()
-                                    }
-                                }.onFailure { errorMsg = it.message ?: "Deposit init failed" }
-                            } else {
-                                BackendApiClient.post(
-                                    "/api/marketplace/deposit/binance-verify",
-                                    JSONObject()
-                                        .put("amountUsd", parsedAmount)
-                                        .put("orderId", binanceOrderId.trim()),
-                                ).onSuccess { resp ->
-                                    if (!resp.optBoolean("ok", false)) {
-                                        errorMsg = resp.optString("error").ifBlank { "Could not verify Binance payment." }
-                                    } else {
-                                        val credited = resp.optDouble("amountUsd", parsedAmount)
-                                        feedbackMsg = if (isBn) {
-                                            "যাচাই সফল! ${formatUsd(credited, 2)} আপনার অ্যাডভার্টাইজার ওয়ালেটে যোগ হয়েছে।"
-                                        } else {
-                                            "Verified! ${formatUsd(credited, 2)} credited to your Advertiser Wallet."
-                                        }
-                                        binanceOrderId = ""
-                                        loadOverview()
-                                    }
-                                }.onFailure { errorMsg = it.message ?: "Binance verification failed" }
-                            }
-                            submitting = false
-                        }
-                    },
-                    enabled = !submitting && parsedAmount >= gw.minDepositUsd,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(containerColor = MpDeepEmerald),
-                    modifier = Modifier.fillMaxWidth().height(52.dp).testTag("adv_deposit_submit_btn"),
-                ) {
-                    if (submitting) {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
-                    } else {
-                        Icon(if (isEps) Icons.Filled.Payments else Icons.Filled.Verified, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (isEps) {
-                                if (isBn) "EPS Pay দিয়ে ডিপোজিট" else "Continue to Deposit"
-                            } else {
-                                if (isBn) "Binance পেমেন্ট যাচাই করুন" else "Verify Binance Payment"
-                            },
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                }
-            }
-        }
+        DepositMethodCard(
+            title = "Binance Pay",
+            subtitle = if (isBn) "Pay ID ট্রান্সফার (USDT) • সর্বনিম্ন $${String.format(Locale.US, "%.2f", gw.minDepositUsd)}" else "Manual Pay ID Transfer (USDT) • Min $${String.format(Locale.US, "%.2f", gw.minDepositUsd)}",
+            icon = Icons.Filled.CurrencyBitcoin,
+            configured = gw.binanceConfigured,
+            isBn = isBn,
+            onClick = {
+                errorMsg = null
+                feedbackMsg = null
+                idCopied = false
+                depositPage = DepositSubPage.BINANCE
+            },
+            testTag = "adv_open_binance_page_card",
+        )
 
         if (loading && overview == null) {
             Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -581,36 +779,49 @@ fun AdvertiserWalletScreen(
 }
 
 @Composable
-private fun GatewaySelectCard(
+private fun DepositMethodCard(
     title: String,
     subtitle: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
-    selected: Boolean,
     configured: Boolean,
     isBn: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
+    testTag: String,
 ) {
     val dark = isAppDarkTheme()
     Surface(
         onClick = onClick,
-        modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
-        color = if (selected) MpDeepEmerald.copy(alpha = if (dark) 0.25f else 0.10f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        border = BorderStroke(if (selected) 1.8.dp else 1.dp, if (selected) MpDeepEmerald else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+        modifier = Modifier.fillMaxWidth().testTag(testTag),
+        shape = RoundedCornerShape(20.dp),
+        color = if (dark) Color(0xFF1D2824) else Color.White,
+        shadowElevation = 2.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
     ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                Icon(icon, contentDescription = title, tint = if (selected) (if (dark) Color(0xFF86EFAC) else MpDeepEmerald) else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
-                Text(
-                    text = if (configured) (if (isBn) "চালু" else "Live") else (if (isBn) "কী বাকি" else "Setup"),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = if (configured) (if (dark) Color(0xFF86EFAC) else MpDeepEmerald) else AmberGold,
-                )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MpDeepEmerald.copy(alpha = if (dark) 0.25f else 0.12f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = title, tint = if (dark) Color(0xFF86EFAC) else MpDeepEmerald, modifier = Modifier.size(24.dp))
             }
-            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
-            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    MpSoftTagChip(
+                        if (configured) (if (isBn) "চালু" else "Live") else (if (isBn) "কী বাকি" else "Setup"),
+                        if (configured) MpDeepEmerald else AmberGold,
+                    )
+                }
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Open", tint = MpDeepEmerald)
         }
     }
 }

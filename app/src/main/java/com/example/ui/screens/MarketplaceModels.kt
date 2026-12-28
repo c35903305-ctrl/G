@@ -114,6 +114,7 @@ val MARKETPLACE_DEVICE_OPTIONS = listOf(
 )
 
 val MARKETPLACE_TAGS = listOf(
+    "REFERRAL", "FOLLOW", "LIKE", "VIEW", "SUBSCRIBE", "COMMENT", "SHARE",
     "SIGNUP", "APP INSTALL", "KYC", "EMAIL VERIFY", "PHONE VERIFY",
     "BONUS CLAIM", "DEPOSIT", "PURCHASE", "SUBSCRIPTION", "TASK COMPLETE",
     "SOCIAL", "OTHER",
@@ -160,6 +161,7 @@ data class MarketplaceWorkerStats(
     val rejectedOpen: Int = 0,
     val recheckCount: Int = 0,
     val appealCount: Int = 0,
+    val earnedLeaves: Long = 0L,
 )
 
 data class MarketplaceAdvStats(
@@ -207,6 +209,10 @@ data class MarketplaceCampaign(
     val allowedDevices: String,
     val allowRepeat: Boolean,
     val allowRecheck: Boolean,
+    val maxPerUser: Int = 1,
+    val minSubmitMinutes: Int = 0,
+    val pendingReviewCount: Int = 0,
+    val myAttemptCount: Int = 0,
     val proofType: String,
     val durationDays: Int,
     val expiresAtMs: Long,
@@ -270,14 +276,27 @@ data class MarketplaceSubmission(
     val rejectReason: String,
     val rejectNote: String,
     val recheckUsed: Boolean,
+    val minSubmitMinutes: Int = 0,
+    val startedAtMs: Long = 0L,
+    val submitUnlockAtMs: Long = 0L,
     val reservedUntilMs: Long,
     val reviewDeadlineMs: Long,
     val disputeDeadlineMs: Long,
+    val chargebackDeadlineMs: Long = 0L,
+    val chargebackRequested: Boolean = false,
+    val chargebackStatus: String = "",
+    val chargebackReason: String = "",
     val submittedAtMs: Long,
+    val decidedAtMs: Long = 0L,
     val createdAt: String,
 ) {
     val isCampaignActive: Boolean
         get() = campaignStatus.equals("ACTIVE", ignoreCase = true)
+
+    fun effectiveChargebackDeadlineMs(): Long =
+        if (chargebackDeadlineMs > 0L) chargebackDeadlineMs
+        else if (decidedAtMs > 0L) decidedAtMs + 86_400_000L
+        else 0L
 
     fun estimatedLeaves(coinsPerUsd: Long): Long =
         if (workerLeaves > 0L) workerLeaves else max(1L, (workerNetUsd * coinsPerUsd.coerceAtLeast(10L)).roundToLong())
@@ -362,6 +381,10 @@ fun parseMarketplaceOverview(json: JSONObject): MarketplaceOverview {
         allowedDevices = c.optString("allowedDevices", "ALL").ifBlank { "ALL" },
         allowRepeat = c.optBoolean("allowRepeat", false),
         allowRecheck = c.optBoolean("allowRecheck", true),
+        maxPerUser = c.optInt("maxPerUser", if (c.optBoolean("allowRepeat", false)) 99 else 1).coerceAtLeast(1),
+        minSubmitMinutes = c.optInt("minSubmitMinutes", 0).coerceAtLeast(0),
+        pendingReviewCount = c.optInt("pendingReviewCount", 0).coerceAtLeast(0),
+        myAttemptCount = c.optInt("myAttemptCount", 0).coerceAtLeast(0),
         proofType = c.optString("proofType", "SINGLE_IMAGE"),
         durationDays = c.optInt("durationDays", 0),
         expiresAtMs = c.optLong("expiresAtMs", 0L),
@@ -390,10 +413,18 @@ fun parseMarketplaceOverview(json: JSONObject): MarketplaceOverview {
         rejectReason = s.optString("rejectReason"),
         rejectNote = s.optString("rejectNote"),
         recheckUsed = s.optBoolean("recheckUsed", false),
+        minSubmitMinutes = s.optInt("minSubmitMinutes", 0).coerceAtLeast(0),
+        startedAtMs = s.optLong("startedAtMs", 0L),
+        submitUnlockAtMs = s.optLong("submitUnlockAtMs", 0L),
         reservedUntilMs = s.optLong("reservedUntilMs", 0L),
         reviewDeadlineMs = s.optLong("reviewDeadlineMs", 0L),
         disputeDeadlineMs = s.optLong("disputeDeadlineMs", 0L),
+        chargebackDeadlineMs = s.optLong("chargebackDeadlineMs", 0L),
+        chargebackRequested = s.optBoolean("chargebackRequested", false),
+        chargebackStatus = s.optString("chargebackStatus"),
+        chargebackReason = s.optString("chargebackReason"),
         submittedAtMs = s.optLong("submittedAtMs", 0L),
+        decidedAtMs = s.optLong("decidedAtMs", 0L),
         createdAt = s.optString("createdAt"),
     )
 
@@ -437,6 +468,7 @@ fun parseMarketplaceOverview(json: JSONObject): MarketplaceOverview {
             rejectedOpen = ws.optInt("rejectedOpen", 0),
             recheckCount = ws.optInt("recheckCount", 0),
             appealCount = ws.optInt("appealCount", 0),
+            earnedLeaves = ws.optLong("earnedLeaves", 0L),
         ),
         advStats = MarketplaceAdvStats(
             activeCampaigns = ads.optInt("activeCampaigns", 0),
@@ -501,6 +533,13 @@ fun formatRemainingMs(deadlineMs: Long, nowMs: Long = System.currentTimeMillis()
     val h = totalMin / 60L
     val m = totalMin % 60L
     return if (h > 0L) "${h}h ${m}m" else "${m}m"
+}
+
+fun formatCountdownMmSs(targetMs: Long, nowMs: Long = System.currentTimeMillis()): String {
+    val remSec = ((targetMs - nowMs) / 1000L).coerceAtLeast(0L)
+    val m = remSec / 60L
+    val s = remSec % 60L
+    return String.format(Locale.US, "%02d:%02d", m, s)
 }
 
 fun formatRelativeIsoTime(rawIso: String, submittedAtMs: Long = 0L): String {
@@ -827,13 +866,20 @@ fun MpTintedKpiCard(
     value: String,
     tint: Color,
     modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    onClick: (() -> Unit)? = null,
+    testTag: String? = null,
 ) {
     val dark = isAppDarkTheme()
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(18.dp),
-        color = tint.copy(alpha = if (dark) 0.16f else 0.11f),
-    ) {
+    val cardModifier = if (testTag != null) modifier.testTag(testTag) else modifier
+    val bgAlpha = when {
+        selected && dark -> 0.28f
+        selected -> 0.20f
+        dark -> 0.16f
+        else -> 0.11f
+    }
+    val borderStroke = if (selected) androidx.compose.foundation.BorderStroke(2.dp, tint) else null
+    val content: @Composable () -> Unit = {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -843,7 +889,7 @@ fun MpTintedKpiCard(
                 modifier = Modifier
                     .size(36.dp)
                     .clip(CircleShape)
-                    .background(tint.copy(alpha = if (dark) 0.24f else 0.16f)),
+                    .background(tint.copy(alpha = if (dark) 0.26f else 0.18f)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(19.dp))
@@ -865,6 +911,24 @@ fun MpTintedKpiCard(
                 )
             }
         }
+    }
+    if (onClick != null) {
+        Surface(
+            onClick = onClick,
+            modifier = cardModifier,
+            shape = RoundedCornerShape(18.dp),
+            color = tint.copy(alpha = bgAlpha),
+            border = borderStroke,
+            content = content,
+        )
+    } else {
+        Surface(
+            modifier = cardModifier,
+            shape = RoundedCornerShape(18.dp),
+            color = tint.copy(alpha = bgAlpha),
+            border = borderStroke,
+            content = content,
+        )
     }
 }
 

@@ -98,7 +98,7 @@ fun MarketplaceCreateCampaignForm(
     var videoUrl by remember { mutableStateOf("") }
     var showLogoField by remember { mutableStateOf(false) }
     var showVideoField by remember { mutableStateOf(false) }
-    val selectedTags = remember { mutableStateListOf("SIGNUP") }
+    val selectedTags = remember { mutableStateListOf("REFERRAL") }
 
     // Step 2: Reward & Structured Targeting (NO raw text inputs!)
     var rewardText by remember { mutableStateOf("0.02") }
@@ -110,10 +110,11 @@ fun MarketplaceCreateCampaignForm(
     var dailyLimitText by remember { mutableStateOf("0") }
     var durationDaysText by remember { mutableStateOf("30") }
 
-    // Step 3: Proof & Launch
+    // Step 3: Proof, Limits & Launch
     var proofType by remember { mutableStateOf("SINGLE_IMAGE") }
     var mediaUrlsRaw by remember { mutableStateOf("") }
-    var allowRepeat by remember { mutableStateOf(false) }
+    var maxPerUserText by remember { mutableStateOf("1") }
+    var minSubmitMinutesText by remember { mutableStateOf("0") }
     var allowRecheck by remember { mutableStateOf(true) }
 
     var uploadingLogo by remember { mutableStateOf(false) }
@@ -153,12 +154,12 @@ fun MarketplaceCreateCampaignForm(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    if (isBn) "ক্যাম্পেইন তৈরি করুন" else "Create Campaign",
+                    if (isBn) "নতুন টাস্ক পোস্ট করুন" else "Post a Task",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    if (isBn) "নতুন রেফারেল ক্যাম্পেইন সেটআপ করুন" else "Set up a new referral campaign",
+                    if (isBn) "রেফারেল, সোশ্যাল বা যেকোনো টাস্ক তৈরি করুন" else "Create a referral, social, or custom task",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -185,15 +186,15 @@ fun MarketplaceCreateCampaignForm(
                 when (step) {
                     1 -> {
                         Text(
-                            text = if (isBn) "১. ক্যাম্পেইনের তথ্য" else "1. Campaign Information",
+                            text = if (isBn) "১. টাস্কের তথ্য" else "1. Task Information",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                         )
                         SoftTextField(
                             value = name,
                             onValueChange = { name = it.take(80) },
-                            label = if (isBn) "ক্যাম্পেইনের নাম *" else "Campaign Name *",
-                            placeholder = if (isBn) "যেমন: App Signup & Verify" else "Enter campaign name",
+                            label = if (isBn) "টাস্কের নাম *" else "Task Name *",
+                            placeholder = if (isBn) "যেমন: App Signup & Verify" else "Enter task name",
                             singleLine = true,
                             testTag = "adv_cmp_name_input",
                             modifier = Modifier.fillMaxWidth(),
@@ -210,14 +211,14 @@ fun MarketplaceCreateCampaignForm(
                             value = instructions,
                             onValueChange = { instructions = it.take(2000) },
                             label = if (isBn) "বিস্তারিত নির্দেশনা *" else "Step-by-Step Instructions *",
-                            placeholder = if (isBn) "১. লিংকে যান\n২. সাইনআপ করুন\n৩. স্ক্রিনশট দিন" else "1. Open referral link\n2. Complete signup\n3. Upload screenshot",
+                            placeholder = if (isBn) "১. লিংকে যান\n২. কাজ সম্পন্ন করুন\n৩. স্ক্রিনশট দিন" else "1. Open the link\n2. Complete the action\n3. Upload screenshot proof",
                             singleLine = false,
                             testTag = "adv_cmp_instructions_input",
                             modifier = Modifier.fillMaxWidth(),
                         )
 
                         Text(
-                            if (isBn) "ক্যাম্পেইন মিডিয়া (ঐচ্ছিক)" else "Campaign Media (Optional)",
+                            if (isBn) "টাস্ক মিডিয়া (ঐচ্ছিক)" else "Task Media (Optional)",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                         )
@@ -272,7 +273,7 @@ fun MarketplaceCreateCampaignForm(
                         }
 
                         Text(
-                            if (isBn) "ক্যাম্পেইন ট্যাগ (সর্বোচ্চ ৫টি)" else "Campaign Tags (max 5)",
+                            if (isBn) "টাস্ক ট্যাগ (সর্বোচ্চ ৫টি)" else "Task Tags (max 5)",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                         )
@@ -306,7 +307,7 @@ fun MarketplaceCreateCampaignForm(
                             SoftTextField(
                                 value = rewardText,
                                 onValueChange = { rewardText = it.filter { c -> c.isDigit() || c == '.' }.take(8) },
-                                label = if (isBn) "প্রতি রেফারেল ($)" else "Reward / Ref ($)",
+                                label = if (isBn) "প্রতি টাস্ক ($)" else "Reward / Task ($)",
                                 placeholder = "0.02",
                                 singleLine = true,
                                 testTag = "adv_cmp_reward_input",
@@ -505,10 +506,95 @@ fun MarketplaceCreateCampaignForm(
                             modifier = Modifier.fillMaxWidth(),
                         )
 
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (isBn) "একই ইউজার বারবার করতে পারবে?" else "Allow repeat completions?", style = MaterialTheme.typography.bodyMedium)
-                            Switch(checked = allowRepeat, onCheckedChange = { allowRepeat = it })
+                        // Max completions per user
+                        val effMaxPerUser = (maxPerUserText.trim().toIntOrNull() ?: 1).coerceIn(1, 1000)
+                        val effMinWait = (minSubmitMinutesText.trim().toIntOrNull() ?: 0).coerceIn(0, 120)
+
+                        Text(
+                            if (isBn) "একই ইউজার সর্বোচ্চ কতবার করতে পারবে?" else "Max Attempts Per User",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            listOf(1, 2, 3, 5, 10).forEach { count ->
+                                val sel = effMaxPerUser == count && maxPerUserText == count.toString()
+                                Surface(
+                                    onClick = { maxPerUserText = count.toString() },
+                                    shape = CircleShape,
+                                    color = if (sel) MpDeepEmerald else MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.height(48.dp).testTag("adv_max_user_$count"),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 16.dp)) {
+                                        Text("${count}x", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface)
+                                    }
+                                }
+                            }
                         }
+                        SoftTextField(
+                            value = maxPerUserText,
+                            onValueChange = { maxPerUserText = it.filter { c -> c.isDigit() }.take(4) },
+                            label = if (isBn) "কাস্টম লিমিট (১–১০০০)" else "Custom Max Per User (1–1000)",
+                            placeholder = "1",
+                            singleLine = true,
+                            testTag = "adv_max_per_user_input",
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text(
+                            text = if (isBn) {
+                                "ইউজার এই কয়বার সাবমিট করলে (বাতিল হলেও) টাস্কটি তার কাছ থেকে লুকিয়ে যাবে।"
+                            } else {
+                                "Once a user reaches this limit (including rejected attempts), the task is hidden from them."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+
+                        // Min submit wait timer (TimeWall / TimeBucks style)
+                        Text(
+                            if (isBn) "সাবমিটের আগে অপেক্ষার সময় (মিনিট)" else "Min Wait Before Submit (Minutes)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            listOf(0, 1, 2, 5, 10, 15, 30).forEach { mins ->
+                                val sel = effMinWait == mins && minSubmitMinutesText == mins.toString()
+                                Surface(
+                                    onClick = { minSubmitMinutesText = mins.toString() },
+                                    shape = CircleShape,
+                                    color = if (sel) MpDeepEmerald else MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.height(48.dp).testTag("adv_wait_min_$mins"),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
+                                        Text("${mins}m", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface)
+                                    }
+                                }
+                            }
+                        }
+                        SoftTextField(
+                            value = minSubmitMinutesText,
+                            onValueChange = { minSubmitMinutesText = it.filter { c -> c.isDigit() }.take(3) },
+                            label = if (isBn) "কাস্টম অপেক্ষার সময় (০–১২০ মি.)" else "Custom Wait Minutes (0–120)",
+                            placeholder = "0",
+                            singleLine = true,
+                            testTag = "adv_min_submit_minutes_input",
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text(
+                            text = if (isBn) {
+                                "টাস্ক Start করার পর ইউজারকে এই সময় অপেক্ষা করতে হবে, তারপর প্রুফ সাবমিট বাটন চালু হবে।"
+                            } else {
+                                "Workers must wait this duration after clicking Start before Submit Proof unlocks."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text(if (isBn) "বাতিল হলে ১× রিচেক অনুমতি" else "Allow 1x worker recheck?", style = MaterialTheme.typography.bodyMedium)
                             Switch(checked = allowRecheck, onCheckedChange = { allowRecheck = it })
@@ -530,7 +616,8 @@ fun MarketplaceCreateCampaignForm(
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(if (isBn) "এসক্রো সারাংশ" else "Launch Summary", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald)
                                 Text("• ${name.ifBlank { "Untitled" }}", style = MaterialTheme.typography.bodySmall)
-                                Text("• ${formatUsd(rewardUsd, 3)}/ref × $totalSlots = ${formatUsd(budgetUsd, 2)}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                Text("• ${formatUsd(rewardUsd, 3)}/task × $totalSlots = ${formatUsd(budgetUsd, 2)}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                Text("• Max / user: ${effMaxPerUser}x • Wait: ${effMinWait}m", style = MaterialTheme.typography.bodySmall)
                                 Text("• Devices: $deviceSummary", style = MaterialTheme.typography.bodySmall)
                                 Text("• Countries: $countrySummary", style = MaterialTheme.typography.bodySmall)
                                 Text("• Proof: ${proofType.replace("_", " ")}", style = MaterialTheme.typography.bodySmall)
@@ -561,7 +648,7 @@ fun MarketplaceCreateCampaignForm(
                     when (step) {
                         1 -> {
                             if (name.trim().length < 3 || instructions.trim().length < 5) {
-                                errorMsg = if (isBn) "ক্যাম্পেইনের নাম ও নির্দেশনা দিন।" else "Enter campaign name and instructions."
+                                errorMsg = if (isBn) "টাস্কের নাম ও নির্দেশনা দিন।" else "Enter task name and instructions."
                             } else step = 2
                         }
                         2 -> {
@@ -580,6 +667,8 @@ fun MarketplaceCreateCampaignForm(
                             val effDevices = if (selectedDevices.contains("ALL") || selectedDevices.isEmpty()) listOf("ALL") else selectedDevices.toList()
                             val allowedCountriesStr = if (effCountryMode == "ALL") "ALL" else "${if (effCountryMode == "EXCLUDE") "EXCEPT:" else ""}${effCountries.joinToString(",")}"
                             val allowedDevicesStr = effDevices.joinToString(",")
+                            val effMaxPerUser = (maxPerUserText.trim().toIntOrNull() ?: 1).coerceIn(1, 1000)
+                            val effMinWait = (minSubmitMinutesText.trim().toIntOrNull() ?: 0).coerceIn(0, 120)
 
                             submitting = true
                             scope.launch {
@@ -603,11 +692,13 @@ fun MarketplaceCreateCampaignForm(
                                         .put("devices", JSONArray(effDevices))
                                         .put("allowedDevices", allowedDevicesStr)
                                         .put("proofType", proofType)
-                                        .put("allowRepeat", allowRepeat)
+                                        .put("maxPerUser", effMaxPerUser)
+                                        .put("allowRepeat", effMaxPerUser > 1)
+                                        .put("minSubmitMinutes", effMinWait)
                                         .put("allowRecheck", allowRecheck),
                                 ).onSuccess {
-                                    onCreated(if (isBn) "ক্যাম্পেইন চালু হয়েছে এবং বাজেট এসক্রোতে লক করা হয়েছে!" else "Campaign launched and budget locked in escrow!")
-                                }.onFailure { errorMsg = it.message ?: "Campaign creation failed" }
+                                    onCreated(if (isBn) "টাস্ক চালু হয়েছে এবং বাজেট এসক্রোতে লক করা হয়েছে!" else "Task posted and budget locked in escrow!")
+                                }.onFailure { errorMsg = it.message ?: "Task creation failed" }
                                 submitting = false
                             }
                         }
@@ -627,7 +718,7 @@ fun MarketplaceCreateCampaignForm(
                         text = when (step) {
                             1 -> if (isBn) "পরবর্তী: রিওয়ার্ড ও টার্গেটিং" else "Next: Reward & Targeting"
                             2 -> if (isBn) "পরবর্তী: প্রুফ ও লঞ্চ" else "Next: Proof & Launch"
-                            else -> if (isBn) "লঞ্চ করুন (${formatUsd(budgetUsd, 2)})" else "Launch Campaign (${formatUsd(budgetUsd, 2)})"
+                            else -> if (isBn) "পোস্ট করুন (${formatUsd(budgetUsd, 2)})" else "Post Task (${formatUsd(budgetUsd, 2)})"
                         },
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,

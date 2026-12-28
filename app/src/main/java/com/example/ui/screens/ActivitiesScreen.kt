@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.RemoveCircleOutline
+import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
@@ -113,9 +114,11 @@ fun ActivitiesScreen(state: MainUiState) {
                 TaskType.QUIZ.name -> Triple(strings.gameQuiz, Icons.Filled.Calculate, CyberCyan)
                 TaskType.SCRATCH.name -> Triple(strings.gameScratch, Icons.Filled.CardGiftcard, AmberGold)
                 TaskType.CHECK_IN.name -> Triple(strings.taskCheckIn, Icons.Filled.CheckCircle, Color(0xFF28966E))
+                "MARKETPLACE" -> Triple(if (isBn) "টাস্ক মার্কেটপ্লেস" else "Task Marketplace", Icons.Filled.TaskAlt, Color(0xFF0D5C43))
                 "OFFERWALL" -> Triple(if (isBn) "অফারওয়াল" else "Offerwall", Icons.Filled.TrendingUp, CyberCyan)
-                "SOCIAL" -> Triple(if (isBn) "সোশ্যাল (Instagram)" else "Social (Instagram)", Icons.Filled.TrendingUp, Color(0xFFE0569C))
-                else -> Triple(strings.taskSpinLegacy, Icons.Filled.TrendingUp, ElectricEmerald)
+                "SOCIAL" -> Triple(if (isBn) "সোশ্যাল টাস্ক" else "Social Task", Icons.Filled.TrendingUp, Color(0xFFE0569C))
+                TaskType.SPIN.name, "SPIN" -> Triple(strings.taskSpinLegacy, Icons.Filled.TrendingUp, ElectricEmerald)
+                else -> Triple(if (isBn) "বোনাস টাস্ক" else "Reward Task", Icons.Filled.TaskAlt, ElectricEmerald)
             }
             val dt = log.createdAt?.toDate()
             out += UnifiedActivityRow(

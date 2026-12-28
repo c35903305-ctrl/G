@@ -374,9 +374,9 @@ fun GamesScreen(
             }
 
             EarnSectionGraphicCard(
-                title = if (strings.isBengali) "রেফার টাস্ক (Refer Tasks)" else "Refer Tasks",
-                description = if (strings.isBengali) "অন্যদের রেফারেল ক্যাম্পেইন সম্পন্ন করে Leaves আয় করুন" else "Complete peer referral campaigns & earn Leaves",
-                badgeText = if (strings.isBengali) "P2P মার্কেটপ্লেস" else "Marketplace",
+                title = if (strings.isBengali) "টাস্ক (Tasks)" else "Tasks",
+                description = if (strings.isBengali) "রেফারেল, ফলো, লাইক, ভিউসহ বিভিন্ন টাস্ক করে Leaves আয় করুন" else "Complete referral, follow, like, view & more tasks to earn Leaves",
+                badgeText = if (strings.isBengali) "টাস্ক মার্কেট" else "Marketplace",
                 actionText = if (strings.isBengali) "দেখুন" else "Browse",
                 icon = Icons.Filled.AutoAwesome,
                 drawableRes = R.drawable.img_earn_checkin_bg,

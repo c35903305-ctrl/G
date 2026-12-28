@@ -888,10 +888,59 @@ const MP_RESERVE_MS = 3 * 3600_000;
 const MP_AUTO_APPROVE_MS = 48 * 3600_000;
 const MP_DISPUTE_WINDOW_MS = 24 * 3600_000;
 const MP_ALLOWED_TAGS = new Set([
+  "REFERRAL", "FOLLOW", "LIKE", "VIEW", "SUBSCRIBE", "COMMENT", "SHARE",
   "SIGNUP", "APP INSTALL", "KYC", "EMAIL VERIFY", "PHONE VERIFY",
   "BONUS CLAIM", "DEPOSIT", "PURCHASE", "SUBSCRIPTION", "TASK COMPLETE",
   "SOCIAL", "OTHER",
 ]);
+const MP_SUBMITTED_STATUSES = new Set([
+  "PENDING", "RECHECK_PENDING", "APPROVED", "AUTO_APPROVED",
+  "REJECTED_OPEN", "APPEALED", "FINAL_REJECTED",
+]);
+
+function effectiveMaxPerUser(camp = {}) {
+  const explicit = Number(camp.maxPerUser || 0);
+  if (Number.isFinite(explicit) && explicit >= 1) return Math.min(1000, Math.floor(explicit));
+  return camp.allowRepeat ? 99 : 1;
+}
+
+function effectiveMinSubmitMinutes(camp = {}) {
+  const mins = Number(camp.minSubmitMinutes || 0);
+  if (!Number.isFinite(mins) || mins <= 0) return 0;
+  return Math.min(120, Math.floor(mins));
+}
+
+async function notifyMarketplaceUser(cfg, accessToken, { uid, notifId, title, body, targetScreen = "ACTIVITIES", targetId = "", now = new Date(), userDoc = null }) {
+  if (!uid) return;
+  try {
+    await fsCommit(cfg, accessToken, [
+      fsSetWrite(cfg, `users/${uid}/notifications/${notifId}`, {
+        title: String(title || "Task Update").slice(0, 120),
+        body: String(body || "").slice(0, 280),
+        category: "GENERAL",
+        read: false,
+        targetScreen,
+        targetId: String(targetId || ""),
+        createdAt: now,
+      }),
+    ]);
+    const resolvedDoc = userDoc || await fsGet(cfg, accessToken, `users/${uid}`).catch(() => null);
+    const token = resolvedDoc?.data?.fcmToken;
+    if (token) {
+      await sendFcm(cfg, accessToken, {
+        token,
+        title: String(title || "Task Update").slice(0, 120),
+        body: String(body || "").slice(0, 280),
+        category: "GENERAL",
+        notifId,
+        targetScreen,
+        targetId: String(targetId || ""),
+      }).catch(() => {});
+    }
+  } catch (err) {
+    console.error(`[mp-notify] failed uid=${uid}:`, err?.message || err);
+  }
+}
 
 function usdRound(val) {
   const n = Number(val) || 0;
@@ -1070,6 +1119,8 @@ async function approveSubmissionAtomic(cfg, accessToken, subDoc, appCfg, isAuto 
     fsUpdateWrite(cfg, subDoc.path, {
       status: isAuto ? "AUTO_APPROVED" : "APPROVED",
       workerLeaves,
+      chargebackDeadlineMs: nowMs + MP_DISPUTE_WINDOW_MS,
+      chargebackRequested: false,
       decidedAtMs: nowMs,
       decidedAt: now,
       updatedAt: now,
@@ -1122,8 +1173,17 @@ async function approveSubmissionAtomic(cfg, accessToken, subDoc, appCfg, isAuto 
       updatedAt: now,
     }),
     fsSetWrite(cfg, `users/${sub.workerId}/notifications/n_mp_app_${nowMs}`, {
-      title: isAuto ? "Referral Task Auto-Approved!" : "Referral Task Approved!",
-      body: `You earned +${workerLeaves} leaves from ${campDoc?.data?.name || "a campaign"}.`,
+      title: isAuto ? "Task Auto-Approved!" : "Task Approved!",
+      body: `You earned +${workerLeaves} leaves from ${campDoc?.data?.name || "a task"}.`,
+      category: "GENERAL",
+      read: false,
+      targetScreen: "ACTIVITIES",
+      targetId: subDoc.id,
+      createdAt: now,
+    }),
+    fsSetWrite(cfg, `users/${sub.advertiserId}/notifications/n_mp_adv_app_${nowMs}`, {
+      title: isAuto ? "Submission Auto-Approved" : "Submission Approved",
+      body: `Paid ${sub.workerName || "worker"} for "${campDoc?.data?.name || "your task"}". 24h chargeback request window is open.`,
       category: "GENERAL",
       read: false,
       targetScreen: "ACTIVITIES",
@@ -1165,14 +1225,28 @@ async function approveSubmissionAtomic(cfg, accessToken, subDoc, appCfg, isAuto 
   if (user.fcmToken) {
     await sendFcm(cfg, accessToken, {
       token: user.fcmToken,
-      title: isAuto ? "Referral Task Auto-Approved!" : "Referral Task Approved!",
-      body: `You earned +${workerLeaves} leaves from Referral Marketplace.`,
+      title: isAuto ? "Task Auto-Approved!" : "Task Approved!",
+      body: `You earned +${workerLeaves} leaves from Tasks.`,
       category: "GENERAL",
       notifId: `n_mp_app_${nowMs}`,
       targetScreen: "ACTIVITIES",
       targetId: subDoc.id,
     }).catch(() => {});
   }
+  // Push to advertiser for auto-approval or manual approval confirmation
+  await fsGet(cfg, accessToken, `users/${sub.advertiserId}`).then((advDoc) => {
+    if (advDoc?.data?.fcmToken) {
+      return sendFcm(cfg, accessToken, {
+        token: advDoc.data.fcmToken,
+        title: isAuto ? "Submission Auto-Approved" : "Submission Approved",
+        body: `Paid ${sub.workerName || "worker"} for "${campDoc?.data?.name || "your task"}".`,
+        category: "GENERAL",
+        notifId: `n_mp_adv_app_${nowMs}`,
+        targetScreen: "ACTIVITIES",
+        targetId: subDoc.id,
+      }).catch(() => {});
+    }
+  }).catch(() => {});
   return { ok: true, workerLeaves };
 }
 
@@ -1267,6 +1341,26 @@ async function reconcileMarketplace(cfg, accessToken, appCfg = {}) {
         writes.push(fsUpdateWrite(cfg, `marketplaceCampaigns/${sDoc.data.campaignId}`, campPatch, cDoc.updateTime));
       }
       await fsCommit(cfg, accessToken, writes).catch(() => {});
+      await Promise.allSettled([
+        notifyMarketplaceUser(cfg, accessToken, {
+          uid: sDoc.data.workerId,
+          notifId: `n_mp_frej_${nowMs}_${sDoc.id.slice(-4)}`,
+          title: "Submission Final Rejected",
+          body: `The 24h dispute window closed for "${sDoc.data.campaignName || "task"}".`,
+          targetId: sDoc.id,
+          now,
+        }),
+        notifyMarketplaceUser(cfg, accessToken, {
+          uid: sDoc.data.advertiserId,
+          notifId: `n_mp_adv_frej_${nowMs}_${sDoc.id.slice(-4)}`,
+          title: shouldFreeSlot ? "Slot Reopened & Escrow Restored" : "Escrow Refunded",
+          body: shouldFreeSlot
+            ? `Final rejection for "${sDoc.data.campaignName || "task"}" reopened 1 slot.`
+            : `Final rejection refunded $${rewardUsd.toFixed(2)} to Available.`,
+          targetId: sDoc.id,
+          now,
+        }),
+      ]);
       finalizedRejects++;
     }
   }
@@ -1312,6 +1406,14 @@ async function creditVerifiedDeposit(cfg, accessToken, depDoc, gatewayTxId) {
       balanceAfterUsd: nextAvail,
     }, now),
   ]);
+  await notifyMarketplaceUser(cfg, accessToken, {
+    uid: dep.userId,
+    notifId: `n_mp_dep_${Date.now()}`,
+    title: "Deposit Verified",
+    body: `$${amountUsd.toFixed(2)} added to your Advertiser Wallet via ${dep.provider}.`,
+    targetId: depDoc.id,
+    now,
+  });
   return { ok: true, amountUsd, availableUsd: nextAvail };
 }
 
@@ -3159,6 +3261,14 @@ export default {
             balanceAfterUsd: nextAvail,
           }, now),
         ]);
+        await notifyMarketplaceUser(cfg, accessToken, {
+          uid: auth.uid,
+          notifId: `n_mp_dep_${Date.now()}`,
+          title: "Deposit Verified",
+          body: `$${verifiedUsd.toFixed(2)} added to your Advertiser Wallet via Binance Pay.`,
+          targetId: canonicalDocId,
+          now,
+        });
 
         return jsonResponse({
           ok: true,
@@ -3308,13 +3418,21 @@ export default {
           rejectedOpen: 0,
           recheckCount: 0,
           appealCount: 0,
+          earnedLeaves: 0,
         };
+        const myAttemptsByCamp = new Map();
         for (const s of mySubs) {
           const d = s.data;
           const st = String(d.status || "");
+          if (MP_SUBMITTED_STATUSES.has(st) && d.campaignId) {
+            myAttemptsByCamp.set(d.campaignId, (myAttemptsByCamp.get(d.campaignId) || 0) + 1);
+          }
           if (st === "APPROVED" || st === "AUTO_APPROVED") {
             workerStats.approved++;
             workerStats.completed++;
+            workerStats.earnedLeaves += Number(d.workerLeaves || 0) > 0
+              ? Number(d.workerLeaves)
+              : Math.max(1, Math.round(Number(d.workerNetUsd || 0) * gw.coinsPerUsd));
           } else if (st === "PENDING" || st === "RECHECK_PENDING" || st === "RESERVED") {
             workerStats.pending++;
             if (st !== "RESERVED") {
@@ -3329,13 +3447,24 @@ export default {
           if (st === "APPEALED") workerStats.appealCount++;
         }
 
+        // Hide unsubmitted / expired / cancelled rows from Advertiser completely
+        const visibleAdvSubs = advSubs.filter((s) => MP_SUBMITTED_STATUSES.has(String(s.data.status || "")));
+        const pendingByCamp = new Map();
+        for (const s of visibleAdvSubs) {
+          const st = String(s.data.status || "");
+          if (st === "PENDING" || st === "RECHECK_PENDING") {
+            const cid = String(s.data.campaignId || "");
+            pendingByCamp.set(cid, (pendingByCamp.get(cid) || 0) + 1);
+          }
+        }
+
         const advStats = {
           activeCampaigns: myCamps.filter((c) => c.data.status === "ACTIVE").length,
           completedCampaigns: myCamps.filter((c) => c.data.status === "COMPLETED").length,
           totalPurchased: Number(wallet.totalPurchasedReferrals || 0),
-          approved: advSubs.filter((s) => s.data.status === "APPROVED" || s.data.status === "AUTO_APPROVED").length,
-          pending: advSubs.filter((s) => s.data.status === "PENDING" || s.data.status === "RECHECK_PENDING").length,
-          rejected: advSubs.filter((s) => s.data.status === "FINAL_REJECTED").length,
+          approved: visibleAdvSubs.filter((s) => s.data.status === "APPROVED" || s.data.status === "AUTO_APPROVED").length,
+          pending: visibleAdvSubs.filter((s) => s.data.status === "PENDING" || s.data.status === "RECHECK_PENDING").length,
+          rejected: visibleAdvSubs.filter((s) => s.data.status === "FINAL_REJECTED").length,
         };
 
         const sortNewest = (arr) =>
@@ -3370,10 +3499,39 @@ export default {
           });
         }
 
-        const visibleActiveCamps = activeCamps.filter((c) => c.data.advertiserId !== auth.uid);
-        const enrichedMySubs = sortNewest(mySubs).map((s) => ({
+        // Hide own campaigns AND any campaign where worker already reached maxPerUser (including rejections!)
+        const visibleActiveCamps = activeCamps.filter((c) => {
+          if (c.data.advertiserId === auth.uid) return false;
+          const maxPer = effectiveMaxPerUser(c.data);
+          const attempts = myAttemptsByCamp.get(c.id) || 0;
+          return attempts < maxPer;
+        });
+
+        // Hide EXPIRED & CANCELLED clutter from Worker history; keep active RESERVED + submitted tasks
+        const visibleMySubs = mySubs.filter((s) => {
+          const st = String(s.data.status || "");
+          if (st === "EXPIRED" || st === "CANCELLED") return false;
+          if (st === "RESERVED") {
+            const until = Number(s.data.reservedUntilMs || 0);
+            return until === 0 || until > nowMs;
+          }
+          return MP_SUBMITTED_STATUSES.has(st);
+        });
+        const enrichedMySubs = sortNewest(visibleMySubs).map((s) => ({
           ...s,
           campaignStatus: campStatusMap.get(s.campaignId) || String(s.campaignStatus || "ACTIVE"),
+        }));
+        const enrichedMyCamps = sortNewest(myCamps).map((c) => ({
+          ...c,
+          maxPerUser: effectiveMaxPerUser(c),
+          minSubmitMinutes: effectiveMinSubmitMinutes(c),
+          pendingReviewCount: pendingByCamp.get(c.id) || 0,
+        }));
+        const enrichedActiveCamps = sortNewest(visibleActiveCamps).map((c) => ({
+          ...c,
+          maxPerUser: effectiveMaxPerUser(c),
+          minSubmitMinutes: effectiveMinSubmitMinutes(c),
+          myAttemptCount: myAttemptsByCamp.get(c.id) || 0,
         }));
 
         return jsonResponse({
@@ -3382,10 +3540,10 @@ export default {
           wallet,
           workerStats,
           advStats,
-          activeCampaigns: sortNewest(visibleActiveCamps),
-          myCampaigns: sortNewest(myCamps),
+          activeCampaigns: enrichedActiveCamps,
+          myCampaigns: enrichedMyCamps,
           mySubmissions: enrichedMySubs,
-          advSubmissions: sortNewest(advSubs),
+          advSubmissions: sortNewest(visibleAdvSubs),
           ledger: sortNewest(ledger),
           deposits: sortNewest(deposits),
         });
@@ -3402,7 +3560,7 @@ export default {
           : [];
         const tags = Array.isArray(body.tags)
           ? [...new Set(body.tags.map((t) => String(t).trim().toUpperCase()).filter((t) => MP_ALLOWED_TAGS.has(t)))].slice(0, 5)
-          : ["SIGNUP"];
+          : ["REFERRAL"];
         const rewardUsd = usdRound(Number(body.rewardUsd));
         const totalSlots = Math.floor(Number(body.totalSlots));
         const budgetUsd = usdRound(rewardUsd * totalSlots);
@@ -3432,22 +3590,30 @@ export default {
           : (allowedDeviceSet.has(fallbackDev) ? [fallbackDev] : ["ALL"]);
         const allowedDevices = devices.includes("ALL") ? "ALL" : devices.join(", ");
 
-        const allowRepeat = Boolean(body.allowRepeat);
+        const maxPerUserRaw = Number(body.maxPerUser || 0);
+        const maxPerUser = Number.isFinite(maxPerUserRaw) && maxPerUserRaw >= 1
+          ? Math.min(1000, Math.floor(maxPerUserRaw))
+          : (body.allowRepeat ? 99 : 1);
+        const allowRepeat = maxPerUser > 1;
+        const minSubmitMinutesRaw = Number(body.minSubmitMinutes || 0);
+        const minSubmitMinutes = Number.isFinite(minSubmitMinutesRaw) && minSubmitMinutesRaw > 0
+          ? Math.min(120, Math.floor(minSubmitMinutesRaw))
+          : 0;
         const allowRecheck = body.allowRecheck !== false;
         const proofType = ["TEXT", "SINGLE_IMAGE", "MULTI_IMAGE"].includes(String(body.proofType || "").toUpperCase())
           ? String(body.proofType).toUpperCase()
           : "SINGLE_IMAGE";
 
-        if (name.length < 3) return jsonResponse({ error: "Campaign name must be at least 3 characters." }, 400);
+        if (name.length < 3) return jsonResponse({ error: "Task name must be at least 3 characters." }, 400);
         if (instructions.length < 5) return jsonResponse({ error: "Task instructions are required." }, 400);
         if (!Number.isFinite(rewardUsd) || rewardUsd < MP_MIN_REWARD_USD) {
-          return jsonResponse({ error: `Minimum reward per referral is $${MP_MIN_REWARD_USD.toFixed(2)}.` }, 400);
+          return jsonResponse({ error: `Minimum reward per task is $${MP_MIN_REWARD_USD.toFixed(2)}.` }, 400);
         }
         if (!Number.isFinite(totalSlots) || totalSlots < 1 || totalSlots > 100000) {
-          return jsonResponse({ error: "Total referrals must be at least 1." }, 400);
+          return jsonResponse({ error: "Total slots must be at least 1." }, 400);
         }
         if (budgetUsd < MP_MIN_BUDGET_USD) {
-          return jsonResponse({ error: `Minimum campaign budget is $${MP_MIN_BUDGET_USD.toFixed(2)} USD.` }, 400);
+          return jsonResponse({ error: `Minimum task budget is $${MP_MIN_BUDGET_USD.toFixed(2)} USD.` }, 400);
         }
 
         const wDoc = await fsGet(cfg, accessToken, `advertiserWallets/${auth.uid}`);
@@ -3479,7 +3645,7 @@ export default {
             logoUrl,
             videoUrl,
             mediaUrls,
-            tags: tags.length > 0 ? tags : ["SIGNUP"],
+            tags: tags.length > 0 ? tags : ["REFERRAL"],
             rewardUsd,
             commissionUsd,
             workerNetUsd: usdRound(rewardUsd - commissionUsd),
@@ -3499,6 +3665,8 @@ export default {
             allowedCountries,
             devices,
             allowedDevices,
+            maxPerUser,
+            minSubmitMinutes,
             allowRepeat,
             allowRecheck,
             proofType,
@@ -3616,14 +3784,19 @@ export default {
         const existing = await fsQuery(cfg, accessToken, "marketplaceSubmissions", [
           fieldFilterEq("campaignId", cid),
           fieldFilterEq("workerId", auth.uid),
-        ], 20);
-        if (!c.allowRepeat && existing.some((s) => ["PENDING", "APPROVED", "AUTO_APPROVED", "RECHECK_PENDING", "APPEALED"].includes(s.data.status))) {
-          return jsonResponse({ error: "You already participated in this campaign." }, 409);
+        ], 50);
+        // Count ALL submitted attempts including rejected/final-rejected against maxPerUser!
+        const maxPer = effectiveMaxPerUser(c);
+        const attemptCount = existing.filter((s) => MP_SUBMITTED_STATUSES.has(String(s.data.status || ""))).length;
+        if (attemptCount >= maxPer) {
+          return jsonResponse({ error: `You have reached the maximum limit (${maxPer}) for this task.` }, 409);
         }
 
         // Starting a task does NOT reserve a slot — slot is taken only upon Submit.
         const sid = `sub_${cid.slice(-6)}_${auth.uid.slice(0, 6)}_${nowMs}`;
-        const reservedUntilMs = nowMs + MP_RESERVE_MS;
+        const minSubmitMinutes = effectiveMinSubmitMinutes(c);
+        const submitUnlockAtMs = minSubmitMinutes > 0 ? (nowMs + minSubmitMinutes * 60_000) : 0;
+        const reservedUntilMs = Math.max(nowMs + MP_RESERVE_MS, submitUnlockAtMs + 3600_000);
         const workerUserDoc = await fsGet(cfg, accessToken, `users/${auth.uid}`).catch(() => null);
         const subObj = {
           campaignId: cid,
@@ -3649,9 +3822,15 @@ export default {
           rejectReason: "",
           rejectNote: "",
           recheckUsed: false,
+          minSubmitMinutes,
+          startedAtMs: nowMs,
+          submitUnlockAtMs,
           reservedUntilMs,
           reviewDeadlineMs: 0,
           disputeDeadlineMs: 0,
+          chargebackDeadlineMs: 0,
+          chargebackRequested: false,
+          chargebackStatus: "",
           submittedAtMs: 0,
           decidedAtMs: 0,
           createdAt: now,
@@ -3715,7 +3894,16 @@ export default {
           return jsonResponse({ error: `Campaign is ${String(c.status || "closed").toLowerCase()}. Submission is disabled — please cancel this task.` }, 409);
         }
         if (Number(c.expiresAtMs || 0) > 0 && nowMs > Number(c.expiresAtMs)) {
-          return jsonResponse({ error: "Campaign has expired. Submission is closed — please cancel this task." }, 409);
+          return jsonResponse({ error: "Task has expired. Submission is closed — please cancel this task." }, 409);
+        }
+        // Enforce advertiser-configured minimum wait time after Start before submitting proof
+        const unlockAtMs = Number(s.submitUnlockAtMs || 0)
+          || (Number(s.startedAtMs || 0) > 0 && effectiveMinSubmitMinutes(c) > 0
+              ? Number(s.startedAtMs) + effectiveMinSubmitMinutes(c) * 60_000
+              : 0);
+        if (unlockAtMs > nowMs) {
+          const waitSec = Math.ceil((unlockAtMs - nowMs) / 1000);
+          return jsonResponse({ error: `Please wait ${waitSec}s before submitting proof.` }, 400);
         }
 
         const proofText = String(body.proofText || "").trim().slice(0, 1500);
@@ -3737,13 +3925,13 @@ export default {
           fieldFilterEq("proofHash", proofHash),
         ], 3);
         if (dupProofs.some((d) => d.id !== sid && d.data.status !== "EXPIRED" && d.data.status !== "CANCELLED")) {
-          return jsonResponse({ error: "Duplicate proof detected for this campaign." }, 409);
+          return jsonResponse({ error: "Duplicate proof detected for this task." }, 409);
         }
 
         const today = todayUtcIso(now);
         const todayCnt = c.todayDate === today ? Number(c.todayCount || 0) : 0;
         if (Number(c.dailyLimit || 0) > 0 && todayCnt >= Number(c.dailyLimit)) {
-          return jsonResponse({ error: "Daily limit reached for this campaign. Please cancel this task." }, 429);
+          return jsonResponse({ error: "Daily limit reached for this task. Please cancel this task." }, 429);
         }
         const wasLegacyReserved = s.slotReserved !== false;
         if (!wasLegacyReserved) {
@@ -3778,6 +3966,15 @@ export default {
           }, sDoc.updateTime),
           fsUpdateWrite(cfg, `marketplaceCampaigns/${s.campaignId}`, campPatch, cDoc.updateTime),
         ]);
+        // Notify Advertiser of new proof submission
+        await notifyMarketplaceUser(cfg, accessToken, {
+          uid: s.advertiserId,
+          notifId: `n_mp_sub_${nowMs}`,
+          title: "New Task Submission",
+          body: `${s.workerName || "A worker"} submitted proof for "${c.name || "your task"}". Review within 48h.`,
+          targetId: sid,
+          now,
+        });
         return jsonResponse({ ok: true, status: "PENDING", reviewDeadlineMs: nowMs + MP_AUTO_APPROVE_MS });
       }
 
@@ -3836,6 +4033,14 @@ export default {
             balanceAfterUsd: Number(w.availableUsd || 0),
           }, now),
         ]);
+        await notifyMarketplaceUser(cfg, accessToken, {
+          uid: s.workerId,
+          notifId: `n_mp_rej_${nowMs}`,
+          title: "Submission Rejected",
+          body: `"${s.campaignName || "Task"}" rejected (${reason}). You have 24h to Recheck or Appeal.`,
+          targetId: sid,
+          now,
+        });
         return jsonResponse({ ok: true, status: "REJECTED_OPEN", disputeDeadlineMs });
       }
 
@@ -3899,6 +4104,14 @@ export default {
               updatedAt: now,
             }),
           ]);
+          await notifyMarketplaceUser(cfg, accessToken, {
+            uid: s.advertiserId,
+            notifId: `n_mp_rch_${nowMs}`,
+            title: "Worker Requested Recheck",
+            body: `${s.workerName || "Worker"} requested a recheck on "${s.campaignName || "your task"}".`,
+            targetId: sid,
+            now,
+          });
           return jsonResponse({ ok: true, status: "RECHECK_PENDING" });
         }
 
@@ -3919,7 +4132,82 @@ export default {
             updatedAt: now,
           }),
         ]);
+        await notifyMarketplaceUser(cfg, accessToken, {
+          uid: s.advertiserId,
+          notifId: `n_mp_apl_${nowMs}`,
+          title: "Admin Appeal Filed",
+          body: `${s.workerName || "Worker"} appealed the rejection on "${s.campaignName || "your task"}".`,
+          targetId: sid,
+          now,
+        });
         return jsonResponse({ ok: true, status: "APPEALED", disputeId: dispId });
+      }
+
+      if (path === "/api/marketplace/submission/chargeback") {
+        const sid = String(body.submissionId || "").trim();
+        const reason = String(body.reason || "").trim().slice(0, 500);
+        if (!sid) return jsonResponse({ error: "submissionId required" }, 400);
+        if (reason.length < 5) return jsonResponse({ error: "Please provide a clear reason (min 5 chars)." }, 400);
+        const sDoc = await fsGet(cfg, accessToken, `marketplaceSubmissions/${sid}`);
+        if (!sDoc) return jsonResponse({ error: "Submission not found." }, 404);
+        const s = sDoc.data;
+        if (s.advertiserId !== auth.uid) return jsonResponse({ error: "Not authorized." }, 403);
+        if (s.status !== "APPROVED" && s.status !== "AUTO_APPROVED") {
+          return jsonResponse({ error: "Chargeback is only available for approved submissions." }, 409);
+        }
+        if (s.chargebackRequested) {
+          return jsonResponse({ error: "Chargeback request already submitted." }, 409);
+        }
+        const nowMs = Date.now();
+        const deadlineMs = Number(s.chargebackDeadlineMs || 0)
+          || (Number(s.decidedAtMs || 0) > 0 ? Number(s.decidedAtMs) + MP_DISPUTE_WINDOW_MS : 0);
+        if (deadlineMs > 0 && nowMs > deadlineMs) {
+          return jsonResponse({ error: "The 24-hour chargeback window has expired." }, 409);
+        }
+        const now = new Date(nowMs);
+        const dispId = `cb_${sid.slice(-8)}_${nowMs}`;
+        await fsCommit(cfg, accessToken, [
+          fsUpdateWrite(cfg, sDoc.path, {
+            chargebackRequested: true,
+            chargebackStatus: "OPEN",
+            chargebackReason: reason,
+            chargebackRequestedAtMs: nowMs,
+            updatedAt: now,
+          }, sDoc.updateTime),
+          fsSetWrite(cfg, `marketplaceDisputes/${dispId}`, {
+            submissionId: sid,
+            campaignId: s.campaignId,
+            workerId: s.workerId,
+            advertiserId: auth.uid,
+            type: "CHARGEBACK",
+            advertiserReason: reason,
+            workerLeaves: Number(s.workerLeaves || 0),
+            rewardUsd: usdRound(s.rewardUsd || 0),
+            status: "OPEN",
+            lockedFinal: false,
+            createdAt: now,
+            updatedAt: now,
+          }),
+        ]);
+        await Promise.allSettled([
+          notifyMarketplaceUser(cfg, accessToken, {
+            uid: s.workerId,
+            notifId: `n_mp_cb_w_${nowMs}`,
+            title: "Chargeback Review Opened",
+            body: `Advertiser requested Admin chargeback review for "${s.campaignName || "a task"}".`,
+            targetId: sid,
+            now,
+          }),
+          notifyMarketplaceUser(cfg, accessToken, {
+            uid: auth.uid,
+            notifId: `n_mp_cb_a_${nowMs}`,
+            title: "Chargeback Request Sent",
+            body: `Your chargeback request for "${s.campaignName || "your task"}" is under Admin review.`,
+            targetId: sid,
+            now,
+          }),
+        ]);
+        return jsonResponse({ ok: true, status: "CHARGEBACK_OPEN", disputeId: dispId });
       }
 
       if (path === "/api/marketplace/block-user") {

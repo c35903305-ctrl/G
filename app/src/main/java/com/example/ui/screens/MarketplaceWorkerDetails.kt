@@ -42,6 +42,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +66,7 @@ import com.example.ui.components.isAppDarkTheme
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.RoseError
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -130,6 +132,13 @@ internal fun WorkerCampaignDetailView(
                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     campaign.tags.forEach { MpSoftTagChip(it, MpDeepEmerald) }
                     MpSoftTagChip("${campaign.availableSlots}/${campaign.totalSlots} ${if (isBn) "বাকি" else "left"}", MpTealEmerald)
+                    MpSoftTagChip("${campaign.maxPerUser}x/${if (isBn) "জন" else "user"}", CyberCyan)
+                    if (campaign.minSubmitMinutes > 0) {
+                        MpSoftTagChip(
+                            if (isBn) "অপেক্ষা ${campaign.minSubmitMinutes} মি." else "Wait ${campaign.minSubmitMinutes}m",
+                            AmberGold,
+                        )
+                    }
                     MpSoftTagChip("${if (isBn) "অ্যাপ্রুভাল" else "Approval"}: $approvalText", AmberGold)
                     MpSoftTagChip(campaign.proofType.replace("_", " "), CyberCyan)
                 }
@@ -184,9 +193,9 @@ internal fun WorkerCampaignDetailView(
         GlassCard(elevation = 2.dp) {
             Text(
                 text = if (isBn) {
-                    "• দেশ: ${campaign.displayCountries(true)}\n• ডিভাইস: ${campaign.displayDevices(true)}\n• টাস্ক শুরু করলে স্লট লক হবে না; প্রুফ সাবমিট করলে স্লট সংরক্ষিত হবে।\n• একসাথে কেবল ১টি টাস্ক চালু রাখা যাবে।\n• ৪৮ ঘন্টার মধ্যে রিভিউ না হলে অটো অনুমোদিত হবে।\n• বাতিল হলে ২৪ ঘন্টার মধ্যে ${if (campaign.allowRecheck) "১× রিচেক বা " else ""}অ্যাডমিন আপিল করতে পারবেন।"
+                    "• দেশ: ${campaign.displayCountries(true)}\n• ডিভাইস: ${campaign.displayDevices(true)}\n• প্রতি ইউজার সর্বোচ্চ: ${campaign.maxPerUser} বার (বাতিল চেষ্টাও গণনা হবে)\n${if (campaign.minSubmitMinutes > 0) "• সাবমিট অপেক্ষার সময়: শুরু করার পর ${campaign.minSubmitMinutes} মিনিট\n" else ""}• টাস্ক শুরু করলে স্লট লক হবে না; প্রুফ সাবমিট করলে স্লট সংরক্ষিত হবে।\n• একসাথে কেবল ১টি টাস্ক চালু রাখা যাবে।\n• ৪৮ ঘন্টার মধ্যে রিভিউ না হলে অটো অনুমোদিত হবে।\n• বাতিল হলে ২৪ ঘন্টার মধ্যে ${if (campaign.allowRecheck) "১× রিচেক বা " else ""}অ্যাডমিন আপিল করতে পারবেন।"
                 } else {
-                    "• Countries: ${campaign.displayCountries(false)}\n• Devices: ${campaign.displayDevices(false)}\n• Starting a task does NOT reserve a slot; slot is taken on submit.\n• Only 1 active started task allowed at a time.\n• Unreviewed proofs auto-approve after 48 hours.\n• On rejection, ${if (campaign.allowRecheck) "1x Recheck or " else ""}Admin Appeal is open for 24 hours."
+                    "• Countries: ${campaign.displayCountries(false)}\n• Devices: ${campaign.displayDevices(false)}\n• Max per user: ${campaign.maxPerUser}x (rejected attempts also count)\n${if (campaign.minSubmitMinutes > 0) "• Min submit wait: ${campaign.minSubmitMinutes} minute(s) after Start\n" else ""}• Starting a task does NOT reserve a slot; slot is taken on submit.\n• Only 1 active started task allowed at a time.\n• Unreviewed proofs auto-approve after 48 hours.\n• On rejection, ${if (campaign.allowRecheck) "1x Recheck or " else ""}Admin Appeal is open for 24 hours."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -254,7 +263,7 @@ internal fun WorkerCampaignDetailView(
             TextButton(onClick = onReport, modifier = Modifier.height(48.dp).testTag("mp_report_campaign_btn")) {
                 Icon(Icons.Filled.Flag, contentDescription = null, tint = RoseError, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text(if (isBn) "রিপোর্ট" else "Report Campaign", color = RoseError)
+                Text(if (isBn) "রিপোর্ট" else "Report Task", color = RoseError)
             }
         }
     }
@@ -278,6 +287,17 @@ internal fun WorkerSubmitProofView(
     val uploadedUrls = remember { mutableStateListOf<String>() }
     var uploading by remember { mutableStateOf(false) }
     var localErr by remember { mutableStateOf<String?>(null) }
+    var nowTickMs by remember { mutableStateOf(System.currentTimeMillis()) }
+
+    LaunchedEffect(submission.id, submission.submitUnlockAtMs) {
+        nowTickMs = System.currentTimeMillis()
+        while (submission.submitUnlockAtMs > nowTickMs) {
+            delay(1000L)
+            nowTickMs = System.currentTimeMillis()
+        }
+    }
+    val waitRemaining = submission.submitUnlockAtMs > nowTickMs
+    val waitLabel = if (waitRemaining) formatCountdownMmSs(submission.submitUnlockAtMs, nowTickMs) else ""
 
     val needsImage = submission.proofType == "SINGLE_IMAGE" || submission.proofType == "MULTI_IMAGE"
     val maxImages = if (submission.proofType == "MULTI_IMAGE") 5 else 1
@@ -314,20 +334,53 @@ internal fun WorkerSubmitProofView(
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = if (isBn) "ক্যাম্পেইন স্ট্যাটাস: $campStLabel" else "Campaign Status: $campStLabel",
+                        text = if (isBn) "টাস্ক স্ট্যাটাস: $campStLabel" else "Task Status: $campStLabel",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = RoseError,
                     )
                     Text(
                         text = if (isBn) {
-                            "এই ক্যাম্পেইনটি বর্তমানে চালু নেই। প্রুফ জমা দেওয়া বন্ধ আছে — অনুগ্রহ করে টাস্কটি বাতিল করুন।"
+                            "এই টাস্কটি বর্তমানে চালু নেই। প্রুফ জমা দেওয়া বন্ধ আছে — অনুগ্রহ করে টাস্কটি বাতিল করুন।"
                         } else {
-                            "This campaign is no longer active. Submission is disabled — please cancel this task."
+                            "This task is no longer active. Submission is disabled — please cancel this task."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = RoseError,
                     )
+                }
+            }
+        } else if (waitRemaining) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().testTag("mp_submit_wait_timer_banner"),
+                shape = RoundedCornerShape(18.dp),
+                color = AmberGold.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, AmberGold.copy(alpha = 0.5f)),
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        modifier = Modifier.size(42.dp).clip(CircleShape).background(AmberGold.copy(alpha = 0.24f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Filled.Schedule, contentDescription = null, tint = AmberGold)
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(submission.campaignName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = if (isBn) {
+                                "সাবমিট আনলক হতে বাকি: $waitLabel"
+                            } else {
+                                "Wait $waitLabel to submit proof"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            color = AmberGold,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                 }
             }
         } else {
@@ -350,7 +403,7 @@ internal fun WorkerSubmitProofView(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(submission.campaignName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text(
-                            text = if (isBn) "বাকি সময়: ${formatRemainingMs(submission.reservedUntilMs)}" else "Submit within ${formatRemainingMs(submission.reservedUntilMs)}",
+                            text = if (isBn) "বাকি সময়: ${formatRemainingMs(submission.reservedUntilMs, nowTickMs)}" else "Submit within ${formatRemainingMs(submission.reservedUntilMs, nowTickMs)}",
                             style = MaterialTheme.typography.labelMedium,
                             color = AmberGold,
                             fontWeight = FontWeight.Bold,
@@ -451,13 +504,19 @@ internal fun WorkerSubmitProofView(
 
         Button(
             onClick = { onSubmit(proofText.trim(), uploadedUrls.toList()) },
-            enabled = campActive && !busy && !uploading && (if (needsImage) uploadedUrls.isNotEmpty() else proofText.trim().length >= 3),
+            enabled = campActive && !waitRemaining && !busy && !uploading && (if (needsImage) uploadedUrls.isNotEmpty() else proofText.trim().length >= 3),
             colors = ButtonDefaults.buttonColors(containerColor = MpDeepEmerald),
             shape = CircleShape,
             modifier = Modifier.fillMaxWidth().height(52.dp).testTag("mp_submit_proof_btn"),
         ) {
             if (busy) CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
-            else Text(if (isBn) "প্রুফ জমা দিন" else "Submit Proof", fontWeight = FontWeight.Bold)
+            else Text(
+                text = when {
+                    waitRemaining -> if (isBn) "অপেক্ষা করুন ($waitLabel)" else "Wait $waitLabel to Submit"
+                    else -> if (isBn) "প্রুফ জমা দিন" else "Submit Proof"
+                },
+                fontWeight = FontWeight.Bold,
+            )
         }
         Row(
             modifier = Modifier.fillMaxWidth(),
