@@ -74,8 +74,11 @@ internal fun WorkerCampaignDetailView(
     commissionPercent: Int,
     isBn: Boolean,
     busy: Boolean,
+    hasOtherActiveTask: Boolean = false,
+    isAlreadyStartedHere: Boolean = false,
     errorMsg: String?,
     onStartTask: () -> Unit,
+    onOpenMyTasks: () -> Unit = {},
     onReport: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -181,20 +184,50 @@ internal fun WorkerCampaignDetailView(
         GlassCard(elevation = 2.dp) {
             Text(
                 text = if (isBn) {
-                    "• দেশ: ${campaign.displayCountries(true)}\n• ডিভাইস: ${campaign.displayDevices(true)}\n• টাস্ক শুরু করলে ১টি স্লট ৩ ঘন্টার জন্য লক হবে।\n• ৪৮ ঘন্টার মধ্যে রিভিউ না হলে অটো অনুমোদিত হবে।\n• বাতিল হলে ২৪ ঘন্টার মধ্যে ${if (campaign.allowRecheck) "১× রিচেক বা " else ""}অ্যাডমিন আপিল করতে পারবেন।"
+                    "• দেশ: ${campaign.displayCountries(true)}\n• ডিভাইস: ${campaign.displayDevices(true)}\n• টাস্ক শুরু করলে স্লট লক হবে না; প্রুফ সাবমিট করলে স্লট সংরক্ষিত হবে।\n• একসাথে কেবল ১টি টাস্ক চালু রাখা যাবে।\n• ৪৮ ঘন্টার মধ্যে রিভিউ না হলে অটো অনুমোদিত হবে।\n• বাতিল হলে ২৪ ঘন্টার মধ্যে ${if (campaign.allowRecheck) "১× রিচেক বা " else ""}অ্যাডমিন আপিল করতে পারবেন।"
                 } else {
-                    "• Countries: ${campaign.displayCountries(false)}\n• Devices: ${campaign.displayDevices(false)}\n• Starting locks 1 slot for 3 hours.\n• Unreviewed proofs auto-approve after 48 hours.\n• On rejection, ${if (campaign.allowRecheck) "1x Recheck or " else ""}Admin Appeal is open for 24 hours."
+                    "• Countries: ${campaign.displayCountries(false)}\n• Devices: ${campaign.displayDevices(false)}\n• Starting a task does NOT reserve a slot; slot is taken on submit.\n• Only 1 active started task allowed at a time.\n• Unreviewed proofs auto-approve after 48 hours.\n• On rejection, ${if (campaign.allowRecheck) "1x Recheck or " else ""}Admin Appeal is open for 24 hours."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
 
+        if (hasOtherActiveTask) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = AmberGold.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, AmberGold.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = if (isBn) {
+                            "আপনার আরেকটি টাস্ক চালু আছে। নতুন টাস্ক নিতে আগে সেটি সাবমিট বা বাতিল করুন।"
+                        } else {
+                            "You already have an active started task. Submit or cancel it first."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (dark) Color(0xFFFDE68A) else Color(0xFF92400E),
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = onOpenMyTasks, modifier = Modifier.height(48.dp)) {
+                        Text(if (isBn) "দেখুন" else "My Tasks", color = MpDeepEmerald, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
         errorMsg?.let { Text(it, color = RoseError, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold) }
 
         Button(
             onClick = onStartTask,
-            enabled = !busy && campaign.availableSlots > 0,
+            enabled = !busy && (isAlreadyStartedHere || (!hasOtherActiveTask && campaign.availableSlots > 0)),
             colors = ButtonDefaults.buttonColors(containerColor = MpDeepEmerald),
             shape = CircleShape,
             modifier = Modifier.fillMaxWidth().height(52.dp).testTag("mp_start_task_btn"),
@@ -205,7 +238,10 @@ internal fun WorkerCampaignDetailView(
                 Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    if (isBn) "টাস্ক শুরু করুন (৩ ঘন্টা স্লট লক)" else "Start Task (Lock 3h Slot)",
+                    when {
+                        isAlreadyStartedHere -> if (isBn) "আমার টাস্কে যান" else "Open in My Tasks"
+                        else -> if (isBn) "টাস্ক শুরু করুন" else "Start Task"
+                    },
                     fontWeight = FontWeight.Bold,
                 )
             }
@@ -232,6 +268,7 @@ internal fun WorkerSubmitProofView(
     busy: Boolean,
     errorMsg: String?,
     onSubmit: (String, List<String>) -> Unit,
+    onCancelTask: () -> Unit = {},
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -266,30 +303,59 @@ internal fun WorkerSubmitProofView(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            color = AmberGold.copy(alpha = 0.14f),
-        ) {
-            Row(
-                modifier = Modifier.padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+        val campActive = submission.isCampaignActive
+        val campStLabel = marketplaceStatusLabel(submission.campaignStatus, isBn)
+        if (!campActive) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                color = RoseError.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, RoseError.copy(alpha = 0.45f)),
             ) {
-                Box(
-                    modifier = Modifier.size(40.dp).clip(CircleShape).background(AmberGold.copy(alpha = 0.22f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Filled.Schedule, contentDescription = null, tint = AmberGold)
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(submission.campaignName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = if (isBn) "বাকি সময়: ${formatRemainingMs(submission.reservedUntilMs)}" else "Submit within ${formatRemainingMs(submission.reservedUntilMs)}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = AmberGold,
+                        text = if (isBn) "ক্যাম্পেইন স্ট্যাটাস: $campStLabel" else "Campaign Status: $campStLabel",
+                        style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
+                        color = RoseError,
                     )
+                    Text(
+                        text = if (isBn) {
+                            "এই ক্যাম্পেইনটি বর্তমানে চালু নেই। প্রুফ জমা দেওয়া বন্ধ আছে — অনুগ্রহ করে টাস্কটি বাতিল করুন।"
+                        } else {
+                            "This campaign is no longer active. Submission is disabled — please cancel this task."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = RoseError,
+                    )
+                }
+            }
+        } else {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                color = AmberGold.copy(alpha = 0.14f),
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        modifier = Modifier.size(40.dp).clip(CircleShape).background(AmberGold.copy(alpha = 0.22f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Filled.Schedule, contentDescription = null, tint = AmberGold)
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(submission.campaignName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = if (isBn) "বাকি সময়: ${formatRemainingMs(submission.reservedUntilMs)}" else "Submit within ${formatRemainingMs(submission.reservedUntilMs)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = AmberGold,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                 }
             }
         }
@@ -385,7 +451,7 @@ internal fun WorkerSubmitProofView(
 
         Button(
             onClick = { onSubmit(proofText.trim(), uploadedUrls.toList()) },
-            enabled = !busy && !uploading && (if (needsImage) uploadedUrls.isNotEmpty() else proofText.trim().length >= 3),
+            enabled = campActive && !busy && !uploading && (if (needsImage) uploadedUrls.isNotEmpty() else proofText.trim().length >= 3),
             colors = ButtonDefaults.buttonColors(containerColor = MpDeepEmerald),
             shape = CircleShape,
             modifier = Modifier.fillMaxWidth().height(52.dp).testTag("mp_submit_proof_btn"),
@@ -393,8 +459,21 @@ internal fun WorkerSubmitProofView(
             if (busy) CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
             else Text(if (isBn) "প্রুফ জমা দিন" else "Submit Proof", fontWeight = FontWeight.Bold)
         }
-        TextButton(onClick = onBack, modifier = Modifier.align(Alignment.CenterHorizontally).height(48.dp)) {
-            Text(if (isBn) "বাতিল" else "Cancel", color = MpDeepEmerald)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = onBack, modifier = Modifier.height(48.dp)) {
+                Text(if (isBn) "ফিরে যান" else "Back", color = MpDeepEmerald)
+            }
+            TextButton(
+                onClick = onCancelTask,
+                enabled = !busy,
+                modifier = Modifier.height(48.dp).testTag("mp_submit_screen_cancel_task_btn"),
+            ) {
+                Text(if (isBn) "টাস্ক বাতিল করুন" else "Cancel Task", color = RoseError, fontWeight = FontWeight.Bold)
+            }
         }
     }
 }

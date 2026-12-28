@@ -254,6 +254,7 @@ data class MarketplaceSubmission(
     val campaignId: String,
     val campaignName: String,
     val campaignLogoUrl: String,
+    val campaignStatus: String = "ACTIVE",
     val advertiserId: String,
     val workerId: String,
     val workerName: String,
@@ -275,6 +276,9 @@ data class MarketplaceSubmission(
     val submittedAtMs: Long,
     val createdAt: String,
 ) {
+    val isCampaignActive: Boolean
+        get() = campaignStatus.equals("ACTIVE", ignoreCase = true)
+
     fun estimatedLeaves(coinsPerUsd: Long): Long =
         if (workerLeaves > 0L) workerLeaves else max(1L, (workerNetUsd * coinsPerUsd.coerceAtLeast(10L)).roundToLong())
 }
@@ -370,6 +374,7 @@ fun parseMarketplaceOverview(json: JSONObject): MarketplaceOverview {
         campaignId = s.optString("campaignId"),
         campaignName = s.optString("campaignName"),
         campaignLogoUrl = s.optString("campaignLogoUrl"),
+        campaignStatus = s.optString("campaignStatus", "ACTIVE").ifBlank { "ACTIVE" },
         advertiserId = s.optString("advertiserId"),
         workerId = s.optString("workerId"),
         workerName = s.optString("workerName").ifBlank { "Worker" },

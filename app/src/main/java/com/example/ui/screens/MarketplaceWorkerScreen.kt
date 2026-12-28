@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -45,6 +46,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -69,6 +71,7 @@ import com.example.ui.components.isAppDarkTheme
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.RoseError
+import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -100,6 +103,7 @@ fun MarketplaceWorkerScreen(
 
     var detailCampaign by remember { mutableStateOf<MarketplaceCampaign?>(null) }
     var submitTarget by remember { mutableStateOf<MarketplaceSubmission?>(null) }
+    var cancelTarget by remember { mutableStateOf<MarketplaceSubmission?>(null) }
     var disputeTarget by remember { mutableStateOf<Pair<MarketplaceSubmission, String>?>(null) }
     var reportTargetId by remember { mutableStateOf<String?>(null) }
 
@@ -124,8 +128,10 @@ fun MarketplaceWorkerScreen(
         }
     }
 
+    val currentUid = remember { runCatching { FirebaseAuth.getInstance().currentUser?.uid }.getOrNull().orEmpty() }
     val gw = overview?.gateways ?: MarketplaceGateways()
     val rawCampaigns = overview?.activeCampaigns.orEmpty()
+        .filter { currentUid.isBlank() || it.advertiserId != currentUid }
     val filteredCampaigns = rawCampaigns.filter { c ->
         val matchesTag = selectedTag == "ALL" || c.tags.any { it.equals(selectedTag, ignoreCase = true) }
         val matchesDevice = selectedDevice == "ALL" ||
@@ -146,6 +152,60 @@ fun MarketplaceWorkerScreen(
     }
     val mySubs = overview?.mySubmissions.orEmpty()
     val stats = overview?.workerStats ?: MarketplaceWorkerStats()
+    val nowCheckMs = System.currentTimeMillis()
+    val activeStartedSub = mySubs.firstOrNull {
+        it.status == "RESERVED" && (it.reservedUntilMs == 0L || it.reservedUntilMs > nowCheckMs)
+    }
+
+    fun requestCancelSubmission(sub: MarketplaceSubmission) {
+        cancelTarget = sub
+    }
+
+    cancelTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { if (!busy) cancelTarget = null },
+            title = { Text(if (isBn) "টাস্ক বাতিল করবেন?" else "Cancel Started Task?") },
+            text = {
+                Text(
+                    if (isBn) {
+                        "\"${target.campaignName}\" বাতিল করলে আপনি অন্য টাস্ক শুরু করতে পারবেন।"
+                    } else {
+                        "Cancelling \"${target.campaignName}\" will let you start another task."
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = !busy,
+                    colors = ButtonDefaults.buttonColors(containerColor = RoseError),
+                    onClick = {
+                        busy = true
+                        errorMsg = null
+                        scope.launch {
+                            BackendApiClient.post(
+                                "/api/marketplace/task/cancel",
+                                JSONObject().put("submissionId", target.id),
+                            ).onSuccess {
+                                banner = if (isBn) "টাস্ক বাতিল হয়েছে। এখন নতুন টাস্ক নিতে পারবেন।" else "Task cancelled. You can start a new task now."
+                                cancelTarget = null
+                                if (submitTarget?.id == target.id) submitTarget = null
+                                load()
+                            }.onFailure { errorMsg = it.message ?: "Failed to cancel task" }
+                            busy = false
+                        }
+                    },
+                    modifier = Modifier.testTag("mp_confirm_cancel_task_btn"),
+                ) {
+                    Text(if (isBn) "হ্যাঁ, বাতিল" else "Yes, Cancel", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !busy, onClick = { cancelTarget = null }) {
+                    Text(if (isBn) "না" else "Keep")
+                }
+            },
+        )
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Header matching Panels 1 & 2
@@ -225,20 +285,30 @@ fun MarketplaceWorkerScreen(
                         busy = false
                     }
                 },
+                onCancelTask = { requestCancelSubmission(curSubmit) },
                 onBack = { submitTarget = null },
             )
             return@Column
         }
 
         if (curDetail != null) {
+            val hasOtherActive = activeStartedSub != null && activeStartedSub.campaignId != curDetail.id
+            val isAlreadyHere = activeStartedSub != null && activeStartedSub.campaignId == curDetail.id
             WorkerCampaignDetailView(
                 campaign = curDetail,
                 coinsPerUsd = gw.coinsPerUsd,
                 commissionPercent = gw.commissionPercent,
                 isBn = isBn,
                 busy = busy,
+                hasOtherActiveTask = hasOtherActive,
+                isAlreadyStartedHere = isAlreadyHere,
                 errorMsg = errorMsg,
                 onStartTask = {
+                    if (isAlreadyHere) {
+                        detailCampaign = null
+                        activeTab = 1
+                        return@WorkerCampaignDetailView
+                    }
                     busy = true
                     errorMsg = null
                     scope.launch {
@@ -249,14 +319,22 @@ fun MarketplaceWorkerScreen(
                                 .put("deviceFingerprint", marketplaceDeviceFingerprint(context)),
                         ).onSuccess { resp ->
                             if (resp.optJSONObject("submission") != null) {
-                                banner = if (isBn) "স্লট ৩ ঘন্টার জন্য সংরক্ষিত হয়েছে!" else "Slot reserved for 3 hours!"
+                                banner = if (isBn) {
+                                    "টাস্ক শুরু হয়েছে! ৩ ঘন্টার মধ্যে প্রুফ জমা দিন। সাবমিট করলে স্লট সংরক্ষিত হবে।"
+                                } else {
+                                    "Task started! Submit proof within 3h. Slot is taken on submit."
+                                }
                                 detailCampaign = null
                                 activeTab = 1
                                 load()
                             }
-                        }.onFailure { errorMsg = it.message ?: "Could not reserve slot" }
+                        }.onFailure { errorMsg = it.message ?: "Could not start task" }
                         busy = false
                     }
+                },
+                onOpenMyTasks = {
+                    detailCampaign = null
+                    activeTab = 1
                 },
                 onReport = { reportTargetId = curDetail.id },
                 onBack = { detailCampaign = null },
@@ -317,6 +395,46 @@ fun MarketplaceWorkerScreen(
                     CircularProgressIndicator(color = MpDeepEmerald)
                 }
             } else if (activeTab == 0) {
+                if (activeStartedSub != null) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = AmberGold.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, AmberGold.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth().testTag("mp_active_task_banner"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(Icons.Filled.Schedule, contentDescription = null, tint = AmberGold)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isBn) "১টি টাস্ক চালু আছে" else "1 Active Started Task",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (dark) Color(0xFFFDE68A) else Color(0xFF92400E),
+                                )
+                                Text(
+                                    text = if (isBn) {
+                                        "নতুন টাস্ক নিতে আগে এটি সাবমিট বা বাতিল করুন।"
+                                    } else {
+                                        "Submit or cancel it before starting a new task."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                )
+                            }
+                            TextButton(
+                                onClick = { activeTab = 1 },
+                                modifier = Modifier.height(48.dp).testTag("mp_go_active_task_btn"),
+                            ) {
+                                Text(if (isBn) "দেখুন" else "Open", fontWeight = FontWeight.Bold, color = MpDeepEmerald)
+                            }
+                        }
+                    }
+                }
                 // Rounded Search Bar + Filter Button
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -518,6 +636,7 @@ fun MarketplaceWorkerScreen(
                             coinsPerUsd = gw.coinsPerUsd,
                             isBn = isBn,
                             onSubmitProof = { submitTarget = sub },
+                            onCancelTask = { requestCancelSubmission(sub) },
                             onRecheck = { disputeTarget = sub to "RECHECK" },
                             onAppeal = { disputeTarget = sub to "APPEAL" },
                         )
@@ -691,6 +810,7 @@ private fun WorkerSubmissionCard(
     coinsPerUsd: Long,
     isBn: Boolean,
     onSubmitProof: () -> Unit,
+    onCancelTask: () -> Unit,
     onRecheck: () -> Unit,
     onAppeal: () -> Unit,
 ) {
@@ -726,19 +846,56 @@ private fun WorkerSubmissionCard(
                 }
             }
 
-            if (sub.status == "RESERVED" && sub.reservedUntilMs > nowMs) {
-                Text(
-                    text = if (isBn) "প্রুফ জমা দেওয়ার বাকি সময়: ${formatRemainingMs(sub.reservedUntilMs, nowMs)}" else "Submit within ${formatRemainingMs(sub.reservedUntilMs, nowMs)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = AmberGold,
-                )
-                Button(
-                    onClick = onSubmitProof,
-                    colors = ButtonDefaults.buttonColors(containerColor = MpDeepEmerald),
-                    shape = CircleShape,
-                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("mp_open_submit_${sub.id}"),
-                ) {
-                    Text(if (isBn) "প্রুফ জমা দিন" else "Submit Proof", fontWeight = FontWeight.Bold)
+            if (sub.status == "RESERVED" && (sub.reservedUntilMs == 0L || sub.reservedUntilMs > nowMs)) {
+                val campActive = sub.isCampaignActive
+                if (!campActive) {
+                    val campStLabel = marketplaceStatusLabel(sub.campaignStatus, isBn)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = RoseError.copy(alpha = 0.12f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = if (isBn) {
+                                "ক্যাম্পেইন স্ট্যাটাস: $campStLabel — এখন প্রুফ জমা বন্ধ আছে। অনুগ্রহ করে টাস্ক বাতিল করুন।"
+                            } else {
+                                "Campaign status: $campStLabel — submission is disabled. Please cancel this task."
+                            },
+                            modifier = Modifier.padding(10.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = RoseError,
+                        )
+                    }
+                } else {
+                    Text(
+                        text = if (isBn) {
+                            "বাকি সময়: ${formatRemainingMs(sub.reservedUntilMs, nowMs)} • সাবমিট করলে স্লট সংরক্ষিত হবে"
+                        } else {
+                            "Submit within ${formatRemainingMs(sub.reservedUntilMs, nowMs)} • Slot taken on submit"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AmberGold,
+                    )
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = onCancelTask,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, RoseError.copy(alpha = 0.6f)),
+                        modifier = Modifier.weight(0.9f).height(48.dp).testTag("mp_cancel_task_${sub.id}"),
+                    ) {
+                        Text(if (isBn) "বাতিল" else "Cancel", color = RoseError, fontWeight = FontWeight.Bold)
+                    }
+                    Button(
+                        onClick = onSubmitProof,
+                        enabled = campActive,
+                        colors = ButtonDefaults.buttonColors(containerColor = MpDeepEmerald),
+                        shape = CircleShape,
+                        modifier = Modifier.weight(1.3f).height(48.dp).testTag("mp_open_submit_${sub.id}"),
+                    ) {
+                        Text(if (isBn) "প্রুফ জমা দিন" else "Submit Proof", fontWeight = FontWeight.Bold)
+                    }
                 }
             } else if ((sub.status == "PENDING" || sub.status == "RECHECK_PENDING") && sub.reviewDeadlineMs > nowMs) {
                 Text(
