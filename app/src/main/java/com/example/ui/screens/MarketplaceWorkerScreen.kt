@@ -147,7 +147,8 @@ fun MarketplaceWorkerScreen(
         .filter { c ->
             val notOwn = currentUid.isBlank() || c.advertiserId != currentUid
             val underLimit = c.myAttemptCount < c.maxPerUser
-            notOwn && underLimit
+            val hasSlots = c.availableSlots > 0
+            notOwn && underLimit && hasSlots
         }
     val filteredCampaigns = rawCampaigns.filter { c ->
         val matchesTag = selectedTag == "ALL" || c.tags.any { it.equals(selectedTag, ignoreCase = true) }
@@ -192,9 +193,11 @@ fun MarketplaceWorkerScreen(
         WorkerSubFilter.PENDING_LEAVES -> mySubs.filter {
             it.status == "PENDING" || it.status == "RECHECK_PENDING" || it.status == "APPEALED"
         }
-        WorkerSubFilter.RECHECK -> mySubs.filter { it.status == "RECHECK_PENDING" }
+        WorkerSubFilter.RECHECK -> mySubs.filter { it.canRequestRecheck }
         WorkerSubFilter.APPEALED -> mySubs.filter { it.status == "APPEALED" }
-        WorkerSubFilter.FINAL_REJECTED -> mySubs.filter { it.status == "FINAL_REJECTED" || it.status == "REJECTED_OPEN" }
+        WorkerSubFilter.FINAL_REJECTED -> mySubs.filter {
+            it.status == "FINAL_REJECTED" || it.status == "REJECTED_OPEN" || it.status == "CHARGEBACK_APPROVED"
+        }
     }
     val stats = overview?.workerStats ?: MarketplaceWorkerStats()
     val computedEarnedLeaves = if (stats.earnedLeaves > 0L) {
@@ -280,7 +283,7 @@ fun MarketplaceWorkerScreen(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = when {
-                        submitTarget != null -> if (isBn) "প্রুফ জমা" else "Submit Proof"
+                        submitTarget != null -> if (isBn) "টাস্ক পেজ" else "Task Page"
                         detailCampaign != null -> if (isBn) "টাস্ক বিবরণ" else "Task Details"
                         activeTab == 1 -> if (isBn) "আমার টাস্ক" else "My Tasks"
                         else -> if (isBn) "টাস্ক সমূহ" else "Tasks"
@@ -305,39 +308,91 @@ fun MarketplaceWorkerScreen(
             }
         }
 
-        // Sub-screens
-        val curSubmit = submitTarget
+        // Dedicated Full-Screen Worker Task Page (pre-submit AND post-submit!)
+        val curSubmitRaw = submitTarget
         val curDetail = detailCampaign
-        if (curSubmit != null) {
-            WorkerSubmitProofView(
-                submission = curSubmit,
+        if (curSubmitRaw != null) {
+            val liveSub = mySubs.firstOrNull { it.id == curSubmitRaw.id } ?: curSubmitRaw
+            WorkerTaskPage(
+                submission = liveSub,
+                coinsPerUsd = gw.coinsPerUsd,
+                commissionPercent = gw.commissionPercent,
                 imgbbConfigured = gw.imgbbConfigured,
                 isBn = isBn,
                 busy = busy,
+                bannerMsg = banner,
                 errorMsg = errorMsg,
-                onSubmit = { text, urls ->
+                onSubmit = { text, urls, videoUrl ->
                     busy = true
                     errorMsg = null
                     scope.launch {
                         BackendApiClient.post(
                             "/api/marketplace/task/submit",
                             JSONObject()
-                                .put("submissionId", curSubmit.id)
+                                .put("submissionId", liveSub.id)
                                 .put("proofText", text)
                                 .put("proofImageUrls", JSONArray(urls))
+                                .put("videoProofUrl", videoUrl)
                                 .put("deviceFingerprint", marketplaceDeviceFingerprint(context)),
-                        ).onSuccess {
+                        ).onSuccess { resp ->
                             banner = if (isBn) "প্রুফ জমা হয়েছে! ৪৮ ঘন্টার মধ্যে যাচাই হবে।" else "Proof submitted! Review within 48h."
-                            submitTarget = null
-                            activeTab = 1
+                            // Stay on this same dedicated task page showing live submitted status!
+                            submitTarget = liveSub.copy(
+                                status = "PENDING",
+                                proofText = text,
+                                proofImageUrls = urls,
+                                videoProofUrl = videoUrl,
+                                submittedAtMs = System.currentTimeMillis(),
+                                reviewDeadlineMs = resp.optLong("reviewDeadlineMs", System.currentTimeMillis() + 172_800_000L),
+                            )
                             load()
                         }.onFailure { errorMsg = it.message ?: "Submit failed" }
                         busy = false
                     }
                 },
-                onCancelTask = { requestCancelSubmission(curSubmit) },
-                onBack = { submitTarget = null },
+                onCancelTask = { requestCancelSubmission(liveSub) },
+                onRecheck = { disputeTarget = liveSub to "RECHECK" },
+                onAppeal = { disputeTarget = liveSub to "APPEAL" },
+                onBack = {
+                    submitTarget = null
+                    banner = null
+                },
             )
+            disputeTarget?.let { (sub, dtype) ->
+                WorkerDisputeDialog(
+                    disputeType = dtype,
+                    imgbbConfigured = gw.imgbbConfigured,
+                    isBn = isBn,
+                    onDismiss = { disputeTarget = null },
+                    onSubmit = { note, urls ->
+                        busy = true
+                        errorMsg = null
+                        scope.launch {
+                            BackendApiClient.post(
+                                "/api/marketplace/submission/dispute",
+                                JSONObject()
+                                    .put("submissionId", sub.id)
+                                    .put("type", dtype)
+                                    .put("note", note)
+                                    .put("newProofUrls", JSONArray(urls)),
+                            ).onSuccess {
+                                banner = if (dtype == "RECHECK") {
+                                    if (isBn) "রিচেক অনুরোধ পাঠানো হয়েছে।" else "Recheck request sent to advertiser."
+                                } else {
+                                    if (isBn) "অ্যাডমিন আপিল জমা হয়েছে।" else "Appeal escalated to Admin."
+                                }
+                                submitTarget = sub.copy(
+                                    status = if (dtype == "RECHECK") "RECHECK_PENDING" else "APPEALED",
+                                    recheckUsed = if (dtype == "RECHECK") true else sub.recheckUsed,
+                                )
+                                disputeTarget = null
+                                load()
+                            }.onFailure { errorMsg = it.message ?: "Request failed" }
+                            busy = false
+                        }
+                    },
+                )
+            }
             return@Column
         }
 
@@ -354,9 +409,9 @@ fun MarketplaceWorkerScreen(
                 isAlreadyStartedHere = isAlreadyHere,
                 errorMsg = errorMsg,
                 onStartTask = {
-                    if (isAlreadyHere) {
+                    if (isAlreadyHere && activeStartedSub != null) {
                         detailCampaign = null
-                        activeTab = 1
+                        submitTarget = activeStartedSub
                         return@WorkerCampaignDetailView
                     }
                     busy = true
@@ -368,14 +423,25 @@ fun MarketplaceWorkerScreen(
                                 .put("campaignId", curDetail.id)
                                 .put("deviceFingerprint", marketplaceDeviceFingerprint(context)),
                         ).onSuccess { resp ->
-                            if (resp.optJSONObject("submission") != null) {
+                            val subJson = resp.optJSONObject("submission")
+                            if (subJson != null) {
+                                val parsed = parseMarketplaceSubmission(subJson).let { s ->
+                                    s.copy(
+                                        taskUrl = s.taskUrl.ifBlank { curDetail.taskUrl },
+                                        description = s.description.ifBlank { curDetail.description },
+                                        instructions = s.instructions.ifBlank { curDetail.instructions },
+                                        videoUrl = s.videoUrl.ifBlank { curDetail.videoUrl },
+                                        mediaUrls = s.mediaUrls.ifEmpty { curDetail.mediaUrls },
+                                        proofTypes = s.proofTypes.ifEmpty { curDetail.effectiveProofTypes() },
+                                    )
+                                }
                                 banner = if (isBn) {
-                                    "টাস্ক শুরু হয়েছে! ৩ ঘন্টার মধ্যে প্রুফ জমা দিন। সাবমিট করলে স্লট সংরক্ষিত হবে।"
+                                    "টাস্ক শুরু হয়েছে! নির্দেশনা মেনে নিচে প্রুফ জমা দিন।"
                                 } else {
-                                    "Task started! Submit proof within 3h. Slot is taken on submit."
+                                    "Task started! Complete the steps and submit proof below."
                                 }
                                 detailCampaign = null
-                                activeTab = 1
+                                submitTarget = parsed
                                 load()
                             }
                         }.onFailure { errorMsg = it.message ?: "Could not start task" }
@@ -384,7 +450,7 @@ fun MarketplaceWorkerScreen(
                 },
                 onOpenMyTasks = {
                     detailCampaign = null
-                    activeTab = 1
+                    if (activeStartedSub != null) submitTarget = activeStartedSub else activeTab = 1
                 },
                 onReport = { reportTargetId = curDetail.id },
                 onBack = { detailCampaign = null },
@@ -641,6 +707,8 @@ fun MarketplaceWorkerScreen(
                         )
                     }
                 }
+                Spacer(Modifier.height(4.dp))
+                MpWorkerPolicyCard(isBn = isBn, commissionPercent = gw.commissionPercent)
             } else {
                 // Earned Leaves Summary Banner
                 Surface(
@@ -718,7 +786,7 @@ fun MarketplaceWorkerScreen(
                     )
                     MpTintedKpiCard(
                         icon = Icons.Filled.Sync,
-                        label = if (isBn) "রিচেক" else "Recheck",
+                        label = if (isBn) "রিচেক বাকি" else "Recheck Left",
                         value = stats.recheckCount.toString().padStart(2, '0'),
                         tint = CyberCyan,
                         selected = subFilter == WorkerSubFilter.RECHECK,
@@ -764,7 +832,7 @@ fun MarketplaceWorkerScreen(
                                 WorkerSubFilter.APPROVED -> if (isBn) "অনুমোদিত টাস্ক" else "Approved Tasks"
                                 WorkerSubFilter.PENDING -> if (isBn) "পেন্ডিং টাস্ক" else "Pending Tasks"
                                 WorkerSubFilter.PENDING_LEAVES -> if (isBn) "পেন্ডিং আয় টাস্ক" else "Pending Earnings Tasks"
-                                WorkerSubFilter.RECHECK -> if (isBn) "রিচেক টাস্ক" else "Recheck Tasks"
+                                WorkerSubFilter.RECHECK -> if (isBn) "রিচেক বাকি টাস্ক" else "Recheck Left"
                                 WorkerSubFilter.APPEALED -> if (isBn) "আপিল টাস্ক" else "Appealed Tasks"
                                 WorkerSubFilter.FINAL_REJECTED -> if (isBn) "বাতিল টাস্ক" else "Rejected Tasks"
                             },
@@ -821,6 +889,7 @@ fun MarketplaceWorkerScreen(
                             coinsPerUsd = gw.coinsPerUsd,
                             nowMs = nowTickMs,
                             isBn = isBn,
+                            onOpenTask = { submitTarget = sub },
                             onSubmitProof = { submitTarget = sub },
                             onCancelTask = { requestCancelSubmission(sub) },
                             onRecheck = { disputeTarget = sub to "RECHECK" },
@@ -828,6 +897,8 @@ fun MarketplaceWorkerScreen(
                         )
                     }
                 }
+                Spacer(Modifier.height(4.dp))
+                MpWorkerPolicyCard(isBn = isBn, commissionPercent = gw.commissionPercent)
             }
             Spacer(Modifier.height(18.dp))
         }
@@ -1003,19 +1074,27 @@ private fun WorkerSubmissionCard(
     coinsPerUsd: Long,
     nowMs: Long,
     isBn: Boolean,
+    onOpenTask: () -> Unit,
     onSubmitProof: () -> Unit,
     onCancelTask: () -> Unit,
     onRecheck: () -> Unit,
     onAppeal: () -> Unit,
 ) {
     val dark = isAppDarkTheme()
-    val stColor = marketplaceStatusColor(sub.status)
+    val displayStatus = when {
+        sub.status == "CHARGEBACK_APPROVED" -> "CHARGEBACK_APPROVED"
+        sub.chargebackRequested && sub.chargebackStatus.equals("OPEN", true) -> "CHARGEBACK_OPEN"
+        sub.chargebackRequested && sub.chargebackStatus.equals("REJECTED", true) -> "CHARGEBACK_REJECTED"
+        else -> sub.status
+    }
+    val stColor = marketplaceStatusColor(displayStatus)
     val relTime = formatRelativeIsoTime(sub.createdAt, sub.submittedAtMs)
     val waitRemaining = sub.submitUnlockAtMs > nowMs
     val waitLabel = if (waitRemaining) formatCountdownMmSs(sub.submitUnlockAtMs, nowMs) else ""
 
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        onClick = onOpenTask,
+        modifier = Modifier.fillMaxWidth().testTag("mp_sub_card_${sub.id}"),
         shape = RoundedCornerShape(18.dp),
         color = if (dark) Color(0xFF1D2824) else Color.White,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
@@ -1035,7 +1114,7 @@ private fun WorkerSubmissionCard(
                     }
                 }
                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    MpSoftTagChip(marketplaceStatusLabel(sub.status, isBn), stColor)
+                    MpSoftTagChip(marketplaceStatusLabel(displayStatus, isBn), stColor)
                     Text(
                         text = "+${sub.estimatedLeaves(coinsPerUsd)} L",
                         style = MaterialTheme.typography.labelLarge,
@@ -1139,18 +1218,19 @@ private fun WorkerSubmissionCard(
                     color = CyberCyan,
                 )
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (sub.allowRecheck && !sub.recheckUsed) {
+                    if (sub.canRequestRecheck) {
                         OutlinedButton(onClick = onRecheck, shape = CircleShape, modifier = Modifier.weight(1f).height(48.dp)) {
                             Text(if (isBn) "রিচেক (১×)" else "Recheck (1x)", fontWeight = FontWeight.Bold)
                         }
-                    }
-                    Button(
-                        onClick = onAppeal,
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(containerColor = CyberCyan),
-                        modifier = Modifier.weight(1f).height(48.dp),
-                    ) {
-                        Text(if (isBn) "অ্যাডমিন আপিল" else "Appeal", fontWeight = FontWeight.Bold, color = Color.White)
+                    } else {
+                        Button(
+                            onClick = onAppeal,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(containerColor = CyberCyan),
+                            modifier = Modifier.weight(1f).height(48.dp),
+                        ) {
+                            Text(if (isBn) "অ্যাডমিন আপিল" else "Appeal to Admin", fontWeight = FontWeight.Bold, color = Color.White)
+                        }
                     }
                 }
             }

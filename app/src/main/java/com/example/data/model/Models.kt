@@ -40,6 +40,7 @@ enum class NotificationCategory(val labelEn: String, val labelBn: String) {
 enum class TicketCategory(val labelEn: String, val labelBn: String) {
     WITHDRAW("Withdraw", "উইথড্র"),
     TASK("Games / Leaves", "গেম / পাতা"),
+    ADVERTISER("Advertiser / Tasks", "অ্যাডভার্টাইজার / টাস্ক"),
     ACCOUNT("Account", "অ্যাকাউন্ট"),
     BUG("Bug Report", "বাগ রিপোর্ট"),
     OTHER("Other", "অন্যান্য"),

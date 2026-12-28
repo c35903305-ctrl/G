@@ -129,6 +129,13 @@ val MARKETPLACE_REJECT_REASONS = listOf(
     "Other",
 )
 
+val MARKETPLACE_PROOF_OPTIONS = listOf(
+    "TEXT" to ("Text / Username" to "টেক্সট / ইউজারনেম"),
+    "SINGLE_IMAGE" to ("1 Screenshot" to "১টি স্ক্রিনশট"),
+    "MULTI_IMAGE" to ("Multi Screenshots" to "একাধিক স্ক্রিনশট"),
+    "VIDEO_LINK" to ("Video Link Proof" to "ভিডিও লিংক প্রুফ"),
+)
+
 data class MarketplaceGateways(
     val epsConfigured: Boolean = false,
     val binanceConfigured: Boolean = false,
@@ -214,6 +221,8 @@ data class MarketplaceCampaign(
     val pendingReviewCount: Int = 0,
     val myAttemptCount: Int = 0,
     val proofType: String,
+    val proofTypes: List<String> = emptyList(),
+    val taskUrl: String = "",
     val durationDays: Int,
     val expiresAtMs: Long,
     val status: String,
@@ -231,6 +240,19 @@ data class MarketplaceCampaign(
             if (decided <= 0) return null
             return ((approvedCount.toDouble() / decided.toDouble()) * 100.0).roundToLong().toInt()
         }
+
+    fun effectiveProofTypes(): List<String> =
+        if (proofTypes.isNotEmpty()) proofTypes else listOf(proofType.ifBlank { "SINGLE_IMAGE" })
+
+    fun displayProofTypes(isBn: Boolean): String = effectiveProofTypes().joinToString(" + ") { code ->
+        when (code.uppercase()) {
+            "TEXT" -> if (isBn) "টেক্সট" else "Text"
+            "SINGLE_IMAGE" -> if (isBn) "১ ছবি" else "1 Photo"
+            "MULTI_IMAGE" -> if (isBn) "একাধিক ছবি" else "Multi Photo"
+            "VIDEO_LINK" -> if (isBn) "ভিডিও লিংক" else "Video Link"
+            else -> code.replace("_", " ")
+        }
+    }
 
     fun netLeaves(coinsPerUsd: Long): Long =
         max(1L, (workerNetUsd * coinsPerUsd.coerceAtLeast(10L)).roundToLong())
@@ -267,9 +289,18 @@ data class MarketplaceSubmission(
     val workerEmail: String,
     val status: String,
     val proofType: String,
+    val proofTypes: List<String> = emptyList(),
+    val taskUrl: String = "",
+    val description: String = "",
+    val instructions: String = "",
+    val videoUrl: String = "",
+    val mediaUrls: List<String> = emptyList(),
     val allowRecheck: Boolean,
+    val allowRecheckOnReject: Boolean = false,
+    val finalizedByAdmin: Boolean = false,
     val proofText: String,
     val proofImageUrls: List<String>,
+    val videoProofUrl: String = "",
     val rewardUsd: Double,
     val workerNetUsd: Double,
     val workerLeaves: Long,
@@ -293,10 +324,21 @@ data class MarketplaceSubmission(
     val isCampaignActive: Boolean
         get() = campaignStatus.equals("ACTIVE", ignoreCase = true)
 
-    fun effectiveChargebackDeadlineMs(): Long =
-        if (chargebackDeadlineMs > 0L) chargebackDeadlineMs
+    fun effectiveProofTypes(): List<String> =
+        if (proofTypes.isNotEmpty()) proofTypes else listOf(proofType.ifBlank { "SINGLE_IMAGE" })
+
+    val canRequestRecheck: Boolean
+        get() = status == "REJECTED_OPEN" && allowRecheckOnReject && !recheckUsed
+
+    val canRequestAppeal: Boolean
+        get() = status == "REJECTED_OPEN" && !canRequestRecheck
+
+    fun effectiveChargebackDeadlineMs(): Long {
+        if (finalizedByAdmin) return 0L
+        return if (chargebackDeadlineMs > 0L) chargebackDeadlineMs
         else if (decidedAtMs > 0L) decidedAtMs + 86_400_000L
         else 0L
+    }
 
     fun estimatedLeaves(coinsPerUsd: Long): Long =
         if (workerLeaves > 0L) workerLeaves else max(1L, (workerNetUsd * coinsPerUsd.coerceAtLeast(10L)).roundToLong())
@@ -386,56 +428,13 @@ fun parseMarketplaceOverview(json: JSONObject): MarketplaceOverview {
         pendingReviewCount = c.optInt("pendingReviewCount", 0).coerceAtLeast(0),
         myAttemptCount = c.optInt("myAttemptCount", 0).coerceAtLeast(0),
         proofType = c.optString("proofType", "SINGLE_IMAGE"),
+        proofTypes = c.optJSONArray("proofTypes").toStringList(),
+        taskUrl = c.optString("taskUrl"),
         durationDays = c.optInt("durationDays", 0),
         expiresAtMs = c.optLong("expiresAtMs", 0L),
         status = c.optString("status", "ACTIVE"),
         createdAt = c.optString("createdAt"),
     )
-
-    fun parseSubmission(s: JSONObject) = MarketplaceSubmission(
-        id = s.optString("id"),
-        campaignId = s.optString("campaignId"),
-        campaignName = s.optString("campaignName"),
-        campaignLogoUrl = s.optString("campaignLogoUrl"),
-        campaignStatus = s.optString("campaignStatus", "ACTIVE").ifBlank { "ACTIVE" },
-        advertiserId = s.optString("advertiserId"),
-        workerId = s.optString("workerId"),
-        workerName = s.optString("workerName").ifBlank { "Worker" },
-        workerEmail = s.optString("workerEmail"),
-        status = s.optString("status"),
-        proofType = s.optString("proofType", "SINGLE_IMAGE"),
-        allowRecheck = s.optBoolean("allowRecheck", true),
-        proofText = s.optString("proofText"),
-        proofImageUrls = s.optJSONArray("proofImageUrls").toStringList(),
-        rewardUsd = s.optDouble("rewardUsd", 0.0),
-        workerNetUsd = s.optDouble("workerNetUsd", 0.0),
-        workerLeaves = s.optLong("workerLeaves", 0L),
-        rejectReason = s.optString("rejectReason"),
-        rejectNote = s.optString("rejectNote"),
-        recheckUsed = s.optBoolean("recheckUsed", false),
-        minSubmitMinutes = s.optInt("minSubmitMinutes", 0).coerceAtLeast(0),
-        startedAtMs = s.optLong("startedAtMs", 0L),
-        submitUnlockAtMs = s.optLong("submitUnlockAtMs", 0L),
-        reservedUntilMs = s.optLong("reservedUntilMs", 0L),
-        reviewDeadlineMs = s.optLong("reviewDeadlineMs", 0L),
-        disputeDeadlineMs = s.optLong("disputeDeadlineMs", 0L),
-        chargebackDeadlineMs = s.optLong("chargebackDeadlineMs", 0L),
-        chargebackRequested = s.optBoolean("chargebackRequested", false),
-        chargebackStatus = s.optString("chargebackStatus"),
-        chargebackReason = s.optString("chargebackReason"),
-        submittedAtMs = s.optLong("submittedAtMs", 0L),
-        decidedAtMs = s.optLong("decidedAtMs", 0L),
-        createdAt = s.optString("createdAt"),
-    )
-
-    fun <T> JSONArray?.mapObjects(fn: (JSONObject) -> T): List<T> {
-        if (this == null) return emptyList()
-        val list = ArrayList<T>(length())
-        for (i in 0 until length()) {
-            optJSONObject(i)?.let { list.add(fn(it)) }
-        }
-        return list
-    }
 
     return MarketplaceOverview(
         gateways = MarketplaceGateways(
@@ -480,8 +479,8 @@ fun parseMarketplaceOverview(json: JSONObject): MarketplaceOverview {
         ),
         activeCampaigns = json.optJSONArray("activeCampaigns").mapObjects(::parseCampaign),
         myCampaigns = json.optJSONArray("myCampaigns").mapObjects(::parseCampaign),
-        mySubmissions = json.optJSONArray("mySubmissions").mapObjects(::parseSubmission),
-        advSubmissions = json.optJSONArray("advSubmissions").mapObjects(::parseSubmission),
+        mySubmissions = json.optJSONArray("mySubmissions").mapObjects(::parseMarketplaceSubmission),
+        advSubmissions = json.optJSONArray("advSubmissions").mapObjects(::parseMarketplaceSubmission),
         ledger = json.optJSONArray("ledger").mapObjects { l ->
             MarketplaceLedgerItem(
                 id = l.optString("id"),
@@ -507,6 +506,62 @@ fun parseMarketplaceOverview(json: JSONObject): MarketplaceOverview {
         },
     )
 }
+
+fun parseMarketplaceSubmission(s: JSONObject) = MarketplaceSubmission(
+    id = s.optString("id"),
+    campaignId = s.optString("campaignId"),
+    campaignName = s.optString("campaignName"),
+    campaignLogoUrl = s.optString("campaignLogoUrl"),
+    campaignStatus = s.optString("campaignStatus", "ACTIVE").ifBlank { "ACTIVE" },
+    advertiserId = s.optString("advertiserId"),
+    workerId = s.optString("workerId"),
+    workerName = s.optString("workerName").ifBlank { "Worker" },
+    workerEmail = s.optString("workerEmail"),
+    status = s.optString("status"),
+    proofType = s.optString("proofType", "SINGLE_IMAGE"),
+    proofTypes = s.optJSONArray("proofTypes").toStringList(),
+    taskUrl = s.optString("taskUrl"),
+    description = s.optString("description"),
+    instructions = s.optString("instructions"),
+    videoUrl = s.optString("videoUrl"),
+    mediaUrls = s.optJSONArray("mediaUrls").toStringList(),
+    allowRecheck = s.optBoolean("allowRecheck", false),
+    allowRecheckOnReject = s.optBoolean("allowRecheckOnReject", false),
+    finalizedByAdmin = s.optBoolean("finalizedByAdmin", false),
+    proofText = s.optString("proofText"),
+    proofImageUrls = s.optJSONArray("proofImageUrls").toStringList(),
+    videoProofUrl = s.optString("videoProofUrl"),
+    rewardUsd = s.optDouble("rewardUsd", 0.0),
+    workerNetUsd = s.optDouble("workerNetUsd", 0.0),
+    workerLeaves = s.optLong("workerLeaves", 0L),
+    rejectReason = s.optString("rejectReason"),
+    rejectNote = s.optString("rejectNote"),
+    recheckUsed = s.optBoolean("recheckUsed", false),
+    minSubmitMinutes = s.optInt("minSubmitMinutes", 0).coerceAtLeast(0),
+    startedAtMs = s.optLong("startedAtMs", 0L),
+    submitUnlockAtMs = s.optLong("submitUnlockAtMs", 0L),
+    reservedUntilMs = s.optLong("reservedUntilMs", 0L),
+    reviewDeadlineMs = s.optLong("reviewDeadlineMs", 0L),
+    disputeDeadlineMs = s.optLong("disputeDeadlineMs", 0L),
+    chargebackDeadlineMs = s.optLong("chargebackDeadlineMs", 0L),
+    chargebackRequested = s.optBoolean("chargebackRequested", false),
+    chargebackStatus = s.optString("chargebackStatus"),
+    chargebackReason = s.optString("chargebackReason"),
+    submittedAtMs = s.optLong("submittedAtMs", 0L),
+    decidedAtMs = s.optLong("decidedAtMs", 0L),
+    createdAt = s.optString("createdAt"),
+)
+
+private fun <T> JSONArray?.mapObjects(fn: (JSONObject) -> T): List<T> {
+    if (this == null) return emptyList()
+    val list = ArrayList<T>(length())
+    for (i in 0 until length()) {
+        optJSONObject(i)?.let { list.add(fn(it)) }
+    }
+    return list
+}
+
+
 
 suspend fun fetchMarketplaceOverview(): Result<MarketplaceOverview> {
     return BackendApiClient.post("/api/marketplace/overview", JSONObject()).map { parseMarketplaceOverview(it) }
@@ -564,15 +619,15 @@ fun formatRelativeIsoTime(rawIso: String, submittedAtMs: Long = 0L): String {
 }
 
 fun marketplaceStatusColor(status: String): Color = when (status.uppercase()) {
-    "ACTIVE", "APPROVED", "AUTO_APPROVED", "VERIFIED", "COMPLETED" -> MpDeepEmerald
-    "PENDING", "RESERVED", "RECHECK_PENDING", "PAUSED" -> AmberGold
+    "ACTIVE", "APPROVED", "AUTO_APPROVED", "VERIFIED", "COMPLETED", "CHARGEBACK_REJECTED" -> MpDeepEmerald
+    "PENDING", "RESERVED", "RECHECK_PENDING", "PAUSED", "CHARGEBACK_OPEN" -> AmberGold
     "REJECTED_OPEN", "APPEALED" -> CyberCyan
-    "FINAL_REJECTED", "CANCELLED", "EXPIRED" -> RoseError
+    "FINAL_REJECTED", "CANCELLED", "EXPIRED", "CHARGEBACK_APPROVED" -> RoseError
     else -> CyberCyan
 }
 
 fun marketplaceStatusLabel(status: String, isBn: Boolean): String = when (status.uppercase()) {
-    "RESERVED" -> if (isBn) "সংরক্ষিত" else "Reserved"
+    "RESERVED" -> if (isBn) "সংরক্ষিত" else "Started"
     "PENDING" -> if (isBn) "পেন্ডিং" else "Pending"
     "RECHECK_PENDING" -> if (isBn) "রিচেক" else "Recheck"
     "APPROVED" -> if (isBn) "অনুমোদিত" else "Approved"
@@ -580,6 +635,9 @@ fun marketplaceStatusLabel(status: String, isBn: Boolean): String = when (status
     "REJECTED_OPEN" -> if (isBn) "বাতিল (২৪ ঘ.)" else "Rejected (24h)"
     "FINAL_REJECTED" -> if (isBn) "চূড়ান্ত বাতিল" else "Final Rej."
     "APPEALED" -> if (isBn) "আপিল" else "Appealed"
+    "CHARGEBACK_OPEN" -> if (isBn) "চার্জব্যাক ওপেন" else "Chargeback Open"
+    "CHARGEBACK_APPROVED" -> if (isBn) "চার্জব্যাক অনুমোদিত" else "Chargeback Approved"
+    "CHARGEBACK_REJECTED" -> if (isBn) "চার্জব্যাক বাতিল" else "Chargeback Declined"
     "ACTIVE" -> if (isBn) "চালু" else "Active"
     "PAUSED" -> if (isBn) "বিরতি" else "Paused"
     "COMPLETED" -> if (isBn) "সম্পন্ন" else "Completed"
@@ -1014,6 +1072,114 @@ fun MarketplaceKpiTile(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+    }
+}
+
+@Composable
+fun MpAdvertiserPolicyCard(isBn: Boolean, commissionPercent: Int = 10) {
+    val dark = isAppDarkTheme()
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = if (dark) Color(0xFF1A2521) else Color(0xFFF3F7F5),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MpDeepEmerald.copy(alpha = 0.25f)),
+        modifier = Modifier.fillMaxWidth().testTag("mp_advertiser_policy_card"),
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(
+                text = if (isBn) "অ্যাডভার্টাইজার নীতিমালা ও শর্তাবলী" else "Advertiser Policies & Terms",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,
+            )
+            val lines = if (isBn) {
+                listOf(
+                    "টাস্ক পোস্ট করার পর তা আর এডিট করা যাবে না (তবে Pause/Resume/Cancel ও Relaunch করা যাবে)।",
+                    "ইউজার প্রুফ সাবমিট করার পর Pause বা Cancel করলে তা জমা হওয়া সাবমিশনের ওপর প্রযোজ্য হবে না।",
+                    "Cancel করলে কেবল অব্যবহৃত স্লটের ব্যালেন্স সাথে সাথে রিফান্ড হবে; সাবমিট করা কাজের অর্থ চূড়ান্ত নিষ্পত্তি পর্যন্ত এসক্রোতে থাকবে।",
+                    "সাবমিট হওয়া কাজ অবশ্যই ৪৮ ঘন্টার মধ্যে রিভিউ করতে হবে, অন্যথায় স্বয়ংক্রিয়ভাবে অনুমোদিত হবে।",
+                    "প্রতিটি অনুমোদিত কাজের রিওয়ার্ড থেকে $commissionPercent% প্ল্যাটফর্ম কমিশন কাটা হয়।",
+                    "রিজেক্ট করার সময় আপনি চাইলে ওয়ার্কারকে ১ বার রিচেকের সুযোগ দিতে পারেন; না দিলে ওয়ার্কার সরাসরি অ্যাডমিন আপিল করতে পারবে।",
+                    "অনুমোদনের ২৪ ঘন্টার মধ্যে চার্জব্যাক রিকোয়েস্ট পাঠানো যাবে; অ্যাডমিনের চূড়ান্ত সিদ্ধান্তেই এটি নিষ্পত্তি হবে।",
+                    "অ্যাডমিন যদি কোনো আপিল অনুমোদন করেন, তবে সেটি চূড়ান্ত (কোনো চার্জব্যাক করা যাবে না)।",
+                    "রেফারেল বোনাস কেবল ২৪ ঘন্টার চার্জব্যাক সময় শেষ হলে (অথবা অ্যাডমিন চূড়ান্ত অনুমোদন দিলে) প্রদান করা হয়।",
+                    "প্রতারণামূলক, অবৈধ বা ক্ষতিকর লিংক পোস্ট করলে ক্যাম্পেইন বাতিল ও অ্যাকাউন্ট সীমাবদ্ধ হতে পারে।",
+                )
+            } else {
+                listOf(
+                    "Tasks cannot be edited after posting (you may Pause, Resume, Cancel, or Relaunch them).",
+                    "Pausing or cancelling does NOT affect already-submitted proofs.",
+                    "On Cancel, only unused slot funds refund immediately; submitted task funds remain locked until final settlement.",
+                    "Submitted proofs must be reviewed within 48 hours or they auto-approve.",
+                    "A $commissionPercent% platform fee is deducted from each approved task reward.",
+                    "When rejecting, you choose whether to allow 1x worker recheck; otherwise the worker may appeal to Admin.",
+                    "Chargeback requests are open for 24 hours after normal approval and decided solely by Admin.",
+                    "Admin appeal approvals are final with no chargeback window.",
+                    "Referral bonuses are credited only after the 24-hour chargeback window clears (or on final Admin approval).",
+                    "Fraudulent, illegal, or misleading links may result in campaign removal.",
+                )
+            }
+            lines.forEach { line ->
+                Text(
+                    text = "• $line",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun MpWorkerPolicyCard(isBn: Boolean, commissionPercent: Int = 10) {
+    val dark = isAppDarkTheme()
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = if (dark) Color(0xFF1A2521) else Color(0xFFF3F7F5),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MpDeepEmerald.copy(alpha = 0.25f)),
+        modifier = Modifier.fillMaxWidth().testTag("mp_worker_policy_card"),
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(
+                text = if (isBn) "ওয়ার্কার নীতিমালা ও শর্তাবলী" else "Worker Policies & Guidelines",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,
+            )
+            val lines = if (isBn) {
+                listOf(
+                    "টাস্ক Start করলে স্লট রিজার্ভ হয় না; প্রুফ সাবমিট করলে স্লট সংরক্ষিত হবে।",
+                    "একসাথে কেবল ১টি টাস্ক চালু রাখা যাবে। নতুন টাস্ক নিতে আগে আগেরটি সাবমিট বা বাতিল করুন।",
+                    "ক্যাম্পেইন Pause বা Cancel হয়ে গেলে সাবমিটের আগেই সেটি বাতিল করে দিন।",
+                    "ভুয়া, এডিট করা বা ডুপ্লিকেট প্রুফ দিলে কাজ বাতিল ও Leaves কর্তন হতে পারে।",
+                    "প্রতিটি টাস্কের রিওয়ার্ড থেকে $commissionPercent% প্ল্যাটফর্ম ফি বাদে নিট Leaves দেওয়া হয়।",
+                    "সাবমিট করার ৪৮ ঘন্টার মধ্যে রিভিউ না হলে স্বয়ংক্রিয়ভাবে অনুমোদিত হবে।",
+                    "রিজেক্ট হলে ২৪ ঘন্টার মধ্যে রিচেক (অ্যাডভার্টাইজার অনুমতি দিলে) অথবা অ্যাডমিন আপিল করা যাবে।",
+                    "অ্যাডমিনের আপিল সিদ্ধান্ত চূড়ান্ত; অনুমোদনের ২৪ ঘন্টার মধ্যে অ্যাডভার্টাইজার চার্জব্যাক চাইতে পারে।",
+                    "রেফারেল বোনাস কেবল ২৪ ঘন্টার চার্জব্যাক উইন্ডো শেষ হলেই (অথবা অ্যাডমিন চূড়ান্ত সিদ্ধান্তের পর) যুক্ত হবে।",
+                    "বাতিল বা চার্জব্যাক অনুমোদিত কাজ আপনার সর্বোচ্চ চেষ্টার সীমার মধ্যে গণনা হবে।",
+                )
+            } else {
+                listOf(
+                    "Starting a task does NOT reserve a slot; slots are taken upon submission.",
+                    "Only 1 started task is allowed at a time. Submit or cancel it before starting another.",
+                    "If a campaign is paused or cancelled before you submit, please cancel the started task.",
+                    "Fake, edited, or duplicate proofs may result in rejection or Leaves reversal.",
+                    "You receive net Leaves after the $commissionPercent% platform fee.",
+                    "Unreviewed submissions auto-approve after 48 hours.",
+                    "If rejected, you have 24 hours to request 1x Recheck (if enabled by Advertiser) or Appeal to Admin.",
+                    "Admin appeal decisions are final. Normal approvals have a 24-hour chargeback review window.",
+                    "Referral bonuses are credited only after the 24-hour chargeback window clears (or after final Admin approval).",
+                    "Rejected or chargeback-approved attempts still count toward the per-user task limit.",
+                )
+            }
+            lines.forEach { line ->
+                Text(
+                    text = "• $line",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }

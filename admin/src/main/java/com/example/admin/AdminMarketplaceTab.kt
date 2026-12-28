@@ -235,7 +235,7 @@ private fun DisputesSection(
     var filter by remember { mutableStateOf("OPEN") }
     val filtered = remember(disputes, filter) {
         when (filter) {
-            "OPEN" -> disputes.filter { it.status == "OPEN" }
+            "OPEN" -> disputes.filter { it.status == "OPEN" && (it.type == "APPEAL" || it.type == "CHARGEBACK") }
             "APPEAL" -> disputes.filter { it.type == "APPEAL" }
             "CHARGEBACK" -> disputes.filter { it.type == "CHARGEBACK" }
             "RESOLVED" -> disputes.filter { it.status != "OPEN" }
@@ -326,6 +326,19 @@ private fun DisputesSection(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    if (dsp.videoProofUrl.isNotBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = { onOpenUrl(dsp.videoProofUrl) },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.height(48.dp),
+                        ) {
+                            Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Open Video Proof", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
                     if (dsp.proofImageUrls.isNotEmpty()) {
                         Spacer(Modifier.height(6.dp))
                         Row(
@@ -365,8 +378,8 @@ private fun DisputesSection(
                                             AdminModalAction.ResolveDispute(
                                                 dispute = dsp,
                                                 resolutionAction = "APPROVE_WORKER",
-                                                title = "Approve Worker Appeal",
-                                                confirmLabel = "Approve & Pay Worker",
+                                                title = "Approve Appeal (Final)",
+                                                confirmLabel = "Approve Final",
                                                 isDestructive = false,
                                             )
                                         )

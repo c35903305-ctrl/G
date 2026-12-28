@@ -92,12 +92,12 @@ fun MarketplaceCreateCampaignForm(
 
     // Step 1: Info
     var name by remember { mutableStateOf("") }
+    var taskUrl by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var instructions by remember { mutableStateOf("") }
     var logoUrl by remember { mutableStateOf("") }
     var videoUrl by remember { mutableStateOf("") }
     var showLogoField by remember { mutableStateOf(false) }
-    var showVideoField by remember { mutableStateOf(false) }
     val selectedTags = remember { mutableStateListOf("REFERRAL") }
 
     // Step 2: Reward & Structured Targeting (NO raw text inputs!)
@@ -111,11 +111,10 @@ fun MarketplaceCreateCampaignForm(
     var durationDaysText by remember { mutableStateOf("30") }
 
     // Step 3: Proof, Limits & Launch
-    var proofType by remember { mutableStateOf("SINGLE_IMAGE") }
+    val selectedProofTypes = remember { mutableStateListOf("SINGLE_IMAGE") }
     var mediaUrlsRaw by remember { mutableStateOf("") }
     var maxPerUserText by remember { mutableStateOf("1") }
     var minSubmitMinutesText by remember { mutableStateOf("0") }
-    var allowRecheck by remember { mutableStateOf(true) }
 
     var uploadingLogo by remember { mutableStateOf(false) }
     var submitting by remember { mutableStateOf(false) }
@@ -200,6 +199,15 @@ fun MarketplaceCreateCampaignForm(
                             modifier = Modifier.fillMaxWidth(),
                         )
                         SoftTextField(
+                            value = taskUrl,
+                            onValueChange = { taskUrl = it.trim().take(500) },
+                            label = if (isBn) "টাস্ক / রেফারেল লিংক" else "Task / Referral Link",
+                            placeholder = "https://example.com/ref/yourcode",
+                            singleLine = true,
+                            testTag = "adv_cmp_task_url_input",
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        SoftTextField(
                             value = description,
                             onValueChange = { description = it.take(600) },
                             label = if (isBn) "সংক্ষিপ্ত বিবরণ" else "Description",
@@ -216,28 +224,28 @@ fun MarketplaceCreateCampaignForm(
                             testTag = "adv_cmp_instructions_input",
                             modifier = Modifier.fillMaxWidth(),
                         )
+                        SoftTextField(
+                            value = videoUrl,
+                            onValueChange = { videoUrl = it.trim().take(500) },
+                            label = if (isBn) "নির্দেশনা ভিডিও URL (ঐচ্ছিক)" else "Instruction Video URL (optional)",
+                            placeholder = "https://youtube.com/watch?v=...",
+                            singleLine = true,
+                            testTag = "adv_cmp_video_url_input",
+                            modifier = Modifier.fillMaxWidth(),
+                        )
 
                         Text(
-                            if (isBn) "টাস্ক মিডিয়া (ঐচ্ছিক)" else "Task Media (Optional)",
+                            if (isBn) "টাস্ক লোগো (ঐচ্ছিক)" else "Task Logo (Optional)",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                         )
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            DashedMediaCard(
-                                label = if (logoUrl.isNotBlank()) (if (isBn) "লোগো যুক্ত" else "Logo Added") else (if (isBn) "লোগো যোগ করুন" else "Add Logo"),
-                                icon = Icons.Filled.AddPhotoAlternate,
-                                active = showLogoField || logoUrl.isNotBlank(),
-                                onClick = { showLogoField = !showLogoField },
-                                modifier = Modifier.weight(1f).testTag("adv_toggle_logo_btn"),
-                            )
-                            DashedMediaCard(
-                                label = if (videoUrl.isNotBlank()) (if (isBn) "ভিডিও যুক্ত" else "Video Added") else (if (isBn) "ভিডিও যোগ করুন" else "Add Video"),
-                                icon = Icons.Filled.Videocam,
-                                active = showVideoField || videoUrl.isNotBlank(),
-                                onClick = { showVideoField = !showVideoField },
-                                modifier = Modifier.weight(1f).testTag("adv_toggle_video_btn"),
-                            )
-                        }
+                        DashedMediaCard(
+                            label = if (logoUrl.isNotBlank()) (if (isBn) "লোগো যুক্ত হয়েছে" else "Logo Added") else (if (isBn) "লোগো যোগ করুন" else "Add Logo"),
+                            icon = Icons.Filled.AddPhotoAlternate,
+                            active = showLogoField || logoUrl.isNotBlank(),
+                            onClick = { showLogoField = !showLogoField },
+                            modifier = Modifier.fillMaxWidth().testTag("adv_toggle_logo_btn"),
+                        )
                         if (showLogoField) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 MarketplaceLogo(logoUrl = logoUrl, contentDescription = "Logo", size = 44.dp)
@@ -260,16 +268,6 @@ fun MarketplaceCreateCampaignForm(
                                     Text(if (uploadingLogo) "Uploading..." else (if (isBn) "গ্যালারি থেকে লোগো আপলোড" else "Upload Logo Image"))
                                 }
                             }
-                        }
-                        if (showVideoField) {
-                            SoftTextField(
-                                value = videoUrl,
-                                onValueChange = { videoUrl = it },
-                                label = if (isBn) "হোস্টেড ভিডিও URL" else "Hosted Video Guide URL",
-                                placeholder = "https://youtube.com/...",
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
                         }
 
                         Text(
@@ -480,18 +478,40 @@ fun MarketplaceCreateCampaignForm(
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                         )
-                        Text(if (isBn) "প্রুফের ধরন" else "Required Proof Type", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            listOf("TEXT" to "Text", "SINGLE_IMAGE" to "1 Photo", "MULTI_IMAGE" to "Multi").forEach { (pt, lbl) ->
-                                val sel = proofType == pt
+                        Text(
+                            if (isBn) "প্রয়োজনীয় প্রুফের ধরন (একাধিক নির্বাচন করা যাবে)" else "Required Proof Types (multi-select)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            MARKETPLACE_PROOF_OPTIONS.forEach { (pt, labels) ->
+                                val sel = selectedProofTypes.contains(pt)
+                                val lbl = if (isBn) labels.second else labels.first
                                 Surface(
-                                    onClick = { proofType = pt },
-                                    shape = RoundedCornerShape(14.dp),
+                                    onClick = {
+                                        if (sel) {
+                                            if (selectedProofTypes.size > 1) selectedProofTypes.remove(pt)
+                                        } else {
+                                            if (pt == "SINGLE_IMAGE") selectedProofTypes.remove("MULTI_IMAGE")
+                                            if (pt == "MULTI_IMAGE") selectedProofTypes.remove("SINGLE_IMAGE")
+                                            selectedProofTypes.add(pt)
+                                        }
+                                    },
+                                    shape = CircleShape,
                                     color = if (sel) MpDeepEmerald else MaterialTheme.colorScheme.surfaceVariant,
-                                    modifier = Modifier.weight(1f).height(48.dp),
+                                    modifier = Modifier.height(48.dp).testTag("adv_proof_type_$pt"),
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(lbl, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface)
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
+                                        Text(
+                                            text = lbl,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                        )
                                     }
                                 }
                             }
@@ -595,10 +615,15 @@ fun MarketplaceCreateCampaignForm(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
 
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (isBn) "বাতিল হলে ১× রিচেক অনুমতি" else "Allow 1x worker recheck?", style = MaterialTheme.typography.bodyMedium)
-                            Switch(checked = allowRecheck, onCheckedChange = { allowRecheck = it })
-                        }
+                        Text(
+                            text = if (isBn) {
+                                "নোট: কোনো প্রুফ রিজেক্ট করার সময় আপনি আলাদাভাবে ১× রিচেক অনুমতি দিতে পারবেন।"
+                            } else {
+                                "Note: When rejecting a submission, you can choose whether to allow a 1x worker recheck."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
 
                         // Escrow Launch Summary
                         val countrySummary = when {
@@ -607,6 +632,7 @@ fun MarketplaceCreateCampaignForm(
                             else -> "Except: ${selectedCountries.joinToString(", ")}"
                         }
                         val deviceSummary = if (selectedDevices.contains("ALL")) (if (isBn) "সব ডিভাইস" else "All Devices") else selectedDevices.joinToString(", ")
+                        val proofSummary = selectedProofTypes.joinToString(" + ") { it.replace("_", " ") }
 
                         Surface(
                             shape = RoundedCornerShape(16.dp),
@@ -616,11 +642,14 @@ fun MarketplaceCreateCampaignForm(
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(if (isBn) "এসক্রো সারাংশ" else "Launch Summary", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald)
                                 Text("• ${name.ifBlank { "Untitled" }}", style = MaterialTheme.typography.bodySmall)
+                                if (taskUrl.isNotBlank()) {
+                                    Text("• Link: ${taskUrl.take(48)}", style = MaterialTheme.typography.bodySmall)
+                                }
                                 Text("• ${formatUsd(rewardUsd, 3)}/task × $totalSlots = ${formatUsd(budgetUsd, 2)}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                                 Text("• Max / user: ${effMaxPerUser}x • Wait: ${effMinWait}m", style = MaterialTheme.typography.bodySmall)
                                 Text("• Devices: $deviceSummary", style = MaterialTheme.typography.bodySmall)
                                 Text("• Countries: $countrySummary", style = MaterialTheme.typography.bodySmall)
-                                Text("• Proof: ${proofType.replace("_", " ")}", style = MaterialTheme.typography.bodySmall)
+                                Text("• Proof: $proofSummary", style = MaterialTheme.typography.bodySmall)
                             }
                         }
                     }
@@ -672,10 +701,17 @@ fun MarketplaceCreateCampaignForm(
 
                             submitting = true
                             scope.launch {
+                                val primaryProof = when {
+                                    selectedProofTypes.contains("MULTI_IMAGE") -> "MULTI_IMAGE"
+                                    selectedProofTypes.contains("SINGLE_IMAGE") -> "SINGLE_IMAGE"
+                                    selectedProofTypes.contains("VIDEO_LINK") -> "VIDEO_LINK"
+                                    else -> "TEXT"
+                                }
                                 BackendApiClient.post(
                                     "/api/marketplace/campaign/create",
                                     JSONObject()
                                         .put("name", name.trim())
+                                        .put("taskUrl", taskUrl.trim())
                                         .put("description", description.trim())
                                         .put("instructions", instructions.trim())
                                         .put("logoUrl", logoUrl.trim())
@@ -691,11 +727,11 @@ fun MarketplaceCreateCampaignForm(
                                         .put("allowedCountries", allowedCountriesStr)
                                         .put("devices", JSONArray(effDevices))
                                         .put("allowedDevices", allowedDevicesStr)
-                                        .put("proofType", proofType)
+                                        .put("proofType", primaryProof)
+                                        .put("proofTypes", JSONArray(selectedProofTypes.toList()))
                                         .put("maxPerUser", effMaxPerUser)
                                         .put("allowRepeat", effMaxPerUser > 1)
-                                        .put("minSubmitMinutes", effMinWait)
-                                        .put("allowRecheck", allowRecheck),
+                                        .put("minSubmitMinutes", effMinWait),
                                 ).onSuccess {
                                     onCreated(if (isBn) "টাস্ক চালু হয়েছে এবং বাজেট এসক্রোতে লক করা হয়েছে!" else "Task posted and budget locked in escrow!")
                                 }.onFailure { errorMsg = it.message ?: "Task creation failed" }
@@ -731,6 +767,8 @@ fun MarketplaceCreateCampaignForm(
                 }
             }
         }
+        Spacer(Modifier.height(4.dp))
+        MpAdvertiserPolicyCard(isBn = isBn, commissionPercent = gateways.commissionPercent)
         Spacer(Modifier.height(10.dp))
     }
 

@@ -82,6 +82,9 @@ private val ADV_VISIBLE_SUB_STATUSES = setOf(
     "REJECTED_OPEN",
     "APPEALED",
     "FINAL_REJECTED",
+    "CHARGEBACK_OPEN",
+    "CHARGEBACK_APPROVED",
+    "CHARGEBACK_REJECTED",
 )
 
 @Composable
@@ -106,6 +109,7 @@ fun MarketplaceAdvertiserScreen(
     var rejectTarget by remember { mutableStateOf<MarketplaceSubmission?>(null) }
     var chargebackTarget by remember { mutableStateOf<MarketplaceSubmission?>(null) }
     var cancelTarget by remember { mutableStateOf<MarketplaceCampaign?>(null) }
+    var relaunchTarget by remember { mutableStateOf<MarketplaceCampaign?>(null) }
     var blockTarget by remember { mutableStateOf<MarketplaceSubmission?>(null) }
     var reportTarget by remember { mutableStateOf<String?>(null) }
 
@@ -312,10 +316,17 @@ fun MarketplaceAdvertiserScreen(
                             )
                         }
                     } else {
+                        val context = LocalContext.current
                         campHistory.forEach { sub ->
                             val isApproved = sub.status == "APPROVED" || sub.status == "AUTO_APPROVED"
                             val cbDeadline = sub.effectiveChargebackDeadlineMs()
-                            val canRequestChargeback = isApproved && !sub.chargebackRequested && cbDeadline > nowMs
+                            val canRequestChargeback = isApproved && !sub.finalizedByAdmin && !sub.chargebackRequested && cbDeadline > nowMs
+                            val displayStatus = when {
+                                sub.status == "CHARGEBACK_APPROVED" -> "CHARGEBACK_APPROVED"
+                                sub.chargebackRequested && sub.chargebackStatus.equals("OPEN", true) -> "CHARGEBACK_OPEN"
+                                sub.chargebackRequested && sub.chargebackStatus.equals("REJECTED", true) -> "CHARGEBACK_REJECTED"
+                                else -> sub.status
+                            }
                             Surface(
                                 shape = RoundedCornerShape(18.dp),
                                 color = if (dark) Color(0xFF1D2824) else Color.White,
@@ -346,7 +357,7 @@ fun MarketplaceAdvertiserScreen(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
                                         }
-                                        MpSoftTagChip(marketplaceStatusLabel(sub.status, isBn), marketplaceStatusColor(sub.status))
+                                        MpSoftTagChip(marketplaceStatusLabel(displayStatus, isBn), marketplaceStatusColor(displayStatus))
                                     }
 
                                     if (sub.proofText.isNotBlank()) {
@@ -359,7 +370,74 @@ fun MarketplaceAdvertiserScreen(
                                         )
                                     }
 
-                                    if (sub.chargebackRequested) {
+                                    if (sub.videoProofUrl.isNotBlank()) {
+                                        OutlinedButton(
+                                            onClick = { openExternalUrl(context, sub.videoProofUrl) },
+                                            shape = CircleShape,
+                                            modifier = Modifier.height(48.dp),
+                                        ) {
+                                            Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(if (isBn) "ভিডিও প্রুফ খুলুন" else "Open Video Proof", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    }
+
+                                    if (sub.proofImageUrls.isNotEmpty()) {
+                                        Row(
+                                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            sub.proofImageUrls.forEachIndexed { idx, imgUrl ->
+                                                AsyncImage(
+                                                    model = imgUrl,
+                                                    contentDescription = "Proof #${idx + 1}",
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier
+                                                        .size(64.dp)
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .clickable { openExternalUrl(context, imgUrl) },
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    if (sub.finalizedByAdmin) {
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MpDeepEmerald.copy(alpha = 0.12f),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Text(
+                                                text = if (isBn) {
+                                                    "অ্যাডমিন আপিল চূড়ান্ত সিদ্ধান্ত — কোনো চার্জব্যাক প্রযোজ্য নয়।"
+                                                } else {
+                                                    "Finalized by Admin appeal — no chargeback available."
+                                                },
+                                                modifier = Modifier.padding(10.dp),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,
+                                            )
+                                        }
+                                    } else if (sub.status == "CHARGEBACK_APPROVED") {
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = RoseError.copy(alpha = 0.12f),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Text(
+                                                text = if (isBn) {
+                                                    "চার্জব্যাক অনুমোদিত — অর্থ ফেরত/এসক্রোতে যুক্ত ও স্লট পুনরায় খোলা হয়েছে।"
+                                                } else {
+                                                    "Chargeback approved — funds restored and slot reopened (if active)."
+                                                },
+                                                modifier = Modifier.padding(10.dp),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = RoseError,
+                                            )
+                                        }
+                                    } else if (sub.chargebackRequested) {
                                         Surface(
                                             shape = RoundedCornerShape(12.dp),
                                             color = AmberGold.copy(alpha = 0.14f),
@@ -367,9 +445,9 @@ fun MarketplaceAdvertiserScreen(
                                         ) {
                                             Text(
                                                 text = if (isBn) {
-                                                    "চার্জব্যাক রিকোয়েস্ট অ্যাডমিনের কাছে পাঠানো হয়েছে${if (sub.chargebackStatus.isNotBlank()) " (${sub.chargebackStatus})" else ""}"
+                                                    "চার্জব্যাক স্ট্যাটাস: ${marketplaceStatusLabel(displayStatus, true)}${if (sub.chargebackReason.isNotBlank()) " • ${sub.chargebackReason}" else ""}"
                                                 } else {
-                                                    "Chargeback requested to Admin${if (sub.chargebackStatus.isNotBlank()) " (${sub.chargebackStatus})" else ""}"
+                                                    "Chargeback: ${marketplaceStatusLabel(displayStatus, false)}${if (sub.chargebackReason.isNotBlank()) " • ${sub.chargebackReason}" else ""}"
                                                 },
                                                 modifier = Modifier.padding(10.dp),
                                                 style = MaterialTheme.typography.labelSmall,
@@ -499,6 +577,7 @@ fun MarketplaceAdvertiserScreen(
                                     }
                                 },
                                 onCancel = { cancelTarget = camp },
+                                onRelaunch = { relaunchTarget = camp },
                             )
                         }
                     }
@@ -525,8 +604,9 @@ fun MarketplaceAdvertiserScreen(
     rejectTarget?.let { sub ->
         AdvertiserRejectDialog(
             isBn = isBn,
+            recheckAlreadyUsed = sub.recheckUsed,
             onDismiss = { rejectTarget = null },
-            onConfirm = { reason, note ->
+            onConfirm = { reason, note, allowRecheck ->
                 busy = true
                 errorMsg = null
                 scope.launch {
@@ -536,9 +616,14 @@ fun MarketplaceAdvertiserScreen(
                             .put("submissionId", sub.id)
                             .put("decision", "REJECT")
                             .put("rejectReason", reason)
-                            .put("rejectNote", note),
+                            .put("rejectNote", note)
+                            .put("allowRecheckOnReject", allowRecheck),
                     ).onSuccess {
-                        banner = if (isBn) "বাতিল করা হয়েছে। অর্থ ২৪ ঘন্টার জন্য ফ্রোজেন থাকবে।" else "Rejected. Reward held in Frozen for 24h dispute window."
+                        banner = if (allowRecheck) {
+                            if (isBn) "বাতিল করা হয়েছে। ওয়ার্কার ১ বার রিচেকের সুযোগ পাবে।" else "Rejected. Worker may request 1x Recheck within 24h."
+                        } else {
+                            if (isBn) "বাতিল করা হয়েছে। ওয়ার্কার সরাসরি অ্যাডমিন আপিল করতে পারবে।" else "Rejected. Worker may Appeal to Admin within 24h."
+                        }
                         rejectTarget = null
                         load()
                     }.onFailure { errorMsg = it.message ?: "Reject failed" }
@@ -579,8 +664,11 @@ fun MarketplaceAdvertiserScreen(
             title = { Text(if (isBn) "টাস্ক বাতিল করবেন?" else "Cancel Task?") },
             text = {
                 Text(
-                    if (isBn) "অব্যবহৃত ${camp.availableSlots}টি স্লটের ~${formatUsd(estRefund, 2)} সাথে সাথে অ্যাডভার্টাইজার ওয়ালেটে ফেরত যাবে।"
-                    else "Refunds ~${formatUsd(estRefund, 2)} for ${camp.availableSlots} unused slot(s) back to your Available balance."
+                    if (isBn) {
+                        "কেবল অব্যবহৃত ${camp.availableSlots}টি স্লটের ~${formatUsd(estRefund, 2)} সাথে সাথে ওয়ালেটে ফেরত যাবে।\n\nসতর্কতা: ইতিমধ্যে সাবমিট করা বা পেন্ডিং টাস্কগুলোর অর্থ চূড়ান্ত নিষ্পত্তি (অনুমোদন/বাতিল/চার্জব্যাক) না হওয়া পর্যন্ত রিফান্ড হবে না।"
+                    } else {
+                        "Only ~${formatUsd(estRefund, 2)} for ${camp.availableSlots} unused slot(s) will be refunded immediately.\n\nNote: Funds for already-submitted or active review tasks will NOT be refunded until final settlement (approval, rejection, or chargeback)."
+                    }
                 )
             },
             confirmButton = {
@@ -593,7 +681,7 @@ fun MarketplaceAdvertiserScreen(
                                 "/api/marketplace/campaign/action",
                                 JSONObject().put("campaignId", camp.id).put("action", "CANCEL"),
                             ).onSuccess {
-                                banner = if (isBn) "টাস্ক বাতিল ও রিফান্ড সম্পন্ন হয়েছে।" else "Task cancelled and unused budget refunded."
+                                banner = if (isBn) "টাস্ক বাতিল ও অব্যবহৃত বাজেট রিফান্ড হয়েছে।" else "Task cancelled and unused budget refunded."
                                 cancelTarget = null
                                 load()
                             }.onFailure { errorMsg = it.message ?: "Cancel failed" }
@@ -603,6 +691,47 @@ fun MarketplaceAdvertiserScreen(
                 ) { Text(if (isBn) "বাতিল নিশ্চিত" else "Confirm Cancel") }
             },
             dismissButton = { TextButton(onClick = { cancelTarget = null }) { Text(if (isBn) "না" else "Keep") } },
+        )
+    }
+
+    relaunchTarget?.let { camp ->
+        val reqBudget = camp.totalSlots * camp.rewardUsd
+        val hasFunds = wallet.availableUsd + 0.00001 >= reqBudget
+        AlertDialog(
+            onDismissRequest = { relaunchTarget = null },
+            title = { Text(if (isBn) "টাস্ক পুনরায় চালু করবেন?" else "Relaunch Task?") },
+            text = {
+                Text(
+                    if (isBn) {
+                        "\"${camp.name}\" এর সকল তথ্য দিয়ে একটি নতুন সক্রিয় টাস্ক তৈরি হবে।\nপ্রয়োজনীয় বাজেট: ${formatUsd(reqBudget, 2)} (আপনার ব্যালেন্স: ${formatUsd(wallet.availableUsd, 2)})"
+                    } else {
+                        "Creates a fresh active copy of \"${camp.name}\" with the exact same settings.\nEscrow required: ${formatUsd(reqBudget, 2)} (Available: ${formatUsd(wallet.availableUsd, 2)})"
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = !busy && hasFunds,
+                    colors = ButtonDefaults.buttonColors(containerColor = MpDeepEmerald),
+                    onClick = {
+                        busy = true
+                        errorMsg = null
+                        scope.launch {
+                            BackendApiClient.post(
+                                "/api/marketplace/campaign/relaunch",
+                                JSONObject().put("campaignId", camp.id),
+                            ).onSuccess {
+                                banner = if (isBn) "টাস্ক সফলভাবে পুনরায় চালু হয়েছে!" else "Task relaunched successfully!"
+                                relaunchTarget = null
+                                load()
+                            }.onFailure { errorMsg = it.message ?: "Relaunch failed" }
+                            busy = false
+                        }
+                    },
+                    modifier = Modifier.testTag("adv_relaunch_confirm_btn"),
+                ) { Text(if (isBn) "পুনরায় চালু করুন" else "Relaunch") }
+            },
+            dismissButton = { TextButton(onClick = { relaunchTarget = null }) { Text(if (isBn) "বাতিল" else "Cancel") } },
         )
     }
 
@@ -663,9 +792,11 @@ private fun AdvertiserCampaignCard(
     onOpenSubmissions: () -> Unit,
     onTogglePause: () -> Unit,
     onCancel: () -> Unit,
+    onRelaunch: () -> Unit,
 ) {
     val dark = isAppDarkTheme()
     val activeOrPaused = camp.status == "ACTIVE" || camp.status == "PAUSED"
+    val canRelaunch = camp.status == "CANCELLED" || camp.status == "COMPLETED"
     var menuOpen by remember { mutableStateOf(false) }
 
     Surface(
@@ -714,28 +845,40 @@ private fun AdvertiserCampaignCard(
                     )
                 }
                 MpSoftTagChip(marketplaceStatusLabel(camp.status, isBn), marketplaceStatusColor(camp.status))
-                if (activeOrPaused) {
+                if (activeOrPaused || canRelaunch) {
                     Box {
                         IconButton(onClick = { menuOpen = true }, enabled = !busy) {
                             Icon(Icons.Filled.MoreVert, contentDescription = "Options")
                         }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                            DropdownMenuItem(
-                                text = { Text(if (camp.status == "ACTIVE") (if (isBn) "বিরতি" else "Pause") else (if (isBn) "চালু" else "Resume")) },
-                                leadingIcon = { Icon(if (camp.status == "ACTIVE") Icons.Filled.Pause else Icons.Filled.PlayArrow, contentDescription = null) },
-                                onClick = {
-                                    menuOpen = false
-                                    onTogglePause()
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(if (isBn) "টাস্ক বাতিল" else "Cancel Task", color = RoseError) },
-                                leadingIcon = { Icon(Icons.Filled.Close, contentDescription = null, tint = RoseError) },
-                                onClick = {
-                                    menuOpen = false
-                                    onCancel()
-                                },
-                            )
+                            if (activeOrPaused) {
+                                DropdownMenuItem(
+                                    text = { Text(if (camp.status == "ACTIVE") (if (isBn) "বিরতি" else "Pause") else (if (isBn) "চালু" else "Resume")) },
+                                    leadingIcon = { Icon(if (camp.status == "ACTIVE") Icons.Filled.Pause else Icons.Filled.PlayArrow, contentDescription = null) },
+                                    onClick = {
+                                        menuOpen = false
+                                        onTogglePause()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (isBn) "টাস্ক বাতিল" else "Cancel Task", color = RoseError) },
+                                    leadingIcon = { Icon(Icons.Filled.Close, contentDescription = null, tint = RoseError) },
+                                    onClick = {
+                                        menuOpen = false
+                                        onCancel()
+                                    },
+                                )
+                            }
+                            if (canRelaunch) {
+                                DropdownMenuItem(
+                                    text = { Text(if (isBn) "পুনরায় চালু (Relaunch)" else "Relaunch Task", color = MpDeepEmerald) },
+                                    leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null, tint = MpDeepEmerald) },
+                                    onClick = {
+                                        menuOpen = false
+                                        onRelaunch()
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -837,6 +980,17 @@ private fun AdvertiserReviewCard(
                         if (sub.proofText.isNotBlank()) {
                             Text(sub.proofText, style = MaterialTheme.typography.bodySmall)
                         }
+                        if (sub.videoProofUrl.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = { openExternalUrl(context, sub.videoProofUrl) },
+                                shape = CircleShape,
+                                modifier = Modifier.height(48.dp),
+                            ) {
+                                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (isBn) "ভিডিও প্রুফ খুলুন" else "Open Video Proof", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
                         if (sub.proofImageUrls.isNotEmpty()) {
                             Row(
                                 modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -926,19 +1080,21 @@ private fun AdvertiserReviewCard(
 @Composable
 private fun AdvertiserRejectDialog(
     isBn: Boolean,
+    recheckAlreadyUsed: Boolean,
     onDismiss: () -> Unit,
-    onConfirm: (String, String) -> Unit,
+    onConfirm: (String, String, Boolean) -> Unit,
 ) {
     var selectedReason by remember { mutableStateOf(MARKETPLACE_REJECT_REASONS.first()) }
     var note by remember { mutableStateOf("") }
+    var allowRecheck by remember { mutableStateOf(!recheckAlreadyUsed) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (isBn) "প্রুফ বাতিল করুন" else "Reject Submission") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    text = if (isBn) "বাতিল করলে অর্থ ২৪ ঘন্টার জন্য Frozen থাকবে (ওয়ার্কার রিচেক/আপিল করতে পারবে)।"
-                    else "Reward stays Frozen for 24h while worker can Recheck or Appeal.",
+                    text = if (isBn) "বাতিল করলে অর্থ ২৪ ঘন্টার জন্য Frozen থাকবে।"
+                    else "Reward stays Frozen for 24h while worker can respond.",
                     style = MaterialTheme.typography.bodySmall,
                     color = AmberGold,
                 )
@@ -966,12 +1122,38 @@ private fun AdvertiserRejectDialog(
                     singleLine = false,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (!recheckAlreadyUsed) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (isBn) "ওয়ার্কারকে ১× রিচেক অনুমতি দেবেন?" else "Allow 1x Recheck by Worker?",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        androidx.compose.material3.Switch(
+                            checked = allowRecheck,
+                            onCheckedChange = { allowRecheck = it },
+                            modifier = Modifier.testTag("adv_reject_allow_recheck_switch"),
+                        )
+                    }
+                } else {
+                    Text(
+                        text = if (isBn) "ওয়ার্কার ইতিমধ্যে ১× রিচেক ব্যবহার করেছে; এবার বাতিল হলে সরাসরি অ্যাডমিন আপিল করতে পারবে।"
+                        else "Worker already used 1x Recheck; rejecting now opens Admin Appeal.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CyberCyan,
+                    )
+                }
             }
         },
         confirmButton = {
             Button(
                 colors = ButtonDefaults.buttonColors(containerColor = RoseError),
-                onClick = { onConfirm(selectedReason, note.trim()) },
+                onClick = { onConfirm(selectedReason, note.trim(), !recheckAlreadyUsed && allowRecheck) },
             ) { Text(if (isBn) "বাতিল নিশ্চিত" else "Reject") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(if (isBn) "ফিরে যান" else "Cancel") } },

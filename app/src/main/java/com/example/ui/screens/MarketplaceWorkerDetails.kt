@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.AlertDialog
@@ -140,7 +141,7 @@ internal fun WorkerCampaignDetailView(
                         )
                     }
                     MpSoftTagChip("${if (isBn) "অ্যাপ্রুভাল" else "Approval"}: $approvalText", AmberGold)
-                    MpSoftTagChip(campaign.proofType.replace("_", " "), CyberCyan)
+                    MpSoftTagChip(campaign.displayProofTypes(isBn), CyberCyan)
                 }
                 MpMiniProgressBar(progress = campaign.usedRatio)
                 Text(
@@ -150,9 +151,48 @@ internal fun WorkerCampaignDetailView(
                         "Net payout after $commissionPercent% fee: +$leaves Leaves (${formatUsd(campaign.workerNetUsd, 3)})"
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = MpDeepEmerald,
+                    color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,
                     fontWeight = FontWeight.SemiBold,
                 )
+            }
+        }
+
+        if (campaign.taskUrl.isNotBlank()) {
+            Surface(
+                onClick = { openExternalUrl(context, campaign.taskUrl) },
+                shape = RoundedCornerShape(16.dp),
+                color = MpDeepEmerald.copy(alpha = if (dark) 0.25f else 0.10f),
+                border = BorderStroke(1.dp, MpDeepEmerald.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth().testTag("mp_detail_task_link_btn"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(Icons.Filled.OpenInBrowser, contentDescription = null, tint = if (dark) Color(0xFF86EFAC) else MpDeepEmerald)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isBn) "টাস্ক / রেফারেল লিংক" else "Task / Referral Link",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,
+                        )
+                        Text(
+                            text = campaign.taskUrl,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Text(
+                        text = if (isBn) "খুলুন" else "Open",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,
+                    )
+                }
             }
         }
 
@@ -190,18 +230,6 @@ internal fun WorkerCampaignDetailView(
             }
         }
 
-        GlassCard(elevation = 2.dp) {
-            Text(
-                text = if (isBn) {
-                    "• দেশ: ${campaign.displayCountries(true)}\n• ডিভাইস: ${campaign.displayDevices(true)}\n• প্রতি ইউজার সর্বোচ্চ: ${campaign.maxPerUser} বার (বাতিল চেষ্টাও গণনা হবে)\n${if (campaign.minSubmitMinutes > 0) "• সাবমিট অপেক্ষার সময়: শুরু করার পর ${campaign.minSubmitMinutes} মিনিট\n" else ""}• টাস্ক শুরু করলে স্লট লক হবে না; প্রুফ সাবমিট করলে স্লট সংরক্ষিত হবে।\n• একসাথে কেবল ১টি টাস্ক চালু রাখা যাবে।\n• ৪৮ ঘন্টার মধ্যে রিভিউ না হলে অটো অনুমোদিত হবে।\n• বাতিল হলে ২৪ ঘন্টার মধ্যে ${if (campaign.allowRecheck) "১× রিচেক বা " else ""}অ্যাডমিন আপিল করতে পারবেন।"
-                } else {
-                    "• Countries: ${campaign.displayCountries(false)}\n• Devices: ${campaign.displayDevices(false)}\n• Max per user: ${campaign.maxPerUser}x (rejected attempts also count)\n${if (campaign.minSubmitMinutes > 0) "• Min submit wait: ${campaign.minSubmitMinutes} minute(s) after Start\n" else ""}• Starting a task does NOT reserve a slot; slot is taken on submit.\n• Only 1 active started task allowed at a time.\n• Unreviewed proofs auto-approve after 48 hours.\n• On rejection, ${if (campaign.allowRecheck) "1x Recheck or " else ""}Admin Appeal is open for 24 hours."
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
         if (hasOtherActiveTask) {
             Surface(
                 shape = RoundedCornerShape(14.dp),
@@ -226,7 +254,7 @@ internal fun WorkerCampaignDetailView(
                         modifier = Modifier.weight(1f),
                     )
                     TextButton(onClick = onOpenMyTasks, modifier = Modifier.height(48.dp)) {
-                        Text(if (isBn) "দেখুন" else "My Tasks", color = MpDeepEmerald, fontWeight = FontWeight.Bold)
+                        Text(if (isBn) "দেখুন" else "Open", color = MpDeepEmerald, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -248,7 +276,7 @@ internal fun WorkerCampaignDetailView(
                 Spacer(Modifier.width(8.dp))
                 Text(
                     when {
-                        isAlreadyStartedHere -> if (isBn) "আমার টাস্কে যান" else "Open in My Tasks"
+                        isAlreadyStartedHere -> if (isBn) "চালু টাস্ক খুলুন" else "Open Started Task"
                         else -> if (isBn) "টাস্ক শুরু করুন" else "Start Task"
                     },
                     fontWeight = FontWeight.Bold,
@@ -266,41 +294,69 @@ internal fun WorkerCampaignDetailView(
                 Text(if (isBn) "রিপোর্ট" else "Report Task", color = RoseError)
             }
         }
+
+        MpWorkerPolicyCard(isBn = isBn, commissionPercent = commissionPercent)
+        Spacer(Modifier.height(8.dp))
     }
 }
 
 @Composable
-internal fun WorkerSubmitProofView(
+internal fun WorkerTaskPage(
     submission: MarketplaceSubmission,
+    coinsPerUsd: Long,
+    commissionPercent: Int,
     imgbbConfigured: Boolean,
     isBn: Boolean,
     busy: Boolean,
+    bannerMsg: String?,
     errorMsg: String?,
-    onSubmit: (String, List<String>) -> Unit,
-    onCancelTask: () -> Unit = {},
+    onSubmit: (proofText: String, imageUrls: List<String>, videoProofUrl: String) -> Unit,
+    onCancelTask: () -> Unit,
+    onRecheck: () -> Unit,
+    onAppeal: () -> Unit,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
+    val dark = isAppDarkTheme()
     val scope = rememberCoroutineScope()
-    var proofText by remember { mutableStateOf("") }
+
+    var proofText by remember(submission.id) { mutableStateOf(submission.proofText) }
+    var videoProofUrl by remember(submission.id) { mutableStateOf(submission.videoProofUrl) }
     var manualUrl by remember { mutableStateOf("") }
-    val uploadedUrls = remember { mutableStateListOf<String>() }
+    val uploadedUrls = remember(submission.id) { mutableStateListOf<String>() }
     var uploading by remember { mutableStateOf(false) }
     var localErr by remember { mutableStateOf<String?>(null) }
     var nowTickMs by remember { mutableStateOf(System.currentTimeMillis()) }
 
-    LaunchedEffect(submission.id, submission.submitUnlockAtMs) {
+    LaunchedEffect(submission.id, submission.status, submission.submitUnlockAtMs, submission.reviewDeadlineMs, submission.disputeDeadlineMs) {
         nowTickMs = System.currentTimeMillis()
-        while (submission.submitUnlockAtMs > nowTickMs) {
+        while (
+            (submission.status == "RESERVED" && submission.submitUnlockAtMs > nowTickMs) ||
+            ((submission.status == "PENDING" || submission.status == "RECHECK_PENDING") && submission.reviewDeadlineMs > nowTickMs)
+        ) {
             delay(1000L)
             nowTickMs = System.currentTimeMillis()
         }
     }
-    val waitRemaining = submission.submitUnlockAtMs > nowTickMs
+
+    val isReserved = submission.status == "RESERVED"
+    val waitRemaining = isReserved && submission.submitUnlockAtMs > nowTickMs
     val waitLabel = if (waitRemaining) formatCountdownMmSs(submission.submitUnlockAtMs, nowTickMs) else ""
 
-    val needsImage = submission.proofType == "SINGLE_IMAGE" || submission.proofType == "MULTI_IMAGE"
-    val maxImages = if (submission.proofType == "MULTI_IMAGE") 5 else 1
+    val reqTypes = submission.effectiveProofTypes()
+    val needsText = reqTypes.contains("TEXT")
+    val needsMultiImage = reqTypes.contains("MULTI_IMAGE")
+    val needsSingleImage = reqTypes.contains("SINGLE_IMAGE")
+    val needsImage = needsSingleImage || needsMultiImage
+    val needsVideo = reqTypes.contains("VIDEO_LINK")
+    val maxImages = if (needsMultiImage) 5 else 1
+
+    val displayStatus = when {
+        submission.status == "CHARGEBACK_APPROVED" -> "CHARGEBACK_APPROVED"
+        submission.chargebackRequested && submission.chargebackStatus.equals("OPEN", true) -> "CHARGEBACK_OPEN"
+        submission.chargebackRequested && submission.chargebackStatus.equals("REJECTED", true) -> "CHARGEBACK_REJECTED"
+        else -> submission.status
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -316,6 +372,14 @@ internal fun WorkerSubmitProofView(
         }
     }
 
+    val canSubmitProof = submission.isCampaignActive &&
+        !waitRemaining &&
+        !busy &&
+        !uploading &&
+        (!needsText || proofText.trim().length >= 3) &&
+        (!needsImage || uploadedUrls.isNotEmpty()) &&
+        (!needsVideo || videoProofUrl.trim().let { it.startsWith("https://") || it.startsWith("http://") })
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -323,217 +387,466 @@ internal fun WorkerSubmitProofView(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        val campActive = submission.isCampaignActive
-        val campStLabel = marketplaceStatusLabel(submission.campaignStatus, isBn)
-        if (!campActive) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                color = RoseError.copy(alpha = 0.14f),
-                border = BorderStroke(1.dp, RoseError.copy(alpha = 0.45f)),
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = if (isBn) "টাস্ক স্ট্যাটাস: $campStLabel" else "Task Status: $campStLabel",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = RoseError,
-                    )
-                    Text(
-                        text = if (isBn) {
-                            "এই টাস্কটি বর্তমানে চালু নেই। প্রুফ জমা দেওয়া বন্ধ আছে — অনুগ্রহ করে টাস্কটি বাতিল করুন।"
-                        } else {
-                            "This task is no longer active. Submission is disabled — please cancel this task."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = RoseError,
-                    )
-                }
+        bannerMsg?.let { msg ->
+            Surface(shape = RoundedCornerShape(14.dp), color = MpDeepEmerald.copy(alpha = 0.14f), modifier = Modifier.fillMaxWidth()) {
+                Text(msg, modifier = Modifier.padding(12.dp), color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
             }
-        } else if (waitRemaining) {
-            Surface(
-                modifier = Modifier.fillMaxWidth().testTag("mp_submit_wait_timer_banner"),
-                shape = RoundedCornerShape(18.dp),
-                color = AmberGold.copy(alpha = 0.16f),
-                border = BorderStroke(1.dp, AmberGold.copy(alpha = 0.5f)),
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Box(
-                        modifier = Modifier.size(42.dp).clip(CircleShape).background(AmberGold.copy(alpha = 0.24f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Filled.Schedule, contentDescription = null, tint = AmberGold)
-                    }
+        }
+
+        // Status Header Card
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(22.dp),
+            color = if (dark) Color(0xFF1D2824) else Color.White,
+            shadowElevation = 2.dp,
+            border = BorderStroke(1.dp, marketplaceStatusColor(displayStatus).copy(alpha = 0.4f)),
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    MarketplaceLogo(logoUrl = submission.campaignLogoUrl, contentDescription = submission.campaignName, size = 50.dp)
+                    Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(submission.campaignName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(submission.campaignName.ifBlank { "Task" }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(2.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            MpSoftTagChip(marketplaceStatusLabel(displayStatus, isBn), marketplaceStatusColor(displayStatus))
+                            Text(
+                                text = "+${submission.estimatedLeaves(coinsPerUsd)} L",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,
+                            )
+                        }
+                    }
+                }
+                if (submission.description.isNotBlank()) {
+                    Text(submission.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+
+                // Contextual Status Banners
+                when {
+                    isReserved && !submission.isCampaignActive -> {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = RoseError.copy(alpha = 0.14f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = if (isBn) {
+                                    "টাস্ক স্ট্যাটাস: ${marketplaceStatusLabel(submission.campaignStatus, true)} — এখন প্রুফ জমা বন্ধ আছে। অনুগ্রহ করে টাস্কটি বাতিল করুন।"
+                                } else {
+                                    "Task is ${marketplaceStatusLabel(submission.campaignStatus, false)} — submission is disabled. Please cancel this task."
+                                },
+                                modifier = Modifier.padding(10.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = RoseError,
+                            )
+                        }
+                    }
+                    isReserved && waitRemaining -> {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = AmberGold.copy(alpha = 0.16f),
+                            modifier = Modifier.fillMaxWidth().testTag("mp_submit_wait_timer_banner"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(Icons.Filled.Schedule, contentDescription = null, tint = AmberGold)
+                                Text(
+                                    text = if (isBn) "সাবমিট আনলক হতে বাকি: $waitLabel" else "Wait $waitLabel before submitting proof",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (dark) Color(0xFFFDE68A) else Color(0xFF92400E),
+                                )
+                            }
+                        }
+                    }
+                    isReserved -> {
                         Text(
                             text = if (isBn) {
-                                "সাবমিট আনলক হতে বাকি: $waitLabel"
+                                "বাকি সময়: ${formatRemainingMs(submission.reservedUntilMs, nowTickMs)} • সাবমিট করলে স্লট সংরক্ষিত হবে"
                             } else {
-                                "Wait $waitLabel to submit proof"
+                                "Submit within ${formatRemainingMs(submission.reservedUntilMs, nowTickMs)} • Slot is reserved on submit"
                             },
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
                             color = AmberGold,
-                            fontWeight = FontWeight.Bold,
                         )
                     }
-                }
-            }
-        } else {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                color = AmberGold.copy(alpha = 0.14f),
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Box(
-                        modifier = Modifier.size(40.dp).clip(CircleShape).background(AmberGold.copy(alpha = 0.22f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Filled.Schedule, contentDescription = null, tint = AmberGold)
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(submission.campaignName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    (submission.status == "PENDING" || submission.status == "RECHECK_PENDING") && submission.reviewDeadlineMs > nowTickMs -> {
                         Text(
-                            text = if (isBn) "বাকি সময়: ${formatRemainingMs(submission.reservedUntilMs, nowTickMs)}" else "Submit within ${formatRemainingMs(submission.reservedUntilMs, nowTickMs)}",
-                            style = MaterialTheme.typography.labelMedium,
+                            text = if (isBn) {
+                                "রিভিউয়ের অপেক্ষায় • অটো অ্যাপ্রুভাল বাকি: ${formatRemainingMs(submission.reviewDeadlineMs, nowTickMs)}"
+                            } else {
+                                "Awaiting review • Auto-approves in ${formatRemainingMs(submission.reviewDeadlineMs, nowTickMs)}"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
                             color = AmberGold,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    submission.status == "APPEALED" -> {
+                        Text(
+                            text = if (isBn) "অ্যাডমিন রিভিউতে আছে। অ্যাডমিনের সিদ্ধান্ত চূড়ান্ত।" else "Under Admin appeal review. Admin decision is final.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CyberCyan,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    submission.finalizedByAdmin && (submission.status == "APPROVED" || submission.status == "AUTO_APPROVED") -> {
+                        Text(
+                            text = if (isBn) "অ্যাডমিন আপিলে অনুমোদিত — এটি চূড়ান্ত সিদ্ধান্ত।" else "Approved by Admin appeal — final decision.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    submission.status == "CHARGEBACK_APPROVED" -> {
+                        Text(
+                            text = if (isBn) "চার্জব্যাক অনুমোদিত হওয়ায় Leaves সমন্বয় করা হয়েছে।" else "Chargeback was approved by Admin and Leaves were adjusted.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = RoseError,
+                            fontWeight = FontWeight.SemiBold,
                         )
                     }
                 }
             }
         }
 
-        GlassCard(elevation = 4.dp) {
-            SoftTextField(
-                value = proofText,
-                onValueChange = { proofText = it },
-                label = if (isBn) "প্রুফ বিবরণ (ইউজারনেম/নোট)" else "Proof Details (username / note)",
-                placeholder = if (isBn) "আপনার সাইনআপ ইমেইল/ইউজারনেম লিখুন..." else "Enter signup ID, username or completion note...",
-                singleLine = false,
-                testTag = "mp_proof_text_input",
-                modifier = Modifier.fillMaxWidth(),
-            )
-            if (needsImage) {
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = if (isBn) "স্ক্রিনশট প্রুফ (${uploadedUrls.size}/$maxImages)" else "Screenshot Proof (${uploadedUrls.size}/$maxImages)",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                )
-                Spacer(Modifier.height(6.dp))
-                if (!imgbbConfigured) {
-                    Text(
-                        text = if (isBn) "ImgBB আপলোড কী এখনো সার্ভারে সেট করা হয়নি। নিচে ইমেজ লিংক পেস্ট করতে পারেন।" else "ImgBB key is not set on Worker yet. Paste an image URL below or configure IMGBB_API_KEY.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = AmberGold,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                }
-                OutlinedButton(
-                    onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                    enabled = !uploading && uploadedUrls.size < maxImages,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("mp_pick_proof_img_btn"),
+        // Clickable Task / Referral Link
+        if (submission.taskUrl.isNotBlank()) {
+            Surface(
+                onClick = { openExternalUrl(context, submission.taskUrl) },
+                shape = RoundedCornerShape(16.dp),
+                color = MpDeepEmerald.copy(alpha = if (dark) 0.25f else 0.10f),
+                border = BorderStroke(1.dp, MpDeepEmerald.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth().testTag("mp_task_page_link_btn"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    if (uploading) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (isBn) "গ্যালারি থেকে স্ক্রিনশট আপলোড" else "Upload Screenshot from Gallery")
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SoftTextField(
-                        value = manualUrl,
-                        onValueChange = { manualUrl = it },
-                        label = if (isBn) "অথবা ইমেজ URL" else "Or Image URL",
-                        placeholder = "https://...",
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Button(
-                        onClick = {
-                            val clean = manualUrl.trim()
-                            if (clean.startsWith("https://") || clean.startsWith("http://")) {
-                                if (uploadedUrls.size < maxImages) {
-                                    uploadedUrls.add(clean)
-                                    manualUrl = ""
-                                }
-                            } else {
-                                localErr = "Enter a valid https:// image URL"
-                            }
-                        },
-                        enabled = uploadedUrls.size < maxImages,
-                        colors = ButtonDefaults.buttonColors(containerColor = MpDeepEmerald),
-                        modifier = Modifier.height(48.dp),
-                    ) { Text(if (isBn) "যোগ" else "Add") }
-                }
-
-                uploadedUrls.forEachIndexed { idx, imgUrl ->
-                    Spacer(Modifier.height(8.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        AsyncImage(
-                            model = imgUrl,
-                            contentDescription = "Proof ${idx + 1}",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)),
+                    Icon(Icons.Filled.OpenInBrowser, contentDescription = null, tint = if (dark) Color(0xFF86EFAC) else MpDeepEmerald)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isBn) "টাস্ক / রেফারেল লিংক" else "Task / Referral Link",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,
                         )
-                        Text(imgUrl, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-                        IconButton(onClick = { uploadedUrls.removeAt(idx) }) {
-                            Icon(Icons.Filled.Delete, contentDescription = "Remove", tint = RoseError)
+                        Text(
+                            text = submission.taskUrl,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Text(
+                        text = if (isBn) "খুলুন" else "Open",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,
+                    )
+                }
+            }
+        }
+
+        // Instructions & Media
+        if (submission.instructions.isNotBlank() || submission.videoUrl.isNotBlank() || submission.mediaUrls.isNotEmpty()) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = if (dark) Color(0xFF1D2824) else Color.White,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (isBn) "কাজের নির্দেশনা" else "Instructions", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    if (submission.instructions.isNotBlank()) {
+                        Text(submission.instructions, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (submission.videoUrl.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = { openExternalUrl(context, submission.videoUrl) },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                        ) {
+                            Icon(Icons.Filled.PlayCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (isBn) "ভিডিও নির্দেশনা দেখুন" else "Watch Video Guide")
+                        }
+                    }
+                    submission.mediaUrls.forEachIndexed { idx, mUrl ->
+                        OutlinedButton(
+                            onClick = { openExternalUrl(context, mUrl) },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                        ) {
+                            Icon(Icons.Filled.Link, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (isBn) "রেফারেন্স ছবি #${idx + 1}" else "Reference Image #${idx + 1}")
                         }
                     }
                 }
             }
         }
 
-        localErr?.let { Text(it, color = RoseError, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold) }
-        errorMsg?.let { Text(it, color = RoseError, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold) }
+        // Proof Submission Form (RESERVED) OR Submitted Proof Status View
+        if (isReserved) {
+            GlassCard(elevation = 4.dp) {
+                Text(
+                    text = if (isBn) "প্রুফ জমা দিন" else "Submit Your Proof",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.height(8.dp))
+                SoftTextField(
+                    value = proofText,
+                    onValueChange = { proofText = it },
+                    label = if (needsText) {
+                        if (isBn) "প্রুফ বিবরণ (আবশ্যক) *" else "Proof Details (required) *"
+                    } else {
+                        if (isBn) "প্রুফ বিবরণ (ঐচ্ছিক নোট)" else "Proof Note (optional)"
+                    },
+                    placeholder = if (isBn) "আপনার সাইনআপ ইমেইল/ইউজারনেম লিখুন..." else "Enter signup ID, username or completion note...",
+                    singleLine = false,
+                    testTag = "mp_proof_text_input",
+                    modifier = Modifier.fillMaxWidth(),
+                )
 
-        Button(
-            onClick = { onSubmit(proofText.trim(), uploadedUrls.toList()) },
-            enabled = campActive && !waitRemaining && !busy && !uploading && (if (needsImage) uploadedUrls.isNotEmpty() else proofText.trim().length >= 3),
-            colors = ButtonDefaults.buttonColors(containerColor = MpDeepEmerald),
-            shape = CircleShape,
-            modifier = Modifier.fillMaxWidth().height(52.dp).testTag("mp_submit_proof_btn"),
-        ) {
-            if (busy) CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
-            else Text(
-                text = when {
-                    waitRemaining -> if (isBn) "অপেক্ষা করুন ($waitLabel)" else "Wait $waitLabel to Submit"
-                    else -> if (isBn) "প্রুফ জমা দিন" else "Submit Proof"
-                },
-                fontWeight = FontWeight.Bold,
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+                if (needsVideo) {
+                    Spacer(Modifier.height(10.dp))
+                    SoftTextField(
+                        value = videoProofUrl,
+                        onValueChange = { videoProofUrl = it.trim().take(500) },
+                        label = if (isBn) "ভিডিও প্রুফ URL (আবশ্যক) *" else "Video Proof URL (required) *",
+                        placeholder = "https://youtube.com/... or https://drive.google.com/...",
+                        singleLine = true,
+                        testTag = "mp_proof_video_url_input",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                if (needsImage) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = if (isBn) "স্ক্রিনশট প্রুফ (${uploadedUrls.size}/$maxImages) *" else "Screenshot Proof (${uploadedUrls.size}/$maxImages) *",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    if (!imgbbConfigured) {
+                        Text(
+                            text = if (isBn) "ImgBB কী সেট করা নেই। নিচে ইমেজ লিংক পেস্ট করতে পারেন।" else "ImgBB key is not set on Worker yet. Paste an image URL below.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AmberGold,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                    }
+                    OutlinedButton(
+                        onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        enabled = !uploading && uploadedUrls.size < maxImages,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("mp_pick_proof_img_btn"),
+                    ) {
+                        if (uploading) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (isBn) "গ্যালারি থেকে স্ক্রিনশট আপলোড" else "Upload Screenshot from Gallery")
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SoftTextField(
+                            value = manualUrl,
+                            onValueChange = { manualUrl = it },
+                            label = if (isBn) "অথবা ইমেজ URL" else "Or Image URL",
+                            placeholder = "https://...",
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Button(
+                            onClick = {
+                                val clean = manualUrl.trim()
+                                if (clean.startsWith("https://") || clean.startsWith("http://")) {
+                                    if (uploadedUrls.size < maxImages) {
+                                        uploadedUrls.add(clean)
+                                        manualUrl = ""
+                                    }
+                                } else {
+                                    localErr = "Enter a valid https:// image URL"
+                                }
+                            },
+                            enabled = uploadedUrls.size < maxImages,
+                            colors = ButtonDefaults.buttonColors(containerColor = MpDeepEmerald),
+                            modifier = Modifier.height(48.dp),
+                        ) { Text(if (isBn) "যোগ" else "Add") }
+                    }
+
+                    uploadedUrls.forEachIndexed { idx, imgUrl ->
+                        Spacer(Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            AsyncImage(
+                                model = imgUrl,
+                                contentDescription = "Proof ${idx + 1}",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)),
+                            )
+                            Text(imgUrl, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                            IconButton(onClick = { uploadedUrls.removeAt(idx) }) {
+                                Icon(Icons.Filled.Delete, contentDescription = "Remove", tint = RoseError)
+                            }
+                        }
+                    }
+                }
+            }
+
+            localErr?.let { Text(it, color = RoseError, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold) }
+            errorMsg?.let { Text(it, color = RoseError, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold) }
+
+            Button(
+                onClick = { onSubmit(proofText.trim(), uploadedUrls.toList(), videoProofUrl.trim()) },
+                enabled = canSubmitProof,
+                colors = ButtonDefaults.buttonColors(containerColor = MpDeepEmerald),
+                shape = CircleShape,
+                modifier = Modifier.fillMaxWidth().height(52.dp).testTag("mp_submit_proof_btn"),
+            ) {
+                if (busy) CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                else Text(
+                    text = when {
+                        waitRemaining -> if (isBn) "অপেক্ষা করুন ($waitLabel)" else "Wait $waitLabel to Submit"
+                        else -> if (isBn) "প্রুফ জমা দিন" else "Submit Proof"
+                    },
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = onBack, modifier = Modifier.height(48.dp)) {
+                    Text(if (isBn) "ফিরে যান" else "Back", color = MpDeepEmerald)
+                }
+                TextButton(
+                    onClick = onCancelTask,
+                    enabled = !busy,
+                    modifier = Modifier.height(48.dp).testTag("mp_submit_screen_cancel_task_btn"),
+                ) {
+                    Text(if (isBn) "টাস্ক বাতিল করুন" else "Cancel Task", color = RoseError, fontWeight = FontWeight.Bold)
+                }
+            }
+        } else {
+            // Submitted Proof Summary Card
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = if (dark) Color(0xFF1D2824) else Color.White,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (isBn) "আপনার জমা দেওয়া প্রুফ" else "Submitted Proof", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    if (submission.proofText.isNotBlank()) {
+                        Text(submission.proofText, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (submission.videoProofUrl.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = { openExternalUrl(context, submission.videoProofUrl) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                        ) {
+                            Icon(Icons.Filled.PlayCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (isBn) "ভিডিও প্রুফ খুলুন" else "Open Video Proof")
+                        }
+                    }
+                    if (submission.proofImageUrls.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            submission.proofImageUrls.forEachIndexed { idx, imgUrl ->
+                                AsyncImage(
+                                    model = imgUrl,
+                                    contentDescription = "Proof #${idx + 1}",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(80.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { openExternalUrl(context, imgUrl) },
+                                )
+                            }
+                        }
+                    }
+                    if (submission.proofText.isBlank() && submission.videoProofUrl.isBlank() && submission.proofImageUrls.isEmpty()) {
+                        Text(if (isBn) "কোনো প্রুফ পাওয়া যায়নি।" else "No proof details stored.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+
+            if (submission.status == "REJECTED_OPEN") {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = RoseError.copy(alpha = 0.11f),
+                    border = BorderStroke(1.dp, RoseError.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "${if (isBn) "বাতিলের কারণ" else "Reject Reason"}: ${submission.rejectReason.ifBlank { "Invalid" }}${if (submission.rejectNote.isNotBlank()) " — ${submission.rejectNote}" else ""}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = RoseError,
+                        )
+                        Text(
+                            text = if (isBn) "ডিসপিউট সময় বাকি: ${formatRemainingMs(submission.disputeDeadlineMs, nowTickMs)}" else "Dispute window: ${formatRemainingMs(submission.disputeDeadlineMs, nowTickMs)} left",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CyberCyan,
+                        )
+                        if (submission.canRequestRecheck) {
+                            Button(
+                                onClick = onRecheck,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(containerColor = MpDeepEmerald),
+                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("mp_task_page_recheck_btn"),
+                            ) {
+                                Text(if (isBn) "রিচেক অনুরোধ পাঠান (১×)" else "Request Recheck (1x)", fontWeight = FontWeight.Bold)
+                            }
+                            Text(
+                                text = if (isBn) "প্রথমে ১× রিচেক ব্যবহার করুন; আবার বাতিল হলে অ্যাডমিন আপিল খুলবে।" else "Use your 1x Recheck first; Admin Appeal unlocks if rejected again.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            Button(
+                                onClick = onAppeal,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(containerColor = CyberCyan),
+                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("mp_task_page_appeal_btn"),
+                            ) {
+                                Text(if (isBn) "অ্যাডমিন আপিল করুন" else "Appeal to Admin", fontWeight = FontWeight.Bold, color = Color.White)
+                            }
+                        }
+                    }
+                }
+            }
+
+            errorMsg?.let { Text(it, color = RoseError, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold) }
+
             TextButton(onClick = onBack, modifier = Modifier.height(48.dp)) {
                 Text(if (isBn) "ফিরে যান" else "Back", color = MpDeepEmerald)
             }
-            TextButton(
-                onClick = onCancelTask,
-                enabled = !busy,
-                modifier = Modifier.height(48.dp).testTag("mp_submit_screen_cancel_task_btn"),
-            ) {
-                Text(if (isBn) "টাস্ক বাতিল করুন" else "Cancel Task", color = RoseError, fontWeight = FontWeight.Bold)
-            }
         }
+
+        MpWorkerPolicyCard(isBn = isBn, commissionPercent = commissionPercent)
+        Spacer(Modifier.height(8.dp))
     }
 }
 
