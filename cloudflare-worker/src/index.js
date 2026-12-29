@@ -3635,8 +3635,8 @@ export default {
               ? Number(d.workerLeaves)
               : Math.max(1, Math.round(Number(d.workerNetUsd || 0) * gw.coinsPerUsd));
           }
-          // Count ONLY submissions currently eligible for recheck!
-          if (st === "REJECTED_OPEN" && d.allowRecheckOnReject === true && !d.recheckUsed) {
+          // Count submissions sent for recheck and awaiting advertiser action
+          if (st === "RECHECK_PENDING") {
             workerStats.recheckCount++;
           }
           if (st === "APPEALED") workerStats.appealCount++;
@@ -3720,8 +3720,20 @@ export default {
         const enrichedMySubs = sortNewest(visibleMySubs).map((s) => {
           const cData = campDocMap.get(s.campaignId) || {};
           const pt = normalizeProofTypes(s.proofTypes || cData.proofTypes, s.proofType || cData.proofType || "SINGLE_IMAGE");
+          const isChargebackApproved = String(s.status || "") === "CHARGEBACK_APPROVED";
+          const safeSub = isChargebackApproved
+            ? s
+            : {
+                ...s,
+                chargebackRequested: false,
+                chargebackStatus: "",
+                chargebackReason: "",
+                chargebackRequestedAtMs: 0,
+                chargebackDeadlineMs: 0,
+                chargebackDeductedLeaves: 0,
+              };
           return {
-            ...s,
+            ...safeSub,
             campaignStatus: campStatusMap.get(s.campaignId) || String(s.campaignStatus || "ACTIVE"),
             taskUrl: String(s.taskUrl || cData.taskUrl || ""),
             description: String(cData.description || ""),
@@ -3921,12 +3933,85 @@ export default {
         if (src.status !== "CANCELLED" && src.status !== "COMPLETED") {
           return jsonResponse({ error: "Only cancelled or completed campaigns can be relaunched." }, 409);
         }
-        const rewardUsd = usdRound(Number(src.rewardUsd || 0));
-        const totalSlots = Math.floor(Number(src.totalSlots || 0));
+
+        // Allow advertiser to edit fields while relaunching (defaulting to previous campaign values)
+        const name = (body.name !== undefined ? String(body.name) : String(src.name || "")).trim().slice(0, 80);
+        const description = (body.description !== undefined ? String(body.description) : String(src.description || "")).trim().slice(0, 600);
+        const instructions = (body.instructions !== undefined ? String(body.instructions) : String(src.instructions || "")).trim().slice(0, 2000);
+        const taskUrl = body.taskUrl !== undefined
+          ? (body.taskUrl ? safeHttpUrl(body.taskUrl) : "")
+          : String(src.taskUrl || "");
+        const logoUrl = body.logoUrl !== undefined
+          ? (body.logoUrl ? safeHttpUrl(body.logoUrl) : "")
+          : String(src.logoUrl || "");
+        const videoUrl = body.videoUrl !== undefined
+          ? (body.videoUrl ? safeHttpUrl(body.videoUrl) : "")
+          : String(src.videoUrl || "");
+        const mediaUrls = Array.isArray(body.mediaUrls)
+          ? body.mediaUrls.map((u) => safeHttpUrl(u)).filter(Boolean).slice(0, 5)
+          : (Array.isArray(src.mediaUrls) ? src.mediaUrls : []);
+        const rawTags = Array.isArray(body.tags) ? body.tags : (Array.isArray(src.tags) ? src.tags : ["REFERRAL"]);
+        const tags = [...new Set(rawTags.map((t) => String(t).trim().toUpperCase()).filter((t) => MP_ALLOWED_TAGS.has(t)))].slice(0, 5);
+        const finalTags = tags.length > 0 ? tags : ["REFERRAL"];
+
+        const rewardUsd = usdRound(Number(body.rewardUsd !== undefined ? body.rewardUsd : src.rewardUsd));
+        const totalSlots = Math.floor(Number(body.totalSlots !== undefined ? body.totalSlots : src.totalSlots));
         const budgetUsd = usdRound(rewardUsd * totalSlots);
-        if (rewardUsd < MP_MIN_REWARD_USD || totalSlots < 1 || budgetUsd < MP_MIN_BUDGET_USD) {
-          return jsonResponse({ error: "Campaign settings are invalid for relaunch." }, 400);
+        const dailyLimit = Math.max(0, Math.floor(Number(body.dailyLimit !== undefined ? body.dailyLimit : (src.dailyLimit || 0))));
+        const durDays = Math.max(0, Math.min(365, Math.floor(Number(body.durationDays !== undefined ? body.durationDays : (src.durationDays || 0)))));
+
+        const rawCountryMode = String(body.countryMode !== undefined ? body.countryMode : (src.countryMode || "ALL")).toUpperCase();
+        const countryMode = ["ALL", "INCLUDE", "EXCLUDE"].includes(rawCountryMode) ? rawCountryMode : "ALL";
+        const srcCountries = Array.isArray(src.countries) ? src.countries : [];
+        const countries = countryMode === "ALL"
+          ? []
+          : (Array.isArray(body.countries) ? body.countries : srcCountries)
+              .map((c) => String(c || "").trim().toUpperCase())
+              .filter((c) => /^[A-Z]{2}$/.test(c))
+              .slice(0, 40);
+        if (countryMode !== "ALL" && countries.length === 0) {
+          return jsonResponse({ error: "Select at least one country or choose All Countries." }, 400);
         }
+        const uniqueCountries = [...new Set(countries)];
+        const allowedCountries = countryMode === "ALL"
+          ? "ALL"
+          : (countryMode === "INCLUDE" ? `ONLY: ${uniqueCountries.join(", ")}` : `EXCEPT: ${uniqueCountries.join(", ")}`);
+
+        const allowedDeviceSet = new Set(["ANDROID", "IOS", "DESKTOP"]);
+        const srcDevices = Array.isArray(src.devices) ? src.devices : ["ALL"];
+        const rawDevices = [...new Set(
+          (Array.isArray(body.devices) ? body.devices : srcDevices)
+            .map((d) => String(d || "").trim().toUpperCase())
+            .filter((d) => allowedDeviceSet.has(d))
+        )];
+        const devices = rawDevices.length > 0 && rawDevices.length < 3 ? rawDevices : ["ALL"];
+        const allowedDevices = devices.includes("ALL") ? "ALL" : devices.join(", ");
+
+        const maxPerUserRaw = Number(body.maxPerUser !== undefined ? body.maxPerUser : effectiveMaxPerUser(src));
+        const maxPerUser = Number.isFinite(maxPerUserRaw) && maxPerUserRaw >= 1
+          ? Math.min(1000, Math.floor(maxPerUserRaw))
+          : 1;
+        const minSubmitMinutesRaw = Number(body.minSubmitMinutes !== undefined ? body.minSubmitMinutes : effectiveMinSubmitMinutes(src));
+        const minSubmitMinutes = Number.isFinite(minSubmitMinutesRaw) && minSubmitMinutesRaw > 0
+          ? Math.min(120, Math.floor(minSubmitMinutesRaw))
+          : 0;
+        const pt = normalizeProofTypes(
+          body.proofTypes !== undefined ? body.proofTypes : src.proofTypes,
+          body.proofType !== undefined ? body.proofType : (src.proofType || "SINGLE_IMAGE")
+        );
+
+        if (name.length < 3) return jsonResponse({ error: "Task name must be at least 3 characters." }, 400);
+        if (instructions.length < 5) return jsonResponse({ error: "Task instructions are required." }, 400);
+        if (!Number.isFinite(rewardUsd) || rewardUsd < MP_MIN_REWARD_USD) {
+          return jsonResponse({ error: `Minimum reward per task is $${MP_MIN_REWARD_USD.toFixed(2)}.` }, 400);
+        }
+        if (!Number.isFinite(totalSlots) || totalSlots < 1 || totalSlots > 100000) {
+          return jsonResponse({ error: "Total slots must be at least 1." }, 400);
+        }
+        if (budgetUsd < MP_MIN_BUDGET_USD) {
+          return jsonResponse({ error: `Minimum task budget is $${MP_MIN_BUDGET_USD.toFixed(2)} USD.` }, 400);
+        }
+
         const wDoc = await fsGet(cfg, accessToken, `advertiserWallets/${auth.uid}`);
         const w = wDoc?.data || defaultAdvWallet(auth.uid);
         if (Number(w.availableUsd || 0) + 0.00001 < budgetUsd) {
@@ -3937,8 +4022,8 @@ export default {
         const newCid = `cmp_${auth.uid.slice(0, 6)}_${nowMs}`;
         const nextAvail = usdRound(Math.max(0, Number(w.availableUsd || 0) - budgetUsd));
         const nextRes = usdRound(Number(w.reservedUsd || 0) + budgetUsd);
-        const pt = normalizeProofTypes(src.proofTypes, src.proofType || "SINGLE_IMAGE");
-        const durDays = Math.max(0, Math.min(365, Math.floor(Number(src.durationDays || 0))));
+        const commissionUsd = usdRound(rewardUsd * MP_COMMISSION_RATE);
+        const workerNetUsd = usdRound(rewardUsd - commissionUsd);
         await fsCommit(cfg, accessToken, [
           fsSetWrite(cfg, `advertiserWallets/${auth.uid}`, {
             ...w,
@@ -3949,17 +4034,17 @@ export default {
           }),
           fsSetWrite(cfg, `marketplaceCampaigns/${newCid}`, {
             advertiserId: auth.uid,
-            name: String(src.name || ""),
-            description: String(src.description || ""),
-            instructions: String(src.instructions || ""),
-            taskUrl: String(src.taskUrl || ""),
-            logoUrl: String(src.logoUrl || ""),
-            videoUrl: String(src.videoUrl || ""),
-            mediaUrls: Array.isArray(src.mediaUrls) ? src.mediaUrls : [],
-            tags: Array.isArray(src.tags) && src.tags.length > 0 ? src.tags : ["REFERRAL"],
+            name,
+            description,
+            instructions,
+            taskUrl,
+            logoUrl,
+            videoUrl,
+            mediaUrls,
+            tags: finalTags,
             rewardUsd,
-            commissionUsd: usdRound(src.commissionUsd || rewardUsd * MP_COMMISSION_RATE),
-            workerNetUsd: usdRound(src.workerNetUsd || rewardUsd * (1 - MP_COMMISSION_RATE)),
+            commissionUsd,
+            workerNetUsd,
             totalSlots,
             usedSlots: 0,
             activeReservations: 0,
@@ -3968,17 +4053,17 @@ export default {
             finalRejectedCount: 0,
             avgApprovalSec: 0,
             budgetUsd,
-            dailyLimit: Math.max(0, Math.floor(Number(src.dailyLimit || 0))),
+            dailyLimit,
             todayDate: todayUtcIso(now),
             todayCount: 0,
-            countryMode: String(src.countryMode || "ALL"),
-            countries: Array.isArray(src.countries) ? src.countries : [],
-            allowedCountries: String(src.allowedCountries || "ALL"),
-            devices: Array.isArray(src.devices) ? src.devices : ["ALL"],
-            allowedDevices: String(src.allowedDevices || "ALL"),
-            maxPerUser: effectiveMaxPerUser(src),
-            minSubmitMinutes: effectiveMinSubmitMinutes(src),
-            allowRepeat: effectiveMaxPerUser(src) > 1,
+            countryMode,
+            countries: uniqueCountries,
+            allowedCountries,
+            devices,
+            allowedDevices,
+            maxPerUser,
+            minSubmitMinutes,
+            allowRepeat: maxPerUser > 1,
             allowRecheck: false,
             proofType: pt.proofType,
             proofTypes: pt.proofTypes,
@@ -3991,7 +4076,7 @@ export default {
           }),
           ledgerWrite(cfg, auth.uid, "CAMPAIGN_LOCK", -budgetUsd, {
             campaignId: newCid,
-            note: `Relaunched "${src.name || "task"}" (${totalSlots} slots)`,
+            note: `Relaunched "${name || "task"}" (${totalSlots} slots)`,
             balanceAfterUsd: nextAvail,
           }, now),
         ]);
@@ -4717,7 +4802,7 @@ export default {
           if (st === "PAID" || st === "COMPLETED" || st === "CREDITED" || st === "VERIFIED") {
             depositCounts.paidCount++;
             depositCounts.paidUsd = usdRound(depositCounts.paidUsd + amt);
-            const gw = String(d.gateway || d.method || "").toUpperCase();
+            const gw = String(d.provider || d.gateway || d.method || "").toUpperCase();
             if (gw.includes("BINANCE")) depositCounts.binanceUsd = usdRound(depositCounts.binanceUsd + amt);
             else depositCounts.epsUsd = usdRound(depositCounts.epsUsd + amt);
             const dk = String(d.paidAt || d.createdAt || "").slice(0, 10);
@@ -4798,7 +4883,11 @@ export default {
           };
         }).sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
 
-        const sortedDeposits = deposits.map((dep) => ({ id: dep.id, ...(dep.data || {}) }))
+        const sortedDeposits = deposits.map((dep) => {
+          const dd = dep.data || {};
+          const resolvedGw = String(dd.provider || dd.gateway || dd.method || "EPS").toUpperCase();
+          return { id: dep.id, ...dd, provider: resolvedGw, gateway: resolvedGw };
+        })
           .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")))
           .slice(0, 80);
 
@@ -4983,6 +5072,9 @@ export default {
             fsUpdateWrite(cfg, sDoc.path, {
               status: "CHARGEBACK_APPROVED",
               slotReserved: false,
+              lockedFinal: true,
+              finalizedByAdmin: true,
+              chargebackDeadlineMs: 0,
               chargebackStatus: "APPROVED",
               chargebackDeductedLeaves: deductLeaves,
               referralPending: false,
@@ -5081,6 +5173,9 @@ export default {
               updatedAt: now,
             }, dDoc.updateTime),
             fsUpdateWrite(cfg, sDoc.path, {
+              lockedFinal: true,
+              finalizedByAdmin: true,
+              chargebackDeadlineMs: 0,
               chargebackStatus: "REJECTED",
               referralPending: false,
               referralPaid: s.referralPending ? true : Boolean(s.referralPaid),

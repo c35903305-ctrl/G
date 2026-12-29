@@ -146,9 +146,9 @@ internal fun WorkerCampaignDetailView(
                 MpMiniProgressBar(progress = campaign.usedRatio)
                 Text(
                     text = if (isBn) {
-                        "কমিশন ($commissionPercent%) বাদে পাবেন: +$leaves Leaves (${formatUsd(campaign.workerNetUsd, 3)})"
+                        "আপনি পুরো রিওয়ার্ড পাবেন: +$leaves Leaves (${formatUsd(campaign.workerNetUsd, 3)})"
                     } else {
-                        "Net payout after $commissionPercent% fee: +$leaves Leaves (${formatUsd(campaign.workerNetUsd, 3)})"
+                        "Full reward you earn: +$leaves Leaves (${formatUsd(campaign.workerNetUsd, 3)})"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,
@@ -351,11 +351,10 @@ internal fun WorkerTaskPage(
     val needsVideo = reqTypes.contains("VIDEO_LINK")
     val maxImages = if (needsMultiImage) 5 else 1
 
-    val displayStatus = when {
-        submission.status == "CHARGEBACK_APPROVED" -> "CHARGEBACK_APPROVED"
-        submission.chargebackRequested && submission.chargebackStatus.equals("OPEN", true) -> "CHARGEBACK_OPEN"
-        submission.chargebackRequested && submission.chargebackStatus.equals("REJECTED", true) -> "CHARGEBACK_REJECTED"
-        else -> submission.status
+    val displayStatus = if (submission.status == "CHARGEBACK_APPROVED") {
+        "CHARGEBACK_APPROVED"
+    } else {
+        submission.status
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->

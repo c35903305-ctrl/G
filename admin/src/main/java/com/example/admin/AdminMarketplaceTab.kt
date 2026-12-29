@@ -420,8 +420,8 @@ private fun DisputesSection(
                                             AdminModalAction.ResolveDispute(
                                                 dispute = dsp,
                                                 resolutionAction = "APPROVE_CHARGEBACK",
-                                                title = "Approve Chargeback",
-                                                confirmLabel = "Refund Advertiser",
+                                                title = "Approve Chargeback (Final • Frees 1 Slot)",
+                                                confirmLabel = "Approve & Free Slot",
                                                 isDestructive = true,
                                             )
                                         )
@@ -439,7 +439,7 @@ private fun DisputesSection(
                                             AdminModalAction.ResolveDispute(
                                                 dispute = dsp,
                                                 resolutionAction = "REJECT_CHARGEBACK",
-                                                title = "Decline Chargeback",
+                                                title = "Decline Chargeback (Final)",
                                                 confirmLabel = "Decline CB",
                                                 isDestructive = false,
                                             )

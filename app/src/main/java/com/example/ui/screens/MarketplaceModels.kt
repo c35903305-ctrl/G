@@ -1152,11 +1152,11 @@ fun MpWorkerPolicyCard(isBn: Boolean, commissionPercent: Int = 10) {
                     "একসাথে কেবল ১টি টাস্ক চালু রাখা যাবে। নতুন টাস্ক নিতে আগে আগেরটি সাবমিট বা বাতিল করুন।",
                     "ক্যাম্পেইন Pause বা Cancel হয়ে গেলে সাবমিটের আগেই সেটি বাতিল করে দিন।",
                     "ভুয়া, এডিট করা বা ডুপ্লিকেট প্রুফ দিলে কাজ বাতিল ও Leaves কর্তন হতে পারে।",
-                    "প্রতিটি টাস্কের রিওয়ার্ড থেকে $commissionPercent% প্ল্যাটফর্ম ফি বাদে নিট Leaves দেওয়া হয়।",
+                    "সর্বোচ্চ রিওয়ার্ড গ্যারান্টি — টাস্কে দেখানো পুরো Leaves আপনিই সরাসরি পাবেন, কোনো লুকানো কর্তন নেই।",
                     "সাবমিট করার ৪৮ ঘন্টার মধ্যে রিভিউ না হলে স্বয়ংক্রিয়ভাবে অনুমোদিত হবে।",
                     "রিজেক্ট হলে ২৪ ঘন্টার মধ্যে রিচেক (অ্যাডভার্টাইজার অনুমতি দিলে) অথবা অ্যাডমিন আপিল করা যাবে।",
-                    "অ্যাডমিনের আপিল সিদ্ধান্ত চূড়ান্ত; অনুমোদনের ২৪ ঘন্টার মধ্যে অ্যাডভার্টাইজার চার্জব্যাক চাইতে পারে।",
-                    "রেফারেল বোনাস কেবল ২৪ ঘন্টার চার্জব্যাক উইন্ডো শেষ হলেই (অথবা অ্যাডমিন চূড়ান্ত সিদ্ধান্তের পর) যুক্ত হবে।",
+                    "অ্যাডমিনের আপিল সিদ্ধান্ত চূড়ান্ত হিসেবে গণ্য হবে।",
+                    "রেফারেল বোনাস ২৪ ঘন্টার চূড়ান্ত রিভিউ সময় শেষ হলেই (অথবা অ্যাডমিন চূড়ান্ত সিদ্ধান্তের পর) যুক্ত হবে।",
                     "বাতিল বা চার্জব্যাক অনুমোদিত কাজ আপনার সর্বোচ্চ চেষ্টার সীমার মধ্যে গণনা হবে।",
                 )
             } else {
@@ -1165,12 +1165,12 @@ fun MpWorkerPolicyCard(isBn: Boolean, commissionPercent: Int = 10) {
                     "Only 1 started task is allowed at a time. Submit or cancel it before starting another.",
                     "If a campaign is paused or cancelled before you submit, please cancel the started task.",
                     "Fake, edited, or duplicate proofs may result in rejection or Leaves reversal.",
-                    "You receive net Leaves after the $commissionPercent% platform fee.",
+                    "Maximum reward guaranteed — you receive the full displayed Leaves directly with zero hidden deductions.",
                     "Unreviewed submissions auto-approve after 48 hours.",
                     "If rejected, you have 24 hours to request 1x Recheck (if enabled by Advertiser) or Appeal to Admin.",
-                    "Admin appeal decisions are final. Normal approvals have a 24-hour chargeback review window.",
-                    "Referral bonuses are credited only after the 24-hour chargeback window clears (or after final Admin approval).",
-                    "Rejected or chargeback-approved attempts still count toward the per-user task limit.",
+                    "Admin appeal decisions are final.",
+                    "Referral bonuses are credited once the 24-hour final review window clears (or after final Admin approval).",
+                    "Rejected or finalized reversed attempts still count toward the per-user task limit.",
                 )
             }
             lines.forEach { line ->

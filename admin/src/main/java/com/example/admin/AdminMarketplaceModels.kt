@@ -257,7 +257,7 @@ fun parseAdminMarketplaceOverview(json: JSONObject): AdminMarketplaceState {
             depList += AdminDepositItem(
                 id = o.optString("id"),
                 userId = o.optString("userId"),
-                gateway = o.optString("gateway", o.optString("method", "EPS")).uppercase(),
+                gateway = o.optString("provider").ifBlank { o.optString("gateway") }.ifBlank { o.optString("method", "EPS") }.uppercase(),
                 status = o.optString("status", "PENDING").uppercase(),
                 usdAmount = o.optDouble("usdAmount", o.optDouble("amountUsd", 0.0)),
                 bdtAmount = o.optDouble("bdtAmount", o.optDouble("amountBdt", 0.0)),

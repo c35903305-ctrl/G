@@ -193,7 +193,7 @@ fun MarketplaceWorkerScreen(
         WorkerSubFilter.PENDING_LEAVES -> mySubs.filter {
             it.status == "PENDING" || it.status == "RECHECK_PENDING" || it.status == "APPEALED"
         }
-        WorkerSubFilter.RECHECK -> mySubs.filter { it.canRequestRecheck }
+        WorkerSubFilter.RECHECK -> mySubs.filter { it.status == "RECHECK_PENDING" }
         WorkerSubFilter.APPEALED -> mySubs.filter { it.status == "APPEALED" }
         WorkerSubFilter.FINAL_REJECTED -> mySubs.filter {
             it.status == "FINAL_REJECTED" || it.status == "REJECTED_OPEN" || it.status == "CHARGEBACK_APPROVED"
@@ -707,8 +707,6 @@ fun MarketplaceWorkerScreen(
                         )
                     }
                 }
-                Spacer(Modifier.height(4.dp))
-                MpWorkerPolicyCard(isBn = isBn, commissionPercent = gw.commissionPercent)
             } else {
                 // Earned Leaves Summary Banner
                 Surface(
@@ -786,7 +784,7 @@ fun MarketplaceWorkerScreen(
                     )
                     MpTintedKpiCard(
                         icon = Icons.Filled.Sync,
-                        label = if (isBn) "রিচেক বাকি" else "Recheck Left",
+                        label = if (isBn) "রিচেক পেন্ডিং" else "Recheck Pending",
                         value = stats.recheckCount.toString().padStart(2, '0'),
                         tint = CyberCyan,
                         selected = subFilter == WorkerSubFilter.RECHECK,
@@ -832,7 +830,7 @@ fun MarketplaceWorkerScreen(
                                 WorkerSubFilter.APPROVED -> if (isBn) "অনুমোদিত টাস্ক" else "Approved Tasks"
                                 WorkerSubFilter.PENDING -> if (isBn) "পেন্ডিং টাস্ক" else "Pending Tasks"
                                 WorkerSubFilter.PENDING_LEAVES -> if (isBn) "পেন্ডিং আয় টাস্ক" else "Pending Earnings Tasks"
-                                WorkerSubFilter.RECHECK -> if (isBn) "রিচেক বাকি টাস্ক" else "Recheck Left"
+                                WorkerSubFilter.RECHECK -> if (isBn) "রিচেক পেন্ডিং টাস্ক" else "Recheck Pending"
                                 WorkerSubFilter.APPEALED -> if (isBn) "আপিল টাস্ক" else "Appealed Tasks"
                                 WorkerSubFilter.FINAL_REJECTED -> if (isBn) "বাতিল টাস্ক" else "Rejected Tasks"
                             },
@@ -897,8 +895,6 @@ fun MarketplaceWorkerScreen(
                         )
                     }
                 }
-                Spacer(Modifier.height(4.dp))
-                MpWorkerPolicyCard(isBn = isBn, commissionPercent = gw.commissionPercent)
             }
             Spacer(Modifier.height(18.dp))
         }
@@ -1081,11 +1077,10 @@ private fun WorkerSubmissionCard(
     onAppeal: () -> Unit,
 ) {
     val dark = isAppDarkTheme()
-    val displayStatus = when {
-        sub.status == "CHARGEBACK_APPROVED" -> "CHARGEBACK_APPROVED"
-        sub.chargebackRequested && sub.chargebackStatus.equals("OPEN", true) -> "CHARGEBACK_OPEN"
-        sub.chargebackRequested && sub.chargebackStatus.equals("REJECTED", true) -> "CHARGEBACK_REJECTED"
-        else -> sub.status
+    val displayStatus = if (sub.status == "CHARGEBACK_APPROVED") {
+        "CHARGEBACK_APPROVED"
+    } else {
+        sub.status
     }
     val stColor = marketplaceStatusColor(displayStatus)
     val relTime = formatRelativeIsoTime(sub.createdAt, sub.submittedAtMs)
@@ -1107,10 +1102,6 @@ private fun WorkerSubmissionCard(
                     Text(sub.campaignName.ifBlank { "Task" }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (relTime.isNotBlank()) {
                         Text(relTime, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    if (sub.chargebackRequested) {
-                        Spacer(Modifier.height(2.dp))
-                        MpSoftTagChip(if (isBn) "চার্জব্যাক ওপেন" else "Chargeback Open", AmberGold)
                     }
                 }
                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {

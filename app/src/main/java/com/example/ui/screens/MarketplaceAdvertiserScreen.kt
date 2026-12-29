@@ -145,9 +145,14 @@ fun MarketplaceAdvertiserScreen(
     val totalPendingReviews = allAdvSubs.count { it.status == "PENDING" || it.status == "RECHECK_PENDING" }
     val nowMs = System.currentTimeMillis()
 
-    BackHandler(enabled = selectedCampaign != null) {
-        selectedCampaignId = null
-        reviewSubTab = 0
+    BackHandler(enabled = selectedCampaign != null || relaunchTarget != null) {
+        if (selectedCampaign != null) {
+            selectedCampaignId = null
+            reviewSubTab = 0
+        } else {
+            relaunchTarget = null
+            activeTab = 0
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -220,7 +225,10 @@ fun MarketplaceAdvertiserScreen(
                         if (isBn) "পোস্ট করুন" else "Create",
                     ),
                     selectedIndex = activeTab,
-                    onSelect = { activeTab = it },
+                    onSelect = { idx ->
+                        if (idx == 0) relaunchTarget = null
+                        activeTab = idx
+                    },
                     testTagPrefix = "adv_tab",
                 )
             }
@@ -577,7 +585,10 @@ fun MarketplaceAdvertiserScreen(
                                     }
                                 },
                                 onCancel = { cancelTarget = camp },
-                                onRelaunch = { relaunchTarget = camp },
+                                onRelaunch = {
+                                    relaunchTarget = camp
+                                    activeTab = 1
+                                },
                             )
                         }
                     }
@@ -588,8 +599,15 @@ fun MarketplaceAdvertiserScreen(
                         availableUsd = wallet.availableUsd,
                         gateways = gw,
                         isBn = isBn,
+                        initialCampaign = relaunchTarget,
+                        relaunchCampaignId = relaunchTarget?.id,
+                        onCancelRelaunch = {
+                            relaunchTarget = null
+                            activeTab = 0
+                        },
                         onCreated = { msg ->
                             banner = msg
+                            relaunchTarget = null
                             activeTab = 0
                             load()
                         },
@@ -691,47 +709,6 @@ fun MarketplaceAdvertiserScreen(
                 ) { Text(if (isBn) "বাতিল নিশ্চিত" else "Confirm Cancel") }
             },
             dismissButton = { TextButton(onClick = { cancelTarget = null }) { Text(if (isBn) "না" else "Keep") } },
-        )
-    }
-
-    relaunchTarget?.let { camp ->
-        val reqBudget = camp.totalSlots * camp.rewardUsd
-        val hasFunds = wallet.availableUsd + 0.00001 >= reqBudget
-        AlertDialog(
-            onDismissRequest = { relaunchTarget = null },
-            title = { Text(if (isBn) "টাস্ক পুনরায় চালু করবেন?" else "Relaunch Task?") },
-            text = {
-                Text(
-                    if (isBn) {
-                        "\"${camp.name}\" এর সকল তথ্য দিয়ে একটি নতুন সক্রিয় টাস্ক তৈরি হবে।\nপ্রয়োজনীয় বাজেট: ${formatUsd(reqBudget, 2)} (আপনার ব্যালেন্স: ${formatUsd(wallet.availableUsd, 2)})"
-                    } else {
-                        "Creates a fresh active copy of \"${camp.name}\" with the exact same settings.\nEscrow required: ${formatUsd(reqBudget, 2)} (Available: ${formatUsd(wallet.availableUsd, 2)})"
-                    }
-                )
-            },
-            confirmButton = {
-                Button(
-                    enabled = !busy && hasFunds,
-                    colors = ButtonDefaults.buttonColors(containerColor = MpDeepEmerald),
-                    onClick = {
-                        busy = true
-                        errorMsg = null
-                        scope.launch {
-                            BackendApiClient.post(
-                                "/api/marketplace/campaign/relaunch",
-                                JSONObject().put("campaignId", camp.id),
-                            ).onSuccess {
-                                banner = if (isBn) "টাস্ক সফলভাবে পুনরায় চালু হয়েছে!" else "Task relaunched successfully!"
-                                relaunchTarget = null
-                                load()
-                            }.onFailure { errorMsg = it.message ?: "Relaunch failed" }
-                            busy = false
-                        }
-                    },
-                    modifier = Modifier.testTag("adv_relaunch_confirm_btn"),
-                ) { Text(if (isBn) "পুনরায় চালু করুন" else "Relaunch") }
-            },
-            dismissButton = { TextButton(onClick = { relaunchTarget = null }) { Text(if (isBn) "বাতিল" else "Cancel") } },
         )
     }
 

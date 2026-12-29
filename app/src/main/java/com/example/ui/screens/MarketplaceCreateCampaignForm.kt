@@ -81,40 +81,85 @@ fun MarketplaceCreateCampaignForm(
     availableUsd: Double,
     gateways: MarketplaceGateways,
     isBn: Boolean,
+    initialCampaign: MarketplaceCampaign? = null,
+    relaunchCampaignId: String? = null,
+    onCancelRelaunch: (() -> Unit)? = null,
     onCreated: (String) -> Unit,
     onOpenWallet: () -> Unit,
 ) {
+    val isRelaunch = !relaunchCampaignId.isNullOrBlank()
     val dark = isAppDarkTheme()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var step by remember { mutableIntStateOf(1) } // 1 = Info, 2 = Reward & Targeting, 3 = Proof & Launch
+    var step by remember(relaunchCampaignId) { mutableIntStateOf(1) } // 1 = Info, 2 = Reward & Targeting, 3 = Proof & Launch
 
     // Step 1: Info
-    var name by remember { mutableStateOf("") }
-    var taskUrl by remember { mutableStateOf("") }
-    var description by remember { mutableStateOf("") }
-    var instructions by remember { mutableStateOf("") }
-    var logoUrl by remember { mutableStateOf("") }
-    var videoUrl by remember { mutableStateOf("") }
-    var showLogoField by remember { mutableStateOf(false) }
-    val selectedTags = remember { mutableStateListOf("REFERRAL") }
+    var name by remember(relaunchCampaignId) { mutableStateOf(initialCampaign?.name.orEmpty()) }
+    var taskUrl by remember(relaunchCampaignId) { mutableStateOf(initialCampaign?.taskUrl.orEmpty()) }
+    var description by remember(relaunchCampaignId) { mutableStateOf(initialCampaign?.description.orEmpty()) }
+    var instructions by remember(relaunchCampaignId) { mutableStateOf(initialCampaign?.instructions.orEmpty()) }
+    var logoUrl by remember(relaunchCampaignId) { mutableStateOf(initialCampaign?.logoUrl.orEmpty()) }
+    var videoUrl by remember(relaunchCampaignId) { mutableStateOf(initialCampaign?.videoUrl.orEmpty()) }
+    var showLogoField by remember(relaunchCampaignId) { mutableStateOf(!initialCampaign?.logoUrl.isNullOrBlank()) }
+    val selectedTags = remember(relaunchCampaignId) {
+        mutableStateListOf<String>().apply {
+            val initTags = initialCampaign?.tags?.filter { it.isNotBlank() }.orEmpty()
+            addAll(if (initTags.isNotEmpty()) initTags else listOf("REFERRAL"))
+        }
+    }
 
     // Step 2: Reward & Structured Targeting (NO raw text inputs!)
-    var rewardText by remember { mutableStateOf("0.02") }
-    var slotsText by remember { mutableStateOf("10") }
-    var countryMode by remember { mutableStateOf("ALL") } // ALL | INCLUDE | EXCLUDE
-    val selectedCountries = remember { mutableStateListOf<String>() }
-    var showCountryPicker by remember { mutableStateOf(false) }
-    val selectedDevices = remember { mutableStateListOf("ALL") } // ["ALL"] or subset of ANDROID/IOS/DESKTOP
-    var dailyLimitText by remember { mutableStateOf("0") }
-    var durationDaysText by remember { mutableStateOf("30") }
+    var rewardText by remember(relaunchCampaignId) {
+        mutableStateOf(
+            if (initialCampaign != null && initialCampaign.rewardUsd > 0.0) {
+                initialCampaign.rewardUsd.toString()
+            } else "0.02"
+        )
+    }
+    var slotsText by remember(relaunchCampaignId) {
+        mutableStateOf(
+            if (initialCampaign != null && initialCampaign.totalSlots > 0) {
+                initialCampaign.totalSlots.toString()
+            } else "10"
+        )
+    }
+    var countryMode by remember(relaunchCampaignId) {
+        mutableStateOf(initialCampaign?.countryMode?.ifBlank { "ALL" } ?: "ALL")
+    } // ALL | INCLUDE | EXCLUDE
+    val selectedCountries = remember(relaunchCampaignId) {
+        mutableStateListOf<String>().apply {
+            addAll(initialCampaign?.countries.orEmpty())
+        }
+    }
+    var showCountryPicker by remember(relaunchCampaignId) { mutableStateOf(false) }
+    val selectedDevices = remember(relaunchCampaignId) {
+        mutableStateListOf<String>().apply {
+            val initDevs = initialCampaign?.devices?.filter { it.isNotBlank() }.orEmpty()
+            addAll(if (initDevs.isNotEmpty()) initDevs else listOf("ALL"))
+        }
+    } // ["ALL"] or subset of ANDROID/IOS/DESKTOP
+    var dailyLimitText by remember(relaunchCampaignId) { mutableStateOf((initialCampaign?.dailyLimit ?: 0).toString()) }
+    var durationDaysText by remember(relaunchCampaignId) {
+        mutableStateOf((initialCampaign?.durationDays ?: 30).let { if (it >= 0) it.toString() else "30" })
+    }
 
     // Step 3: Proof, Limits & Launch
-    val selectedProofTypes = remember { mutableStateListOf("SINGLE_IMAGE") }
-    var mediaUrlsRaw by remember { mutableStateOf("") }
-    var maxPerUserText by remember { mutableStateOf("1") }
-    var minSubmitMinutesText by remember { mutableStateOf("0") }
+    val selectedProofTypes = remember(relaunchCampaignId) {
+        mutableStateListOf<String>().apply {
+            val initTypes = initialCampaign?.effectiveProofTypes().orEmpty()
+            addAll(if (initTypes.isNotEmpty()) initTypes else listOf("SINGLE_IMAGE"))
+        }
+    }
+    var mediaUrlsRaw by remember(relaunchCampaignId) {
+        mutableStateOf(initialCampaign?.mediaUrls?.joinToString("\n").orEmpty())
+    }
+    var maxPerUserText by remember(relaunchCampaignId) {
+        mutableStateOf((initialCampaign?.maxPerUser ?: 1).coerceAtLeast(1).toString())
+    }
+    var minSubmitMinutesText by remember(relaunchCampaignId) {
+        mutableStateOf((initialCampaign?.minSubmitMinutes ?: 0).coerceAtLeast(0).toString())
+    }
 
     var uploadingLogo by remember { mutableStateOf(false) }
     var submitting by remember { mutableStateOf(false) }
@@ -153,17 +198,36 @@ fun MarketplaceCreateCampaignForm(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    if (isBn) "নতুন টাস্ক পোস্ট করুন" else "Post a Task",
+                    text = when {
+                        isRelaunch && isBn -> "এডিট ও পুনরায় চালু করুন"
+                        isRelaunch -> "Edit & Relaunch Task"
+                        isBn -> "নতুন টাস্ক পোস্ট করুন"
+                        else -> "Post a Task"
+                    },
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    if (isBn) "রেফারেল, সোশ্যাল বা যেকোনো টাস্ক তৈরি করুন" else "Create a referral, social, or custom task",
+                    text = when {
+                        isRelaunch && isBn -> "তথ্য পরিবর্তন করে নতুন সক্রিয় টাস্ক হিসেবে চালু করুন"
+                        isRelaunch -> "Edit any setting before launching a fresh active copy"
+                        isBn -> "রেফারেল, সোশ্যাল বা যেকোনো টাস্ক তৈরি করুন"
+                        else -> "Create a referral, social, or custom task"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            MpSoftTagChip(if (isBn) "নতুন" else "New", MpDeepEmerald)
+            if (isRelaunch && onCancelRelaunch != null) {
+                TextButton(
+                    onClick = onCancelRelaunch,
+                    modifier = Modifier.testTag("adv_relaunch_edit_cancel_btn"),
+                ) {
+                    Text(if (isBn) "বাতিল" else "Cancel", color = RoseError, fontWeight = FontWeight.SemiBold)
+                }
+            } else {
+                MpSoftTagChip(if (isBn) "নতুন" else "New", MpDeepEmerald)
+            }
         }
 
         // Horizontal 1 --- 2 --- 3 Stepper
@@ -707,34 +771,44 @@ fun MarketplaceCreateCampaignForm(
                                     selectedProofTypes.contains("VIDEO_LINK") -> "VIDEO_LINK"
                                     else -> "TEXT"
                                 }
+                                val endpoint = if (isRelaunch) "/api/marketplace/campaign/relaunch" else "/api/marketplace/campaign/create"
+                                val payload = JSONObject()
+                                    .put("name", name.trim())
+                                    .put("taskUrl", taskUrl.trim())
+                                    .put("description", description.trim())
+                                    .put("instructions", instructions.trim())
+                                    .put("logoUrl", logoUrl.trim())
+                                    .put("videoUrl", videoUrl.trim())
+                                    .put("mediaUrls", JSONArray(mediaList))
+                                    .put("tags", JSONArray(selectedTags.toList()))
+                                    .put("rewardUsd", rewardUsd)
+                                    .put("totalSlots", totalSlots)
+                                    .put("dailyLimit", dailyLimitText.trim().toIntOrNull() ?: 0)
+                                    .put("durationDays", durationDaysText.trim().toIntOrNull() ?: 0)
+                                    .put("countryMode", effCountryMode)
+                                    .put("countries", JSONArray(effCountries))
+                                    .put("allowedCountries", allowedCountriesStr)
+                                    .put("devices", JSONArray(effDevices))
+                                    .put("allowedDevices", allowedDevicesStr)
+                                    .put("proofType", primaryProof)
+                                    .put("proofTypes", JSONArray(selectedProofTypes.toList()))
+                                    .put("maxPerUser", effMaxPerUser)
+                                    .put("allowRepeat", effMaxPerUser > 1)
+                                    .put("minSubmitMinutes", effMinWait)
+                                if (isRelaunch) {
+                                    payload.put("campaignId", relaunchCampaignId)
+                                }
                                 BackendApiClient.post(
-                                    "/api/marketplace/campaign/create",
-                                    JSONObject()
-                                        .put("name", name.trim())
-                                        .put("taskUrl", taskUrl.trim())
-                                        .put("description", description.trim())
-                                        .put("instructions", instructions.trim())
-                                        .put("logoUrl", logoUrl.trim())
-                                        .put("videoUrl", videoUrl.trim())
-                                        .put("mediaUrls", JSONArray(mediaList))
-                                        .put("tags", JSONArray(selectedTags.toList()))
-                                        .put("rewardUsd", rewardUsd)
-                                        .put("totalSlots", totalSlots)
-                                        .put("dailyLimit", dailyLimitText.trim().toIntOrNull() ?: 0)
-                                        .put("durationDays", durationDaysText.trim().toIntOrNull() ?: 0)
-                                        .put("countryMode", effCountryMode)
-                                        .put("countries", JSONArray(effCountries))
-                                        .put("allowedCountries", allowedCountriesStr)
-                                        .put("devices", JSONArray(effDevices))
-                                        .put("allowedDevices", allowedDevicesStr)
-                                        .put("proofType", primaryProof)
-                                        .put("proofTypes", JSONArray(selectedProofTypes.toList()))
-                                        .put("maxPerUser", effMaxPerUser)
-                                        .put("allowRepeat", effMaxPerUser > 1)
-                                        .put("minSubmitMinutes", effMinWait),
+                                    endpoint,
+                                    payload,
                                 ).onSuccess {
-                                    onCreated(if (isBn) "টাস্ক চালু হয়েছে এবং বাজেট এসক্রোতে লক করা হয়েছে!" else "Task posted and budget locked in escrow!")
-                                }.onFailure { errorMsg = it.message ?: "Task creation failed" }
+                                    val msg = if (isRelaunch) {
+                                        if (isBn) "টাস্ক এডিট করে পুনরায় চালু হয়েছে!" else "Task updated and relaunched!"
+                                    } else {
+                                        if (isBn) "টাস্ক চালু হয়েছে এবং বাজেট এসক্রোতে লক করা হয়েছে!" else "Task posted and budget locked in escrow!"
+                                    }
+                                    onCreated(msg)
+                                }.onFailure { errorMsg = it.message ?: if (isRelaunch) "Relaunch failed" else "Task creation failed" }
                                 submitting = false
                             }
                         }
@@ -754,7 +828,11 @@ fun MarketplaceCreateCampaignForm(
                         text = when (step) {
                             1 -> if (isBn) "পরবর্তী: রিওয়ার্ড ও টার্গেটিং" else "Next: Reward & Targeting"
                             2 -> if (isBn) "পরবর্তী: প্রুফ ও লঞ্চ" else "Next: Proof & Launch"
-                            else -> if (isBn) "পোস্ট করুন (${formatUsd(budgetUsd, 2)})" else "Post Task (${formatUsd(budgetUsd, 2)})"
+                            else -> if (isRelaunch) {
+                                if (isBn) "রিলঞ্চ করুন (${formatUsd(budgetUsd, 2)})" else "Relaunch (${formatUsd(budgetUsd, 2)})"
+                            } else {
+                                if (isBn) "পোস্ট করুন (${formatUsd(budgetUsd, 2)})" else "Post Task (${formatUsd(budgetUsd, 2)})"
+                            }
                         },
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
