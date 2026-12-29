@@ -90,6 +90,7 @@ private val ADV_VISIBLE_SUB_STATUSES = setOf(
 @Composable
 fun MarketplaceAdvertiserScreen(
     onOpenAdvertiserWallet: () -> Unit,
+    workerUrl: String = "",
 ) {
     val strings = LocalStrings.current
     val isBn = strings.isBengali
@@ -124,7 +125,14 @@ fun MarketplaceAdvertiserScreen(
         }
     }
 
-    LaunchedEffect(Unit) { load() }
+    LaunchedEffect(workerUrl) {
+        if (workerUrl.isNotBlank()) {
+            BackendApiClient.workerUrl = workerUrl.trim().trimEnd('/')
+        }
+        if (overview == null) {
+            load()
+        }
+    }
 
     val wallet = overview?.wallet ?: MarketplaceWallet()
     val stats = overview?.advStats ?: MarketplaceAdvStats()
@@ -212,7 +220,7 @@ fun MarketplaceAdvertiserScreen(
                 Spacer(Modifier.width(4.dp))
             }
             IconButton(onClick = { load() }, modifier = Modifier.testTag("adv_dash_refresh_btn")) {
-                Icon(Icons.Filled.Refresh, contentDescription = strings.refresh, tint = MpDeepEmerald)
+                Icon(Icons.Filled.Refresh, contentDescription = strings.refresh, tint = mpAccentText(dark))
             }
         }
 
@@ -273,6 +281,7 @@ fun MarketplaceAdvertiserScreen(
                         Surface(
                             shape = RoundedCornerShape(20.dp),
                             color = if (dark) Color(0xFF1D2824) else Color.White,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
@@ -314,6 +323,7 @@ fun MarketplaceAdvertiserScreen(
                         Surface(
                             shape = RoundedCornerShape(20.dp),
                             color = if (dark) Color(0xFF1D2824) else Color.White,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
@@ -338,6 +348,7 @@ fun MarketplaceAdvertiserScreen(
                             Surface(
                                 shape = RoundedCornerShape(18.dp),
                                 color = if (dark) Color(0xFF1D2824) else Color.White,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
@@ -533,7 +544,7 @@ fun MarketplaceAdvertiserScreen(
                             TextButton(onClick = { showAllCampaigns = !showAllCampaigns }) {
                                 Text(
                                     if (showAllCampaigns) (if (isBn) "কম দেখুন" else "Show less") else (if (isBn) "সব দেখুন →" else "See all →"),
-                                    color = MpDeepEmerald,
+                                    color = mpAccentText(dark),
                                     fontWeight = FontWeight.Bold,
                                 )
                             }
@@ -545,6 +556,7 @@ fun MarketplaceAdvertiserScreen(
                         Surface(
                             shape = RoundedCornerShape(20.dp),
                             color = if (dark) Color(0xFF1D2824) else Color.White,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
@@ -781,6 +793,7 @@ private fun AdvertiserCampaignCard(
         modifier = Modifier.fillMaxWidth().testTag("adv_task_card_${camp.id}"),
         shape = RoundedCornerShape(20.dp),
         color = if (dark) Color(0xFF1D2824) else Color.White,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         shadowElevation = 2.dp,
         border = BorderStroke(
             if (pendingCount > 0) 1.5.dp else 1.dp,
@@ -848,8 +861,8 @@ private fun AdvertiserCampaignCard(
                             }
                             if (canRelaunch) {
                                 DropdownMenuItem(
-                                    text = { Text(if (isBn) "পুনরায় চালু (Relaunch)" else "Relaunch Task", color = MpDeepEmerald) },
-                                    leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null, tint = MpDeepEmerald) },
+                                    text = { Text(if (isBn) "পুনরায় চালু (Relaunch)" else "Relaunch Task", color = mpAccentText(dark)) },
+                                    leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null, tint = mpAccentText(dark)) },
                                     onClick = {
                                         menuOpen = false
                                         onRelaunch()
@@ -881,7 +894,7 @@ private fun AdvertiserCampaignCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "${camp.availableSlots} ${if (isBn) "বাকি" else "left"} • ${camp.maxPerUser}x/${if (isBn) "জন" else "user"}${if (camp.minSubmitMinutes > 0) " • ${camp.minSubmitMinutes}m wait" else ""}",
+                    text = "${camp.availableSlots} ${if (isBn) "টি স্পট বাকি" else "spots left"}${if (camp.minSubmitMinutes > 0) " • ${camp.minSubmitMinutes}m wait" else ""}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -893,7 +906,7 @@ private fun AdvertiserCampaignCard(
                     },
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
-                    color = if (pendingCount > 0) RoseError else MpDeepEmerald,
+                    color = if (pendingCount > 0) RoseError else mpAccentText(dark),
                 )
             }
         }
@@ -920,6 +933,7 @@ private fun AdvertiserReviewCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(22.dp),
         color = if (dark) Color(0xFF1D2824) else Color.White,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         shadowElevation = 2.dp,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
     ) {
@@ -951,6 +965,7 @@ private fun AdvertiserReviewCard(
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = if (dark) Color(0xFF23322D) else Color(0xFFF1F5F9),
+                    contentColor = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1008,9 +1023,9 @@ private fun AdvertiserReviewCard(
                     modifier = Modifier.weight(1f).height(48.dp).testTag("adv_approve_${sub.id}"),
                 ) {
                     Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Check, contentDescription = null, tint = if (dark) Color(0xFF86EFAC) else MpDeepEmerald, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Filled.Check, contentDescription = null, tint = mpAccentText(dark), modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(if (isBn) "অনুমোদন" else "Approve", fontWeight = FontWeight.Bold, color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald)
+                        Text(if (isBn) "অনুমোদন" else "Approve", fontWeight = FontWeight.Bold, color = mpAccentText(dark))
                     }
                 }
                 Surface(
@@ -1091,14 +1106,27 @@ private fun AdvertiserRejectDialog(
                         )
                     }
                 }
+                val noteValid = note.trim().length >= 10
                 SoftTextField(
                     value = note,
                     onValueChange = { note = it.take(400) },
-                    label = if (isBn) "অতিরিক্ত নোট (ঐচ্ছিক)" else "Additional Note (optional)",
-                    placeholder = if (isBn) "কারণ লিখুন..." else "Details for the worker...",
+                    label = if (isBn) "বাতিলের বিস্তারিত কারণ (আবশ্যক, কমপক্ষে ১০ অক্ষর) *" else "Full rejection reason (required, min 10 chars) *",
+                    placeholder = if (isBn) "কেন বাতিল করা হচ্ছে স্পষ্টভাবে লিখুন..." else "Explain clearly why the proof was rejected...",
                     singleLine = false,
+                    testTag = "adv_reject_note_input",
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (!noteValid) {
+                    Text(
+                        text = if (isBn) {
+                            "সাবমিট করতে কমপক্ষে ১০ অক্ষরের পূর্ণ কারণ লিখুন (${note.trim().length}/১০)।"
+                        } else {
+                            "Please enter at least 10 characters explaining the reason (${note.trim().length}/10)."
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = RoseError,
+                    )
+                }
                 if (!recheckAlreadyUsed) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1130,7 +1158,9 @@ private fun AdvertiserRejectDialog(
         confirmButton = {
             Button(
                 colors = ButtonDefaults.buttonColors(containerColor = RoseError),
+                enabled = note.trim().length >= 10,
                 onClick = { onConfirm(selectedReason, note.trim(), !recheckAlreadyUsed && allowRecheck) },
+                modifier = Modifier.testTag("adv_reject_confirm_btn"),
             ) { Text(if (isBn) "বাতিল নিশ্চিত" else "Reject") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(if (isBn) "ফিরে যান" else "Cancel") } },

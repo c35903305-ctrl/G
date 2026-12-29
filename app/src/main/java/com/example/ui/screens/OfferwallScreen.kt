@@ -80,10 +80,10 @@ fun OfferwallScreen(
 
     LaunchedEffect(fetchNonce) {
         loadState = OfferwallLoadState.Loading
-        if (!BackendApiClient.isConfigured()) {
+        if (!BackendApiClient.awaitConfigured(6000L)) {
             loadState = OfferwallLoadState.Error(
-                if (isBn) "সার্ভার কনফিগারেশন এখনো সম্পন্ন হয়নি।"
-                else "Backend server URL is not configured yet.",
+                if (isBn) "অফারওয়াল বর্তমানে সাময়িকভাবে বন্ধ আছে। কিছুক্ষণ পর আবার চেষ্টা করুন।"
+                else "Offerwall is temporarily unavailable. Please try again shortly.",
             )
             return@LaunchedEffect
         }

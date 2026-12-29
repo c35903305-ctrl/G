@@ -16,23 +16,31 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import android.widget.Toast
+import kotlinx.coroutines.delay
 import com.example.core.AppConstants
 import com.example.data.model.WithdrawRequest
 import com.example.data.model.WithdrawStatus
@@ -51,6 +59,8 @@ internal fun AdminWithdrawsScreen(
     onApprove: (WithdrawRequest, String) -> Unit,
     onRequestReject: (WithdrawRequest, String) -> Unit,
 ) {
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     val filterOptions = listOf("Pending", "Approved", "Rejected", "All")
     var selectedFilter by remember { mutableStateOf("Pending") }
     val pendingCount = remember(withdraws) { withdraws.count { it.status == WithdrawStatus.PENDING.name } }
@@ -94,6 +104,13 @@ internal fun AdminWithdrawsScreen(
         } else {
             items(filtered, key = { it.id }, contentType = { "withdraw_card" }) { wd ->
                 var note by remember(wd.id) { mutableStateOf("") }
+                var copied by remember(wd.id) { mutableStateOf(false) }
+                LaunchedEffect(copied) {
+                    if (copied) {
+                        delay(2000L)
+                        copied = false
+                    }
+                }
                 GlassCard(elevation = 6.dp, accentBorder = if (wd.status == WithdrawStatus.PENDING.name) AmberGold else null) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
                         androidx.compose.foundation.layout.Column(modifier = Modifier.weight(1f)) {
@@ -103,7 +120,32 @@ internal fun AdminWithdrawsScreen(
                         WithdrawStatusBadge(wd.status)
                     }
                     Spacer(Modifier.height(8.dp))
-                    SummaryRow("Account / Wallet", wd.accountDetails)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        androidx.compose.foundation.layout.Box(modifier = Modifier.weight(1f)) {
+                            SummaryRow("Account / Wallet", wd.accountDetails)
+                        }
+                        if (wd.accountDetails.isNotBlank()) {
+                            IconButton(
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(wd.accountDetails))
+                                    copied = true
+                                    Toast.makeText(context, "Payout address copied", Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier.testTag("admin_copy_payout_${wd.id}"),
+                            ) {
+                                Icon(
+                                    imageVector = if (copied) Icons.Filled.Check else Icons.Filled.ContentCopy,
+                                    contentDescription = if (copied) "Copied" else "Copy payout address",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
+                        }
+                    }
                     SummaryRow("Payout Amount", friendlyWithdrawAmount(wd))
                     SummaryRow("Leaves", AppConstants.formatCoins(wd.coins))
                     SummaryRow("Requested", AppConstants.formatDateFull(wd.createdAt?.toDate()))

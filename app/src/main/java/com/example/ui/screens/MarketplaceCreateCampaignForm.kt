@@ -160,6 +160,9 @@ fun MarketplaceCreateCampaignForm(
     var minSubmitMinutesText by remember(relaunchCampaignId) {
         mutableStateOf((initialCampaign?.minSubmitMinutes ?: 0).coerceAtLeast(0).toString())
     }
+    var textProofLabel by remember(relaunchCampaignId) {
+        mutableStateOf(initialCampaign?.textProofLabel.orEmpty())
+    }
 
     var uploadingLogo by remember { mutableStateOf(false) }
     var submitting by remember { mutableStateOf(false) }
@@ -242,6 +245,7 @@ fun MarketplaceCreateCampaignForm(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(22.dp),
             color = cardColor,
+            contentColor = MaterialTheme.colorScheme.onSurface,
             shadowElevation = 2.dp,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         ) {
@@ -400,7 +404,7 @@ fun MarketplaceCreateCampaignForm(
                                     },
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (enoughBalance) (if (dark) Color(0xFF86EFAC) else MpDeepEmerald) else RoseError,
+                                    color = if (enoughBalance) mpAccentText(dark) else RoseError,
                                 )
                                 if (rewardUsd > 0) {
                                     Text(
@@ -581,6 +585,27 @@ fun MarketplaceCreateCampaignForm(
                             }
                         }
 
+                        if (selectedProofTypes.contains("TEXT")) {
+                            SoftTextField(
+                                value = textProofLabel,
+                                onValueChange = { textProofLabel = it.take(120) },
+                                label = if (isBn) "কোন টেক্সট প্রুফ প্রয়োজন? *" else "What Text Proof Is Needed? *",
+                                placeholder = if (isBn) "যেমন: আপনার সাবমিট করা ইমেইল বা কোড" else "e.g., Submitted email or confirmation code",
+                                singleLine = true,
+                                testTag = "adv_text_proof_label_input",
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Text(
+                                text = if (isBn) {
+                                    "এই লেখাটি ওয়ার্কারের টেক্সট প্রুফ বক্সের লেবেল হিসেবে দেখানো হবে।"
+                                } else {
+                                    "This exact text will be shown as the label of the worker's Text Proof box."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
                         SoftTextField(
                             value = mediaUrlsRaw,
                             onValueChange = { mediaUrlsRaw = it },
@@ -704,7 +729,7 @@ fun MarketplaceCreateCampaignForm(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(if (isBn) "এসক্রো সারাংশ" else "Launch Summary", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald)
+                                Text(if (isBn) "এসক্রো সারাংশ" else "Launch Summary", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = mpAccentText(dark))
                                 Text("• ${name.ifBlank { "Untitled" }}", style = MaterialTheme.typography.bodySmall)
                                 if (taskUrl.isNotBlank()) {
                                     Text("• Link: ${taskUrl.take(48)}", style = MaterialTheme.typography.bodySmall)
@@ -754,6 +779,15 @@ fun MarketplaceCreateCampaignForm(
                             } else step = 3
                         }
                         else -> {
+                            val needsTextProof = selectedProofTypes.contains("TEXT")
+                            if (needsTextProof && textProofLabel.trim().length < 3) {
+                                errorMsg = if (isBn) {
+                                    "টেক্সট প্রুফের জন্য কী দিতে হবে তা লিখুন (কমপক্ষে ৩ অক্ষর)।"
+                                } else {
+                                    "Please specify what text proof is required (min 3 characters)."
+                                }
+                                return@Button
+                            }
                             val mediaList = mediaUrlsRaw.split(",").map { it.trim() }.filter { it.startsWith("http") }
                             val effCountryMode = if (countryMode == "ALL" || selectedCountries.isEmpty()) "ALL" else countryMode
                             val effCountries = if (effCountryMode == "ALL") emptyList() else selectedCountries.toList()
@@ -792,6 +826,7 @@ fun MarketplaceCreateCampaignForm(
                                     .put("allowedDevices", allowedDevicesStr)
                                     .put("proofType", primaryProof)
                                     .put("proofTypes", JSONArray(selectedProofTypes.toList()))
+                                    .put("textProofLabel", if (needsTextProof) textProofLabel.trim() else "")
                                     .put("maxPerUser", effMaxPerUser)
                                     .put("allowRepeat", effMaxPerUser > 1)
                                     .put("minSubmitMinutes", effMinWait)
@@ -913,12 +948,14 @@ private fun DashedMediaCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val strokeColor = if (active) MpDeepEmerald else MpTealEmerald.copy(alpha = 0.55f)
+    val dark = isAppDarkTheme()
+    val accent = mpAccentText(dark)
+    val strokeColor = if (active) accent else accent.copy(alpha = 0.55f)
     Box(
         modifier = modifier
             .height(78.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(if (active) MpDeepEmerald.copy(alpha = 0.10f) else MpDeepEmerald.copy(alpha = 0.04f))
+            .background(if (active) MpDeepEmerald.copy(alpha = if (dark) 0.22f else 0.10f) else MpDeepEmerald.copy(alpha = if (dark) 0.12f else 0.04f))
             .drawBehind {
                 drawRoundRect(
                     color = strokeColor,
@@ -930,8 +967,8 @@ private fun DashedMediaCard(
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Icon(icon, contentDescription = label, tint = MpDeepEmerald, modifier = Modifier.size(22.dp))
-            Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MpDeepEmerald, maxLines = 1)
+            Icon(icon, contentDescription = label, tint = accent, modifier = Modifier.size(22.dp))
+            Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = accent, maxLines = 1)
         }
     }
 }

@@ -341,8 +341,32 @@ private fun resolveNotificationRoute(
     title: String,
 ): String {
     val cleanScreen = targetScreen.trim().uppercase()
+    if (cleanScreen in setOf("ADVERTISER_DASHBOARD", "ADV_DASHBOARD", "ADVERTISER_WALLET", "ADV_WALLET")) {
+        return if (cleanScreen.endsWith("WALLET")) "ADVERTISER_WALLET" else "ADVERTISER_DASHBOARD"
+    }
     if (cleanScreen in setOf("HOME", "CONTESTS", "CONTENT_CONTEST", "NEWS", "EARN", "LEADERBOARD", "WALLET", "ACTIVITIES", "PROFILE", "SUPPORT", "UPDATE")) {
         return cleanScreen
+    }
+    val advTitleHints = listOf(
+        "new task submission",
+        "worker requested recheck",
+        "admin appeal filed",
+        "chargeback",
+        "escrow refunded",
+        "slot reopened",
+        "task paused by admin",
+        "task resumed by admin",
+        "task cancelled by admin",
+        "submission reviewed by admin",
+    )
+    if (title.contains("deposit verified", ignoreCase = true) ||
+        title.contains("ডিপোজিট সফল", ignoreCase = true) ||
+        title.contains("ডিপোজিট যাচাই", ignoreCase = true)
+    ) {
+        return "ADVERTISER_WALLET"
+    }
+    if (advTitleHints.any { title.contains(it, ignoreCase = true) }) {
+        return "ADVERTISER_DASHBOARD"
     }
     return when (category.trim().uppercase()) {
         NotificationCategory.WITHDRAW.name -> "WALLET"
@@ -444,6 +468,16 @@ private fun UserAppShell(
                 menuSubScreen = MenuSubScreen.SUPPORT
                 deepLinkTicketId = targetId.takeIf { it.isNotBlank() }
                 vm.refreshTickets()
+            }
+            "ADVERTISER_DASHBOARD" -> {
+                menuSubScreen = MenuSubScreen.NONE
+                vm.setDashboardMode(DashboardMode.ADVERTISER)
+                currentTab = 0
+            }
+            "ADVERTISER_WALLET" -> {
+                menuSubScreen = MenuSubScreen.NONE
+                vm.setDashboardMode(DashboardMode.ADVERTISER)
+                currentTab = 1
             }
             "UPDATE" -> onOpenUpdateUrl()
         }
@@ -751,6 +785,7 @@ private fun UserAppShell(
                         )
                         OverlayPage.MARKETPLACE_WORKER -> MarketplaceWorkerScreen(
                             onBack = { overlayPage = OverlayPage.NONE },
+                            workerUrl = state.config.workerUrl,
                         )
                         OverlayPage.WATCH_ADS -> WatchAdsScreen(
                             onBack = { overlayPage = OverlayPage.NONE },
@@ -774,6 +809,7 @@ private fun UserAppShell(
                             when (currentTab) {
                                 0 -> MarketplaceAdvertiserScreen(
                                     onOpenAdvertiserWallet = { currentTab = 1 },
+                                    workerUrl = state.config.workerUrl,
                                 )
                                 1 -> AdvertiserWalletScreen(
                                     state = state,

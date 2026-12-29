@@ -241,10 +241,10 @@ fun SocialScreen(
     suspend fun loadStatus() {
         isLoading = true
         errorMsg = null
-        if (!BackendApiClient.isConfigured()) {
+        if (!BackendApiClient.awaitConfigured(6000L)) {
             configured = false
             isLoading = false
-            errorMsg = if (isBn) "সার্ভার কনফিগারেশন এখনো সম্পন্ন হয়নি।" else "Backend server URL is not configured yet."
+            errorMsg = if (isBn) "সোশ্যাল টাস্ক সাময়িকভাবে অনুপলব্ধ। কিছুক্ষণ পর আবার চেষ্টা করুন।" else "Social tasks are temporarily unavailable. Please try again shortly."
             return
         }
         BackendApiClient.post("/api/social/status", JSONObject())
@@ -580,7 +580,7 @@ fun SocialScreen(
                             text = if (!enabled) {
                                 if (isBn) "সোশ্যাল টাস্ক এখন সাময়িকভাবে বন্ধ আছে।" else "Social tasks are currently disabled."
                             } else {
-                                if (isBn) "সার্ভারে PR.Social API টোকেন সেটআপ করা হয়নি।" else "PR.Social API token is not configured on the server yet."
+                                if (isBn) "সোশ্যাল টাস্ক এখন সাময়িকভাবে অনুপলব্ধ। পরে আবার চেষ্টা করুন।" else "Social tasks are temporarily unavailable. Please check back soon."
                             },
                             style = MaterialTheme.typography.bodyLarge,
                             textAlign = TextAlign.Center,

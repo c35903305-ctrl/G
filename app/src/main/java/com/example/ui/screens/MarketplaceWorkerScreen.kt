@@ -92,6 +92,7 @@ private enum class WorkerSubFilter {
 @Composable
 fun MarketplaceWorkerScreen(
     onBack: () -> Unit,
+    workerUrl: String = "",
 ) {
     val strings = LocalStrings.current
     val isBn = strings.isBengali
@@ -131,7 +132,14 @@ fun MarketplaceWorkerScreen(
         }
     }
 
-    LaunchedEffect(Unit) { load() }
+    LaunchedEffect(workerUrl) {
+        if (workerUrl.isNotBlank()) {
+            BackendApiClient.workerUrl = workerUrl.trim().trimEnd('/')
+        }
+        if (overview == null) {
+            load()
+        }
+    }
 
     BackHandler {
         when {
@@ -950,6 +958,7 @@ private fun WorkerCampaignCard(
         onClick = onClick,
         shape = RoundedCornerShape(22.dp),
         color = if (dark) Color(0xFF1D2824) else Color.White,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         shadowElevation = 2.dp,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         modifier = Modifier.fillMaxWidth().testTag("mp_campaign_card_${campaign.id}"),
@@ -995,7 +1004,7 @@ private fun WorkerCampaignCard(
                     MpSoftTagChip(tag.lowercase().replaceFirstChar { it.uppercase() }, MpDeepEmerald)
                 }
                 MpSoftTagChip(campaign.displayCountries(isBn), MpTealEmerald)
-                MpSoftTagChip("${campaign.maxPerUser}x/${if (isBn) "জন" else "user"}", CyberCyan)
+                MpSoftTagChip("${campaign.availableSlots} ${if (isBn) "টি স্পট বাকি" else "spots left"}", CyberCyan)
                 if (campaign.minSubmitMinutes > 0) {
                     MpSoftTagChip(
                         if (isBn) "অপেক্ষা ${campaign.minSubmitMinutes} মি." else "Wait ${campaign.minSubmitMinutes}m",
@@ -1092,6 +1101,7 @@ private fun WorkerSubmissionCard(
         modifier = Modifier.fillMaxWidth().testTag("mp_sub_card_${sub.id}"),
         shape = RoundedCornerShape(18.dp),
         color = if (dark) Color(0xFF1D2824) else Color.White,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

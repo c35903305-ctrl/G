@@ -33,6 +33,14 @@ object BackendApiClient {
         return url.startsWith("https://") || url.startsWith("http://")
     }
 
+    suspend fun awaitConfigured(timeoutMs: Long = 8000L): Boolean {
+        val start = System.currentTimeMillis()
+        while (!isConfigured() && (System.currentTimeMillis() - start) < timeoutMs) {
+            kotlinx.coroutines.delay(150L)
+        }
+        return isConfigured()
+    }
+
     private fun normalizedBaseUrl(): String = workerUrl.trim().trimEnd('/')
 
     private suspend fun idToken(): String? = runCatching {
@@ -40,12 +48,15 @@ object BackendApiClient {
     }.getOrNull()
 
     suspend fun post(path: String, body: JSONObject): Result<JSONObject> = withContext(Dispatchers.IO) {
+        if (!isConfigured()) {
+            awaitConfigured(5000L)
+        }
         val base = normalizedBaseUrl()
         if (!base.startsWith("https://") && !base.startsWith("http://")) {
-            return@withContext Result.failure(IllegalStateException("Worker URL not configured"))
+            return@withContext Result.failure(IllegalStateException("Unable to connect right now. Please try again shortly."))
         }
         val token = idToken()
-            ?: return@withContext Result.failure(IllegalStateException("Not authenticated"))
+            ?: return@withContext Result.failure(IllegalStateException("Please sign in to continue."))
 
         val req = Request.Builder()
             .url("$base$path")
@@ -58,8 +69,20 @@ object BackendApiClient {
                 val raw = resp.body?.string().orEmpty()
                 val json = if (raw.isNotBlank()) runCatching { JSONObject(raw) }.getOrNull() else null
                 if (!resp.isSuccessful) {
-                    val msg = json?.optString("error").orEmpty().ifBlank { "Server error (${resp.code})" }
-                    error(msg)
+                    val rawMsg = json?.optString("error").orEmpty()
+                    val safeMsg = when {
+                        rawMsg.isBlank() -> "Service temporarily unavailable. Please try again."
+                        rawMsg.contains("worker", true) ||
+                            rawMsg.contains("cloudflare", true) ||
+                            rawMsg.contains("secret", true) ||
+                            rawMsg.contains("api key", true) ||
+                            rawMsg.contains("api_key", true) ||
+                            rawMsg.contains("token not configured", true) ||
+                            rawMsg.contains("not configured", true) ||
+                            rawMsg.contains("imgbb", true) -> "Service temporarily unavailable. Please try again later."
+                        else -> rawMsg
+                    }
+                    error(safeMsg)
                 }
                 json ?: JSONObject().put("ok", true)
             }

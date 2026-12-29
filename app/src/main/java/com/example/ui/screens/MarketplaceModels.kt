@@ -69,6 +69,8 @@ val MpTealEmerald = Color(0xFF147463)
 val MpMintPillBg = Color(0xFFDCFCE7)
 val MpMintPillText = Color(0xFF0D5C43)
 
+fun mpAccentText(dark: Boolean): Color = if (dark) Color(0xFF8CE0B2) else MpDeepEmerald
+
 data class CountryOption(val code: String, val name: String)
 
 val MARKETPLACE_COUNTRIES = listOf(
@@ -130,7 +132,7 @@ val MARKETPLACE_REJECT_REASONS = listOf(
 )
 
 val MARKETPLACE_PROOF_OPTIONS = listOf(
-    "TEXT" to ("Text / Username" to "টেক্সট / ইউজারনেম"),
+    "TEXT" to ("Text" to "টেক্সট"),
     "SINGLE_IMAGE" to ("1 Screenshot" to "১টি স্ক্রিনশট"),
     "MULTI_IMAGE" to ("Multi Screenshots" to "একাধিক স্ক্রিনশট"),
     "VIDEO_LINK" to ("Video Link Proof" to "ভিডিও লিংক প্রুফ"),
@@ -139,6 +141,8 @@ val MARKETPLACE_PROOF_OPTIONS = listOf(
 data class MarketplaceGateways(
     val epsConfigured: Boolean = false,
     val binanceConfigured: Boolean = false,
+    val epsEnabled: Boolean = true,
+    val binanceEnabled: Boolean = true,
     val binanceMode: String = "PERSONAL_ID",
     val binancePayId: String = "886757149",
     val imgbbConfigured: Boolean = false,
@@ -222,6 +226,7 @@ data class MarketplaceCampaign(
     val myAttemptCount: Int = 0,
     val proofType: String,
     val proofTypes: List<String> = emptyList(),
+    val textProofLabel: String = "",
     val taskUrl: String = "",
     val durationDays: Int,
     val expiresAtMs: Long,
@@ -290,6 +295,7 @@ data class MarketplaceSubmission(
     val status: String,
     val proofType: String,
     val proofTypes: List<String> = emptyList(),
+    val textProofLabel: String = "",
     val taskUrl: String = "",
     val description: String = "",
     val instructions: String = "",
@@ -429,6 +435,7 @@ fun parseMarketplaceOverview(json: JSONObject): MarketplaceOverview {
         myAttemptCount = c.optInt("myAttemptCount", 0).coerceAtLeast(0),
         proofType = c.optString("proofType", "SINGLE_IMAGE"),
         proofTypes = c.optJSONArray("proofTypes").toStringList(),
+        textProofLabel = c.optString("textProofLabel"),
         taskUrl = c.optString("taskUrl"),
         durationDays = c.optInt("durationDays", 0),
         expiresAtMs = c.optLong("expiresAtMs", 0L),
@@ -440,6 +447,8 @@ fun parseMarketplaceOverview(json: JSONObject): MarketplaceOverview {
         gateways = MarketplaceGateways(
             epsConfigured = g.optBoolean("epsConfigured", false),
             binanceConfigured = g.optBoolean("binanceConfigured", false),
+            epsEnabled = g.optBoolean("epsEnabled", true),
+            binanceEnabled = g.optBoolean("binanceEnabled", true),
             binanceMode = g.optString("binanceMode", "PERSONAL_ID"),
             binancePayId = g.optString("binancePayId", "886757149").ifBlank { "886757149" },
             imgbbConfigured = g.optBoolean("imgbbConfigured", false),
@@ -520,6 +529,7 @@ fun parseMarketplaceSubmission(s: JSONObject) = MarketplaceSubmission(
     status = s.optString("status"),
     proofType = s.optString("proofType", "SINGLE_IMAGE"),
     proofTypes = s.optJSONArray("proofTypes").toStringList(),
+    textProofLabel = s.optString("textProofLabel"),
     taskUrl = s.optString("taskUrl"),
     description = s.optString("description"),
     instructions = s.optString("instructions"),
@@ -996,16 +1006,17 @@ fun MpSoftTagChip(
     color: Color = MpDeepEmerald,
 ) {
     val dark = isAppDarkTheme()
+    val effectiveFg = if (dark && (color == MpDeepEmerald || color == MpTealEmerald)) Color(0xFF8CE0B2) else color
     Surface(
         shape = CircleShape,
-        color = color.copy(alpha = if (dark) 0.20f else 0.12f),
+        color = effectiveFg.copy(alpha = if (dark) 0.20f else 0.12f),
     ) {
         Text(
             text = text,
             modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
-            color = if (dark) color.copy(alpha = 0.95f) else color,
+            color = if (dark) effectiveFg.copy(alpha = 0.96f) else effectiveFg,
             maxLines = 1,
         )
     }
@@ -1050,10 +1061,13 @@ fun MarketplaceKpiTile(
     accent: Color,
     modifier: Modifier = Modifier,
 ) {
+    val dark = isAppDarkTheme()
+    val effectiveAccent = if (dark && (accent == MpDeepEmerald || accent == MpTealEmerald)) Color(0xFF8CE0B2) else accent
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(14.dp),
-        color = accent.copy(alpha = 0.11f),
+        color = effectiveAccent.copy(alpha = if (dark) 0.18f else 0.11f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
             Text(
@@ -1068,7 +1082,7 @@ fun MarketplaceKpiTile(
                 text = value,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = accent,
+                color = effectiveAccent,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1082,6 +1096,7 @@ fun MpAdvertiserPolicyCard(isBn: Boolean, commissionPercent: Int = 10) {
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = if (dark) Color(0xFF1A2521) else Color(0xFFF3F7F5),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         border = androidx.compose.foundation.BorderStroke(1.dp, MpDeepEmerald.copy(alpha = 0.25f)),
         modifier = Modifier.fillMaxWidth().testTag("mp_advertiser_policy_card"),
     ) {
@@ -1134,6 +1149,7 @@ fun MpWorkerPolicyCard(isBn: Boolean, commissionPercent: Int = 10) {
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = if (dark) Color(0xFF1A2521) else Color(0xFFF3F7F5),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         border = androidx.compose.foundation.BorderStroke(1.dp, MpDeepEmerald.copy(alpha = 0.25f)),
         modifier = Modifier.fillMaxWidth().testTag("mp_worker_policy_card"),
     ) {
@@ -1142,33 +1158,27 @@ fun MpWorkerPolicyCard(isBn: Boolean, commissionPercent: Int = 10) {
                 text = if (isBn) "ওয়ার্কার নীতিমালা ও শর্তাবলী" else "Worker Policies & Guidelines",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
-                color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,
+                color = mpAccentText(dark),
             )
             val lines = if (isBn) {
                 listOf(
-                    "টাস্ক Start করলে স্লট রিজার্ভ হয় না; প্রুফ সাবমিট করলে স্লট সংরক্ষিত হবে।",
                     "একসাথে কেবল ১টি টাস্ক চালু রাখা যাবে। নতুন টাস্ক নিতে আগে আগেরটি সাবমিট বা বাতিল করুন।",
                     "ক্যাম্পেইন Pause বা Cancel হয়ে গেলে সাবমিটের আগেই সেটি বাতিল করে দিন।",
                     "ভুয়া, এডিট করা বা ডুপ্লিকেট প্রুফ দিলে কাজ বাতিল ও Leaves কর্তন হতে পারে।",
-                    "সর্বোচ্চ রিওয়ার্ড গ্যারান্টি — টাস্কে দেখানো পুরো Leaves আপনিই সরাসরি পাবেন, কোনো লুকানো কর্তন নেই।",
                     "সাবমিট করার ৪৮ ঘন্টার মধ্যে রিভিউ না হলে স্বয়ংক্রিয়ভাবে অনুমোদিত হবে।",
                     "রিজেক্ট হলে ২৪ ঘন্টার মধ্যে রিচেক (অ্যাডভার্টাইজার অনুমতি দিলে) অথবা অ্যাডমিন আপিল করা যাবে।",
                     "অ্যাডমিনের আপিল সিদ্ধান্ত চূড়ান্ত হিসেবে গণ্য হবে।",
-                    "রেফারেল বোনাস ২৪ ঘন্টার চূড়ান্ত রিভিউ সময় শেষ হলেই (অথবা অ্যাডমিন চূড়ান্ত সিদ্ধান্তের পর) যুক্ত হবে।",
-                    "বাতিল বা চার্জব্যাক অনুমোদিত কাজ আপনার সর্বোচ্চ চেষ্টার সীমার মধ্যে গণনা হবে।",
+                    "টাস্ক অ্যাপ্রুভ হওয়ার পর যদি ওয়ার্কার সেটি আনডু বা বাতিল করেন, তাহলে তার রিওয়ার্ড চার্জব্যাক করা হবে।",
                 )
             } else {
                 listOf(
-                    "Starting a task does NOT reserve a slot; slots are taken upon submission.",
                     "Only 1 started task is allowed at a time. Submit or cancel it before starting another.",
                     "If a campaign is paused or cancelled before you submit, please cancel the started task.",
                     "Fake, edited, or duplicate proofs may result in rejection or Leaves reversal.",
-                    "Maximum reward guaranteed — you receive the full displayed Leaves directly with zero hidden deductions.",
                     "Unreviewed submissions auto-approve after 48 hours.",
                     "If rejected, you have 24 hours to request 1x Recheck (if enabled by Advertiser) or Appeal to Admin.",
                     "Admin appeal decisions are final.",
-                    "Referral bonuses are credited once the 24-hour final review window clears (or after final Admin approval).",
-                    "Rejected or finalized reversed attempts still count toward the per-user task limit.",
+                    "If a worker undoes or cancels a task after approval, the reward will be charged back.",
                 )
             }
             lines.forEach { line ->

@@ -101,6 +101,7 @@ internal fun WorkerCampaignDetailView(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(22.dp),
             color = if (dark) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f) else Color.White,
+            contentColor = MaterialTheme.colorScheme.onSurface,
             shadowElevation = 2.dp,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         ) {
@@ -132,8 +133,7 @@ internal fun WorkerCampaignDetailView(
                 }
                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     campaign.tags.forEach { MpSoftTagChip(it, MpDeepEmerald) }
-                    MpSoftTagChip("${campaign.availableSlots}/${campaign.totalSlots} ${if (isBn) "বাকি" else "left"}", MpTealEmerald)
-                    MpSoftTagChip("${campaign.maxPerUser}x/${if (isBn) "জন" else "user"}", CyberCyan)
+                    MpSoftTagChip("${campaign.availableSlots} ${if (isBn) "টি স্পট বাকি" else "spots left"}", MpTealEmerald)
                     if (campaign.minSubmitMinutes > 0) {
                         MpSoftTagChip(
                             if (isBn) "অপেক্ষা ${campaign.minSubmitMinutes} মি." else "Wait ${campaign.minSubmitMinutes}m",
@@ -200,6 +200,7 @@ internal fun WorkerCampaignDetailView(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(20.dp),
             color = if (dark) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f) else Color.White,
+            contentColor = MaterialTheme.colorScheme.onSurface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -254,7 +255,7 @@ internal fun WorkerCampaignDetailView(
                         modifier = Modifier.weight(1f),
                     )
                     TextButton(onClick = onOpenMyTasks, modifier = Modifier.height(48.dp)) {
-                        Text(if (isBn) "দেখুন" else "Open", color = MpDeepEmerald, fontWeight = FontWeight.Bold)
+                        Text(if (isBn) "দেখুন" else "Open", color = mpAccentText(dark), fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -286,7 +287,7 @@ internal fun WorkerCampaignDetailView(
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(onClick = onBack, modifier = Modifier.height(48.dp)) {
-                Text(if (isBn) "ফিরে যান" else "Back", color = MpDeepEmerald)
+                Text(if (isBn) "ফিরে যান" else "Back", color = mpAccentText(dark))
             }
             TextButton(onClick = onReport, modifier = Modifier.height(48.dp).testTag("mp_report_campaign_btn")) {
                 Icon(Icons.Filled.Flag, contentDescription = null, tint = RoseError, modifier = Modifier.size(16.dp))
@@ -397,6 +398,7 @@ internal fun WorkerTaskPage(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(22.dp),
             color = if (dark) Color(0xFF1D2824) else Color.White,
+            contentColor = MaterialTheme.colorScheme.onSurface,
             shadowElevation = 2.dp,
             border = BorderStroke(1.dp, marketplaceStatusColor(displayStatus).copy(alpha = 0.4f)),
         ) {
@@ -562,6 +564,7 @@ internal fun WorkerTaskPage(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
                 color = if (dark) Color(0xFF1D2824) else Color.White,
+                contentColor = MaterialTheme.colorScheme.onSurface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -604,19 +607,28 @@ internal fun WorkerTaskPage(
                     fontWeight = FontWeight.Bold,
                 )
                 Spacer(Modifier.height(8.dp))
-                SoftTextField(
-                    value = proofText,
-                    onValueChange = { proofText = it },
-                    label = if (needsText) {
-                        if (isBn) "প্রুফ বিবরণ (আবশ্যক) *" else "Proof Details (required) *"
-                    } else {
-                        if (isBn) "প্রুফ বিবরণ (ঐচ্ছিক নোট)" else "Proof Note (optional)"
-                    },
-                    placeholder = if (isBn) "আপনার সাইনআপ ইমেইল/ইউজারনেম লিখুন..." else "Enter signup ID, username or completion note...",
-                    singleLine = false,
-                    testTag = "mp_proof_text_input",
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                if (needsText) {
+                    val customLabel = submission.textProofLabel.trim()
+                    SoftTextField(
+                        value = proofText,
+                        onValueChange = { proofText = it },
+                        label = if (customLabel.isNotBlank()) "$customLabel *" else if (isBn) "প্রয়োজনীয় টেক্সট প্রুফ *" else "Required Text Proof *",
+                        placeholder = if (customLabel.isNotBlank()) customLabel else if (isBn) "প্রয়োজনীয় তথ্য লিখুন..." else "Enter required text...",
+                        singleLine = false,
+                        testTag = "mp_proof_text_input",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    SoftTextField(
+                        value = proofText,
+                        onValueChange = { proofText = it },
+                        label = if (isBn) "নোট (ঐচ্ছিক)" else "Note (optional)",
+                        placeholder = "note",
+                        singleLine = false,
+                        testTag = "mp_proof_text_input",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
 
                 if (needsVideo) {
                     Spacer(Modifier.height(10.dp))
@@ -641,7 +653,11 @@ internal fun WorkerTaskPage(
                     Spacer(Modifier.height(6.dp))
                     if (!imgbbConfigured) {
                         Text(
-                            text = if (isBn) "ImgBB কী সেট করা নেই। নিচে ইমেজ লিংক পেস্ট করতে পারেন।" else "ImgBB key is not set on Worker yet. Paste an image URL below.",
+                            text = if (isBn) {
+                                "সরাসরি আপলোড সাময়িকভাবে বন্ধ আছে। নিচে ইমেজ লিংক পেস্ট করুন।"
+                            } else {
+                                "Direct upload is currently unavailable. You can paste an image link below."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = AmberGold,
                         )
@@ -748,6 +764,7 @@ internal fun WorkerTaskPage(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
                 color = if (dark) Color(0xFF1D2824) else Color.White,
+                contentColor = MaterialTheme.colorScheme.onSurface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

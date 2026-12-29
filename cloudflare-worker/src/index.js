@@ -1059,6 +1059,8 @@ function mpGatewayStatus(env, appCfg = {}) {
   return {
     epsConfigured,
     binanceConfigured,
+    epsEnabled: appCfg.depositEpsEnabled !== false,
+    binanceEnabled: appCfg.depositBinanceEnabled !== false,
     binanceMode: "PERSONAL_ID",
     binancePayId,
     imgbbConfigured,
@@ -1242,7 +1244,7 @@ async function approveSubmissionAtomic(cfg, accessToken, subDoc, appCfg, isAuto 
         : `Paid ${sub.workerName || "worker"} for "${campDoc?.data?.name || "your task"}". 24h chargeback request window is open.`,
       category: "GENERAL",
       read: false,
-      targetScreen: "ACTIVITIES",
+      targetScreen: "ADVERTISER_DASHBOARD",
       targetId: subDoc.id,
       createdAt: now,
     }),
@@ -1309,7 +1311,7 @@ async function approveSubmissionAtomic(cfg, accessToken, subDoc, appCfg, isAuto 
           : `Paid ${sub.workerName || "worker"} for "${campDoc?.data?.name || "your task"}".`,
         category: "GENERAL",
         notifId: `n_mp_adv_app_${nowMs}`,
-        targetScreen: "ACTIVITIES",
+        targetScreen: "ADVERTISER_DASHBOARD",
         targetId: subDoc.id,
       }).catch(() => {});
     }
@@ -1424,6 +1426,7 @@ async function reconcileMarketplace(cfg, accessToken, appCfg = {}) {
           body: shouldFreeSlot
             ? `Final rejection for "${sDoc.data.campaignName || "task"}" reopened 1 slot.`
             : `Final rejection refunded $${rewardUsd.toFixed(2)} to Available.`,
+          targetScreen: "ADVERTISER_DASHBOARD",
           targetId: sDoc.id,
           now,
         }),
@@ -1590,6 +1593,7 @@ async function creditVerifiedDeposit(cfg, accessToken, depDoc, gatewayTxId) {
     notifId: `n_mp_dep_${Date.now()}`,
     title: "Deposit Verified",
     body: `$${amountUsd.toFixed(2)} added to your Advertiser Wallet via ${dep.provider}.`,
+    targetScreen: "ADVERTISER_WALLET",
     targetId: depDoc.id,
     now,
   });
@@ -1630,7 +1634,8 @@ export default {
     if ((path === "/api/postback/offerwallme" || path === "/postback") && (request.method === "GET" || request.method === "POST")) {
       const secretKey = String(env.OFFERWALL_ME_SECRET_KEY || "").trim();
       if (!secretKey) {
-        return textResponse("ERROR: Postback secret not configured", 500);
+        console.error("[offerwall-postback] Missing OFFERWALL_ME_SECRET_KEY");
+        return textResponse("ERROR: Service temporarily unavailable", 500);
       }
 
       const params = new Map();
@@ -1688,7 +1693,7 @@ export default {
         }
         const appCfg = appCfgDoc?.data || {};
         const user = userDoc.data;
-        const multiplier = Math.max(0.01, Math.min(100000, Number(appCfg.offerwallCoinsMultiplier ?? 1) || 1));
+        const multiplier = 1;
         const coinsDelta = Math.max(1, Math.round(rawRewardAbs * multiplier));
         const now = new Date();
         const currentMonth = monthUtcIso(now);
@@ -1818,7 +1823,8 @@ export default {
       const binanceKey = String(env.BINANCE_PAY_API_KEY || "").trim();
       const binanceSecret = String(env.BINANCE_PAY_SECRET_KEY || "").trim();
       if (!binanceKey || !binanceSecret) {
-        return jsonResponse({ returnCode: "FAIL", returnMessage: "Gateway secrets not configured" }, 503);
+        console.error("[binance-webhook] Missing Binance Pay keys");
+        return jsonResponse({ returnCode: "FAIL", returnMessage: "Service temporarily unavailable" }, 503);
       }
       const rawBody = await request.text();
       const ts = request.headers.get("BinancePay-Timestamp") || "";
@@ -1887,7 +1893,8 @@ export default {
       const epsStore = String(env.EPS_STORE_ID || "").trim();
       const epsSecret = String(env.EPS_PASSWORD || env.EPS_SECRET_KEY || "").trim();
       if (!epsStore || !epsSecret) {
-        return jsonResponse({ error: "EPS Pay secrets not configured" }, 503);
+        console.error("[eps-webhook] Missing EPS Pay credentials");
+        return jsonResponse({ error: "Service temporarily unavailable" }, 503);
       }
       try {
         const j = request.method === "POST" ? await request.json().catch(() => ({})) : {};
@@ -2342,7 +2349,8 @@ export default {
         const apiKey = String(env.OFFERWALL_ME_API_KEY || "").trim();
         const secretKey = String(env.OFFERWALL_ME_SECRET_KEY || "").trim();
         if (!apiKey || !secretKey) {
-          return jsonResponse({ error: "Offerwall.me secrets not configured on Cloudflare Worker." }, 503);
+          console.error("[offerwall-signed-url] Missing Offerwall.me keys");
+          return jsonResponse({ error: "Offerwall is temporarily unavailable. Please try again later." }, 503);
         }
 
         const [appCfgDoc, userDoc] = await Promise.all([
@@ -2393,7 +2401,7 @@ export default {
         const expires = String(Math.floor(Date.now() / 1000) + 3600);
         const message = `offerwall-user-v1\n${apiKey}\n${auth.uid}\n${expires}`;
         const signature = await hmacSha256Hex(message, secretKey);
-        const multiplier = Math.max(0.01, Math.min(100000, Number(appCfg.offerwallCoinsMultiplier ?? 1) || 1));
+        const multiplier = 1;
         const coinsPerUsd = Math.max(100, Number(appCfg.coinsPerUsd || 1000));
 
         const feedUrl = `https://offerwall.me/offerapi.php?api=${encodeURIComponent(apiKey)}&id=${encodeURIComponent(auth.uid)}&ip=${encodeURIComponent(userIp)}&token=${encodeURIComponent(apiToken)}&country=${encodeURIComponent(country)}&identityExpires=${encodeURIComponent(expires)}&identitySignature=${encodeURIComponent(signature)}`;
@@ -2469,7 +2477,8 @@ export default {
       if (path === "/api/social/link") {
         const apiToken = String(env.PR_SOCIAL_API_TOKEN || "").trim();
         if (!apiToken) {
-          return jsonResponse({ error: "PR.Social API token not configured on Cloudflare Worker." }, 503);
+          console.error("[social-link] Missing PR_SOCIAL_API_TOKEN");
+          return jsonResponse({ error: "Social tasks are temporarily unavailable. Please try again later." }, 503);
         }
         const igUsername = normalizeIgUsername(body.username);
         if (!igUsername) {
@@ -2563,7 +2572,8 @@ export default {
       if (path === "/api/social/services") {
         const apiToken = String(env.PR_SOCIAL_API_TOKEN || "").trim();
         if (!apiToken) {
-          return jsonResponse({ error: "PR.Social API token not configured on Cloudflare Worker." }, 503);
+          console.error("[social-services] Missing PR_SOCIAL_API_TOKEN");
+          return jsonResponse({ error: "Social tasks are temporarily unavailable. Please try again later." }, 503);
         }
         const appCfgDoc = await fsGet(cfg, accessToken, "appConfig/public");
         const appCfg = appCfgDoc?.data || {};
@@ -2658,7 +2668,8 @@ export default {
       if (path === "/api/social/order") {
         const apiToken = String(env.PR_SOCIAL_API_TOKEN || "").trim();
         if (!apiToken) {
-          return jsonResponse({ error: "PR.Social API token not configured on Cloudflare Worker." }, 503);
+          console.error("[social-order] Missing PR_SOCIAL_API_TOKEN");
+          return jsonResponse({ error: "Social tasks are temporarily unavailable. Please try again later." }, 503);
         }
         const [appCfgDoc, userDoc, acctDoc] = await Promise.all([
           fsGet(cfg, accessToken, "appConfig/public"),
@@ -2922,7 +2933,8 @@ export default {
       if (path === "/api/social/check") {
         const apiToken = String(env.PR_SOCIAL_API_TOKEN || "").trim();
         if (!apiToken) {
-          return jsonResponse({ error: "PR.Social API token not configured on Cloudflare Worker." }, 503);
+          console.error("[social-check] Missing PR_SOCIAL_API_TOKEN");
+          return jsonResponse({ error: "Social tasks are temporarily unavailable. Please try again later." }, 503);
         }
         const [appCfgDoc, userDoc, acctDoc] = await Promise.all([
           fsGet(cfg, accessToken, "appConfig/public"),
@@ -3294,11 +3306,12 @@ export default {
       if (path === "/api/marketplace/upload-image") {
         const imgbbKey = String(env.IMGBB_API_KEY || "").trim();
         if (!imgbbKey) {
+          console.error("[upload-image] Missing IMGBB_API_KEY");
           return jsonResponse({
             ok: false,
             configured: false,
-            code: "imgbb_not_configured",
-            error: "Image upload key (IMGBB_API_KEY) is not set on Cloudflare Worker yet. You can paste an image URL instead.",
+            code: "upload_unavailable",
+            error: "Direct upload is currently unavailable. You can paste an image link instead.",
           }, 200);
         }
         const rawB64 = String(body.base64Image || "").replace(/^data:image\/[a-z+]+;base64,/i, "").trim();
@@ -3320,6 +3333,10 @@ export default {
       }
 
       if (path === "/api/marketplace/deposit/binance-verify") {
+        const cfgCheckDoc = await fsGet(cfg, accessToken, "appConfig/public");
+        if (cfgCheckDoc?.data?.depositBinanceEnabled === false) {
+          return jsonResponse({ ok: false, error: "Binance Pay deposit is currently unavailable. Contact support for manual deposit." }, 403);
+        }
         const bKey = String(env.BINANCE_PAY_API_KEY || "").trim();
         const bSec = String(env.BINANCE_PAY_SECRET_KEY || "").trim();
         if (!bKey || !bSec) {
@@ -3513,6 +3530,7 @@ export default {
           notifId: `n_mp_dep_${Date.now()}`,
           title: "Deposit Verified",
           body: `$${verifiedUsd.toFixed(2)} added to your Advertiser Wallet via Binance Pay.`,
+          targetScreen: "ADVERTISER_WALLET",
           targetId: canonicalDocId,
           now,
         });
@@ -3534,19 +3552,24 @@ export default {
         if (provider !== "EPS" && provider !== "BINANCE_PAY") {
           return jsonResponse({ error: "Unsupported payment gateway" }, 400);
         }
+        if (provider === "EPS" && !gw.epsEnabled) {
+          return jsonResponse({ ok: false, error: "EPS Pay deposit is currently unavailable. Contact support for manual deposit." }, 403);
+        }
+        if (provider === "BINANCE_PAY" && !gw.binanceEnabled) {
+          return jsonResponse({ ok: false, error: "Binance Pay deposit is currently unavailable. Contact support for manual deposit." }, 403);
+        }
         const amountUsd = usdRound(Number(body.amountUsd));
         if (!Number.isFinite(amountUsd) || amountUsd < MP_MIN_DEPOSIT_USD || amountUsd > 5000) {
           return jsonResponse({ error: `Minimum deposit is $${MP_MIN_DEPOSIT_USD.toFixed(2)} USD.` }, 400);
         }
         const amountBdt = Math.round(amountUsd * gw.usdToBdtRate * 100) / 100;
         if ((provider === "EPS" && !gw.epsConfigured) || (provider === "BINANCE_PAY" && !gw.binanceConfigured)) {
+          console.error(`[deposit-init] Missing credentials for ${provider}`);
           return jsonResponse({
             ok: false,
             configured: false,
-            code: "gateway_not_configured",
-            error: provider === "EPS"
-              ? "EPS Pay merchant credentials are not configured on Cloudflare Worker yet."
-              : "Binance Pay merchant API keys are not configured on Cloudflare Worker yet.",
+            code: "gateway_unavailable",
+            error: "This deposit method is temporarily unavailable. Contact support for manual deposit.",
           }, 200);
         }
         const orderId = `mpd_${provider.toLowerCase()}_${Date.now()}_${Math.floor(Math.random() * 9999)}`;
@@ -3593,11 +3616,12 @@ export default {
           // EPS Pay init (requires EPS_INIT_URL, EPS_STORE_ID, EPS_PASSWORD / EPS_SECRET_KEY)
           const initUrl = String(env.EPS_INIT_URL || "").trim();
           if (!initUrl) {
+            console.error("[deposit-init] Missing EPS_INIT_URL");
             return jsonResponse({
               ok: false,
               configured: false,
-              code: "gateway_not_configured",
-              error: "EPS_INIT_URL is not configured on Cloudflare Worker yet.",
+              code: "gateway_unavailable",
+              error: "This deposit method is temporarily unavailable. Contact support for manual deposit.",
             }, 200);
           }
           const epsRes = await fetch(initUrl, {
@@ -3803,6 +3827,7 @@ export default {
             mediaUrls: Array.isArray(cData.mediaUrls) ? cData.mediaUrls : [],
             proofType: pt.proofType,
             proofTypes: pt.proofTypes,
+            textProofLabel: String(s.textProofLabel || cData.textProofLabel || ""),
             allowRecheckOnReject: s.allowRecheckOnReject === true,
             finalizedByAdmin: s.finalizedByAdmin === true,
           };
@@ -3813,6 +3838,7 @@ export default {
             ...c,
             proofType: pt.proofType,
             proofTypes: pt.proofTypes,
+            textProofLabel: String(c.textProofLabel || ""),
             taskUrl: String(c.taskUrl || ""),
             maxPerUser: effectiveMaxPerUser(c),
             minSubmitMinutes: effectiveMinSubmitMinutes(c),
@@ -3825,6 +3851,7 @@ export default {
             ...c,
             proofType: pt.proofType,
             proofTypes: pt.proofTypes,
+            textProofLabel: String(c.textProofLabel || ""),
             taskUrl: String(c.taskUrl || ""),
             maxPerUser: effectiveMaxPerUser(c),
             minSubmitMinutes: effectiveMinSubmitMinutes(c),
@@ -3899,10 +3926,14 @@ export default {
           ? Math.min(120, Math.floor(minSubmitMinutesRaw))
           : 0;
         const { proofTypes, proofType } = normalizeProofTypes(body.proofTypes, body.proofType || "SINGLE_IMAGE");
+        const textProofLabel = proofTypes.includes("TEXT") ? String(body.textProofLabel || "").trim().slice(0, 120) : "";
         const allowRecheck = false; // Controlled per submission on rejection dialog
 
         if (name.length < 3) return jsonResponse({ error: "Task name must be at least 3 characters." }, 400);
         if (instructions.length < 5) return jsonResponse({ error: "Task instructions are required." }, 400);
+        if (proofTypes.includes("TEXT") && textProofLabel.length < 3) {
+          return jsonResponse({ error: "Please specify what text proof is required." }, 400);
+        }
         if (!Number.isFinite(rewardUsd) || rewardUsd < MP_MIN_REWARD_USD) {
           return jsonResponse({ error: `Minimum reward per task is $${MP_MIN_REWARD_USD.toFixed(2)}.` }, 400);
         }
@@ -3969,6 +4000,7 @@ export default {
             allowRecheck,
             proofType,
             proofTypes,
+            textProofLabel,
             durationDays,
             expiresAtMs: durationDays > 0 ? nowMs + durationDays * 86_400_000 : 0,
             status: "ACTIVE",
@@ -4060,9 +4092,15 @@ export default {
           body.proofTypes !== undefined ? body.proofTypes : src.proofTypes,
           body.proofType !== undefined ? body.proofType : (src.proofType || "SINGLE_IMAGE")
         );
+        const textProofLabel = pt.proofTypes.includes("TEXT")
+          ? String(body.textProofLabel !== undefined ? body.textProofLabel : (src.textProofLabel || "")).trim().slice(0, 120)
+          : "";
 
         if (name.length < 3) return jsonResponse({ error: "Task name must be at least 3 characters." }, 400);
         if (instructions.length < 5) return jsonResponse({ error: "Task instructions are required." }, 400);
+        if (pt.proofTypes.includes("TEXT") && textProofLabel.length < 3) {
+          return jsonResponse({ error: "Please specify what text proof is required." }, 400);
+        }
         if (!Number.isFinite(rewardUsd) || rewardUsd < MP_MIN_REWARD_USD) {
           return jsonResponse({ error: `Minimum reward per task is $${MP_MIN_REWARD_USD.toFixed(2)}.` }, 400);
         }
@@ -4128,6 +4166,7 @@ export default {
             allowRecheck: false,
             proofType: pt.proofType,
             proofTypes: pt.proofTypes,
+            textProofLabel,
             durationDays: durDays,
             expiresAtMs: durDays > 0 ? nowMs + durDays * 86_400_000 : 0,
             relaunchedFromId: srcId,
@@ -4272,6 +4311,7 @@ export default {
           status: "RESERVED",
           proofType: pt.proofType,
           proofTypes: pt.proofTypes,
+          textProofLabel: String(c.textProofLabel || ""),
           allowRecheck: false,
           allowRecheckOnReject: false,
           proofText: "",
@@ -4456,6 +4496,7 @@ export default {
           notifId: `n_mp_sub_${nowMs}`,
           title: "New Task Submission",
           body: `${s.workerName || "A worker"} submitted proof for "${c.name || "your task"}". Review within 48h.`,
+          targetScreen: "ADVERTISER_DASHBOARD",
           targetId: sid,
           now,
         });
@@ -4485,6 +4526,9 @@ export default {
         // REJECT -> hold funds in Frozen for 24h; advertiser chooses whether to allow 1x Recheck
         const reason = String(body.rejectReason || "Proof invalid").trim().slice(0, 100);
         const note = String(body.rejectNote || "").trim().slice(0, 400);
+        if (note.length < 10) {
+          return jsonResponse({ error: "Please provide a full rejection reason (minimum 10 characters)." }, 400);
+        }
         const allowRecheckOnReject = !s.recheckUsed && Boolean(body.allowRecheckOnReject);
         const nowMs = Date.now();
         const now = new Date(nowMs);
@@ -4602,6 +4646,7 @@ export default {
             notifId: `n_mp_rch_${nowMs}`,
             title: "Worker Requested Recheck",
             body: `${s.workerName || "Worker"} requested a recheck on "${s.campaignName || "your task"}".`,
+            targetScreen: "ADVERTISER_DASHBOARD",
             targetId: sid,
             now,
           });
@@ -4633,6 +4678,7 @@ export default {
           notifId: `n_mp_apl_${nowMs}`,
           title: "Admin Appeal Filed",
           body: `${s.workerName || "Worker"} appealed the rejection on "${s.campaignName || "your task"}".`,
+          targetScreen: "ADVERTISER_DASHBOARD",
           targetId: sid,
           now,
         });
@@ -4703,6 +4749,7 @@ export default {
           notifId: `n_mp_cb_a_${nowMs}`,
           title: "Chargeback Request Sent",
           body: `Your chargeback request for "${s.campaignName || "your task"}" is under Admin review.`,
+          targetScreen: "ADVERTISER_DASHBOARD",
           targetId: sid,
           now,
         }).catch(() => {});
@@ -5122,6 +5169,7 @@ export default {
               body: shouldFreeSlot
                 ? `Admin upheld rejection on "${s.campaignName || "task"}" — 1 slot reopened.`
                 : `Admin upheld rejection on "${s.campaignName || "task"}" — $${rewardUsd.toFixed(2)} refunded.`,
+              targetScreen: "ADVERTISER_DASHBOARD",
               targetId: sDoc.id,
               now,
             }),
@@ -5246,6 +5294,7 @@ export default {
               body: campCancelled
                 ? `$${rewardUsd.toFixed(2)} refunded to your Available balance for "${s.campaignName || "your task"}".`
                 : `$${rewardUsd.toFixed(2)} restored to Escrow & 1 slot reopened for "${s.campaignName || "your task"}".`,
+              targetScreen: "ADVERTISER_DASHBOARD",
               targetId: sDoc.id,
               now,
             }),
@@ -5295,6 +5344,7 @@ export default {
             notifId: `n_mp_cbrej_a_${nowMs}`,
             title: "Chargeback Declined",
             body: `Admin reviewed and declined chargeback for "${s.campaignName || "your task"}"${adminNote ? `: ${adminNote}` : "."}`,
+            targetScreen: "ADVERTISER_DASHBOARD",
             targetId: sDoc.id,
             now,
           }).catch(() => {});
@@ -5331,6 +5381,7 @@ export default {
             notifId: `n_mp_adm_c_${nowMs}`,
             title: nextStatus === "PAUSED" ? "Task Paused by Admin" : "Task Resumed by Admin",
             body: `"${c.name || "Your task"}" was ${nextStatus === "PAUSED" ? "paused" : "resumed"} by Admin.`,
+            targetScreen: "ADVERTISER_DASHBOARD",
             targetId: cid,
             now,
           }).catch(() => {});
@@ -5367,6 +5418,7 @@ export default {
           notifId: `n_mp_adm_cx_${nowMs}`,
           title: "Task Cancelled by Admin",
           body: `"${c.name || "Your task"}" was cancelled. $${refundUsd.toFixed(2)} refunded to Available.`,
+          targetScreen: "ADVERTISER_DASHBOARD",
           targetId: cid,
           now,
         }).catch(() => {});
@@ -5412,6 +5464,9 @@ export default {
         }
         const reason = String(body.rejectReason || "Proof invalid").trim().slice(0, 100);
         const note = String(body.rejectNote || "").trim().slice(0, 400);
+        if (note.length < 10) {
+          return jsonResponse({ error: "Please provide a full rejection reason (minimum 10 characters)." }, 400);
+        }
         const allowRecheckOnReject = !s.recheckUsed && Boolean(body.allowRecheckOnReject);
         const nowMs = Date.now();
         const now = new Date(nowMs);
@@ -5464,6 +5519,7 @@ export default {
             notifId: `n_mp_adm_rej_a_${nowMs}`,
             title: "Submission Reviewed by Admin",
             body: `Admin rejected a submission for "${s.campaignName || "your task"}" (${reason}).`,
+            targetScreen: "ADVERTISER_DASHBOARD",
             targetId: sid,
             now,
           }),

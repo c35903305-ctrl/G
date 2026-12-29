@@ -441,10 +441,18 @@ private fun AdminRejectSubmissionDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("admin_sub_reject_reason_input"),
                 )
+                val noteValid = note.trim().length >= 10
                 OutlinedTextField(
                     value = note,
                     onValueChange = { note = it.take(300) },
-                    label = { Text("Additional note (optional)") },
+                    label = { Text("Full rejection reason (min 10 chars) *") },
+                    isError = note.isNotEmpty() && !noteValid,
+                    supportingText = {
+                        Text(
+                            if (noteValid) "Ready (${note.trim().length} chars)"
+                            else "Required: minimum 10 characters (${note.trim().length}/10)"
+                        )
+                    },
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth().testTag("admin_sub_reject_note_input"),
                 )
@@ -471,7 +479,7 @@ private fun AdminRejectSubmissionDialog(
         confirmButton = {
             Button(
                 onClick = { onConfirm(reason.trim().ifBlank { "Rejected by Admin" }, note.trim(), allowRecheck && !submission.recheckUsed) },
-                enabled = !isBusy,
+                enabled = !isBusy && note.trim().length >= 10,
                 colors = ButtonDefaults.buttonColors(containerColor = RoseError),
                 modifier = Modifier.testTag("admin_sub_reject_confirm_btn"),
             ) {

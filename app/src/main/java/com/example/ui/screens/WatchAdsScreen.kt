@@ -97,9 +97,9 @@ fun WatchAdsScreen(
     suspend fun loadStatus() {
         isLoading = true
         errorMsg = null
-        if (!BackendApiClient.isConfigured()) {
+        if (!BackendApiClient.awaitConfigured(6000L)) {
             isLoading = false
-            errorMsg = if (isBn) "সার্ভার কনফিগারেশন এখনো সম্পন্ন হয়নি।" else "Server is not configured yet."
+            errorMsg = if (isBn) "ভিডিও সেবা সাময়িকভাবে অনুপলব্ধ। কিছুক্ষণ পর আবার চেষ্টা করুন।" else "Video ads are temporarily unavailable. Please try again shortly."
             return
         }
         BackendApiClient.post("/api/ads/watch-status", JSONObject())
