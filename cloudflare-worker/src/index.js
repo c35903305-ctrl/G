@@ -1868,13 +1868,30 @@ export default {
     const path = url.pathname.replace(/\/+$/, "") || "/";
     const cfg = getEnvConfig(env);
 
-    // CryptAPI HTTPS domain ownership verification file route (exact secret-configured match)
-    const verifyPathRaw = String(env.CRYPTAPI_VERIFY_PATH || "").trim();
-    const verifyContent = String(env.CRYPTAPI_VERIFY_CONTENT || "").trim();
-    if (request.method === "GET" && verifyPathRaw && verifyContent) {
-      const normalizedVerifyPath = ("/" + verifyPathRaw.replace(/^\/+/, "")).replace(/\/+$/, "");
-      if (path === normalizedVerifyPath) {
-        return new Response(verifyContent, {
+    // CryptAPI HTTPS domain ownership verification file route (supports GET & HEAD)
+    if (request.method === "GET" || request.method === "HEAD") {
+      const verifyContent = String(env.CRYPTAPI_VERIFY_CONTENT || "").trim().replace(/^["']|["']$/g, "");
+      const verifyPathRaw = String(env.CRYPTAPI_VERIFY_PATH || "").trim().replace(/^["']|["']$/g, "");
+      let normalizedVerifyPath = "/.well-known/cryptapi-verification.txt";
+      if (verifyPathRaw) {
+        try {
+          if (/^https?:\/\//i.test(verifyPathRaw)) {
+            normalizedVerifyPath = new URL(verifyPathRaw).pathname.replace(/\/+$/, "");
+          } else {
+            normalizedVerifyPath = ("/" + verifyPathRaw.replace(/^\/+/, "")).replace(/\/+$/, "");
+          }
+        } catch {
+          normalizedVerifyPath = ("/" + verifyPathRaw.replace(/^\/+/, "")).replace(/\/+$/, "");
+        }
+      }
+      if (path === normalizedVerifyPath || path === "/.well-known/cryptapi-verification.txt") {
+        if (!verifyContent) {
+          return new Response("CRYPTAPI_VERIFY_CONTENT secret is not set in Cloudflare Worker.", {
+            status: 404,
+            headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" },
+          });
+        }
+        return new Response(request.method === "HEAD" ? null : verifyContent, {
           status: 200,
           headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" },
         });
