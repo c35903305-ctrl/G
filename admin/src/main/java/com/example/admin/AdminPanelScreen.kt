@@ -336,6 +336,8 @@ fun AdminPanelScreen(
                                 6 -> AdminRoute.NEWS
                                 7 -> AdminRoute.BROADCAST
                                 8 -> AdminRoute.SETTINGS
+                                9 -> AdminRoute.ROADMAP
+                                10 -> AdminRoute.EARN_ITEMS
                                 else -> AdminRoute.DASHBOARD
                             }
                         },
@@ -411,6 +413,11 @@ fun AdminPanelScreen(
                         onRefresh = vm::loadRoadmap,
                         onSave = vm::saveRoadmapItem,
                         onDelete = vm::deleteRoadmapItem,
+                    )
+                    AdminRoute.EARN_ITEMS -> AdminEarnItemsScreen(
+                        config = state.config,
+                        isBusy = state.isBusy,
+                        onSaveConfig = vm::saveConfig,
                     )
                     AdminRoute.BROADCAST -> AdminBroadcastScreen(
                         isBusy = state.isBusy,

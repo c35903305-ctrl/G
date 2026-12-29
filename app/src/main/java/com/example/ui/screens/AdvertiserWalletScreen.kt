@@ -527,7 +527,7 @@ fun AdvertiserWalletScreen(
                                         .put("orderId", binanceOrderId.trim()),
                                 ).onSuccess { resp ->
                                     if (!resp.optBoolean("ok", false)) {
-                                        errorMsg = resp.optString("error").ifBlank { "Payment rejected. Please contact support if needed." }
+                                        errorMsg = "could not verify please contact support"
                                     } else {
                                         val credited = resp.optDouble("amountUsd", parsedAmount)
                                         feedbackMsg = if (isBn) {
@@ -538,7 +538,7 @@ fun AdvertiserWalletScreen(
                                         binanceOrderId = ""
                                         loadOverview()
                                     }
-                                }.onFailure { errorMsg = it.message ?: "Payment verification failed. Please contact support." }
+                                }.onFailure { errorMsg = "could not verify please contact support" }
                                 submitting = false
                             }
                         },

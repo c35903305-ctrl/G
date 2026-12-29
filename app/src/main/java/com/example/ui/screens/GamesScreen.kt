@@ -172,204 +172,179 @@ fun GamesScreen(
         BackHandler { activeGame = null }
     }
 
+    var selectedEarnKey by remember { mutableStateOf<String?>(null) }
+
+    val lastCheckInMs = user?.lastCheckInAt?.toDate()?.time
+    val checkedInToday = lastCheckInMs != null && ServerTimeProvider.sameUtcDay(lastCheckInMs, ServerTimeProvider.nowUtcMs())
+    val checkInUserCoins = cfg.dailyCheckInCoins.coerceAtLeast(1L)
+
+    val earnItems = remember(cfg, checkedInToday, state.nextCheckInRemainingSec, checkInUserCoins, strings.isBengali) {
+        val isBn = strings.isBengali
+        buildList {
+            add(
+                EarnListItem(
+                    key = "checkin",
+                    title = strings.dailyCheckIn,
+                    subtitle = if (checkedInToday) {
+                        "${strings.checkInNextIn} ${AppConstants.formatCountdown(state.nextCheckInRemainingSec)}"
+                    } else {
+                        strings.checkInReady
+                    },
+                    description = if (isBn) {
+                        "প্রতিদিন লগইন করে বোনাস পাতা সংগ্রহ করুন। প্রতিদিন UTC সময় অনুযায়ী রিসেট হয়।"
+                    } else {
+                        "Claim your daily bonus Leaves every day. Resets daily at 00:00 UTC."
+                    },
+                    badge = "+$checkInUserCoins ${strings.coinsLabel}",
+                    actionLabel = if (checkedInToday) strings.checkInDone else strings.checkInClaimBtn,
+                    actionEnabled = !checkedInToday && !state.isBusy,
+                    logoUrl = cfg.earnCheckInLogoUrl,
+                    policy = cfg.earnCheckInPolicy,
+                    accent = ElectricEmerald,
+                    icon = if (checkedInToday) Icons.Filled.CheckCircle else Icons.Filled.VerifiedUser,
+                    testTag = "earn_card_checkin",
+                )
+            )
+            if (cfg.socialEnabled) {
+                add(
+                    EarnListItem(
+                        key = "social",
+                        title = if (isBn) "সোশ্যাল (Instagram)" else "Social (Instagram)",
+                        subtitle = if (isBn) "লাইক ও ফলো আলাদা পেজে" else "Separate Like & Follow task pages",
+                        description = if (isBn) {
+                            "Instagram-এ লাইক ও ফলো টাস্ক সম্পন্ন করে দ্রুত পাতা আয় করুন। প্রতিটি টাস্কের আলাদা স্পট ও রিওয়ার্ড দেখুন।"
+                        } else {
+                            "Complete Instagram Like and Follow tasks to earn Leaves with live spot availability."
+                        },
+                        badge = if (isBn) "শুধু Instagram" else "Instagram Only",
+                        actionLabel = if (isBn) "সোশ্যাল টাস্ক খুলুন" else "Open Social Tasks",
+                        actionEnabled = true,
+                        logoUrl = cfg.earnSocialLogoUrl,
+                        policy = cfg.earnSocialPolicy,
+                        accent = Color(0xFFD63E88),
+                        icon = Icons.Filled.Favorite,
+                        testTag = "earn_card_social",
+                    )
+                )
+            }
+            if (cfg.offerwallEnabled) {
+                add(
+                    EarnListItem(
+                        key = "offerwall",
+                        title = if (isBn) "অফারওয়াল (Offers)" else "Offerwall (Offers)",
+                        subtitle = if (isBn) "অফার, সার্ভে ও শর্টলিংক" else "Offers, surveys & shortlinks",
+                        description = if (isBn) {
+                            "কোনো অতিরিক্ত লগইন ছাড়াই অফার, সার্ভে ও শর্টলিংক সম্পন্ন করে স্বয়ংক্রিয়ভাবে পাতা অর্জন করুন।"
+                        } else {
+                            "Complete offers, surveys, and links with automatic Leave credit — no extra login needed."
+                        },
+                        badge = if (isBn) "অটো ক্রেডিট" else "Auto Credit",
+                        actionLabel = if (isBn) "অফারওয়াল খুলুন" else "Open Offerwall",
+                        actionEnabled = true,
+                        logoUrl = cfg.earnOfferwallLogoUrl,
+                        policy = cfg.earnOfferwallPolicy,
+                        accent = CyberCyan,
+                        icon = Icons.Filled.Public,
+                        testTag = "earn_card_offerwall",
+                    )
+                )
+            }
+            add(
+                EarnListItem(
+                    key = "marketplace",
+                    title = if (isBn) "টাস্ক (Tasks)" else "Tasks Marketplace",
+                    subtitle = if (isBn) "রেফারেল, ফলো, লাইক ও ভিউ টাস্ক" else "Referral, follow, like & view tasks",
+                    description = if (isBn) {
+                        "অ্যাডভার্টাইজারদের দেওয়া বিভিন্ন টাস্ক সম্পন্ন করে ও প্রমাণ জমা দিয়ে পাতা আয় করুন।"
+                    } else {
+                        "Complete advertiser-posted tasks including referrals, follows, likes, and views to earn Leaves."
+                    },
+                    badge = if (isBn) "মার্কেটপ্লেস" else "Marketplace",
+                    actionLabel = if (isBn) "টাস্ক ব্রাউজ করুন" else "Browse Tasks",
+                    actionEnabled = true,
+                    logoUrl = cfg.earnTasksLogoUrl,
+                    policy = cfg.earnTasksPolicy,
+                    accent = ElectricEmerald,
+                    icon = Icons.Filled.AutoAwesome,
+                    testTag = "earn_card_refer_marketplace",
+                )
+            )
+            add(
+                EarnListItem(
+                    key = "watch_ads",
+                    title = if (isBn) "অ্যাড দেখে আয়" else "Watch & Earn",
+                    subtitle = if (isBn) "ভিডিও অ্যাড সম্পূর্ণ দেখে আয়" else "Watch full video ads to earn",
+                    description = if (isBn) {
+                        "ছোট ভিডিও অ্যাড সম্পূর্ণ দেখুন এবং তাৎক্ষণিকভাবে পাতা অর্জন করুন। অ্যাড অসম্পূর্ণ রাখলে রিওয়ার্ড যোগ হবে না।"
+                    } else {
+                        "Watch short rewarded video ads to completion to earn Leaves instantly."
+                    },
+                    badge = if (isBn) "ভিডিও রিওয়ার্ড" else "Video Ads",
+                    actionLabel = if (isBn) "ভিডিও দেখুন" else "Start Watching",
+                    actionEnabled = true,
+                    logoUrl = cfg.earnWatchAdsLogoUrl,
+                    policy = cfg.earnWatchAdsPolicy,
+                    accent = AmberGold,
+                    icon = Icons.Filled.CardGiftcard,
+                    testTag = "earn_card_watch_ads",
+                )
+            )
+        }
+    }
+
+    val activeEarnItem = remember(selectedEarnKey, earnItems) {
+        selectedEarnKey?.let { key -> earnItems.firstOrNull { it.key == key } }
+    }
+    if (activeEarnItem != null) {
+        BackHandler { selectedEarnKey = null }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (currentGame == null) {
-            SectionHeader(title = strings.gamesTitle, subtitle = null)
-
-            // Prominent Daily Check-In Graphic Card matching internal game card style
-            val lastCheckInMs = user?.lastCheckInAt?.toDate()?.time
-            val checkedInToday = lastCheckInMs != null && ServerTimeProvider.sameUtcDay(lastCheckInMs, ServerTimeProvider.nowUtcMs())
-            val checkInUserCoins = cfg.dailyCheckInCoins.coerceAtLeast(1L)
-            val isPreview = LocalInspectionMode.current
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(152.dp)
-                    .shadow(10.dp, RoundedCornerShape(24.dp), spotColor = Color(0xFF10543C).copy(alpha = 0.28f))
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(Color(0xFF103F2E)),
-            ) {
-                if (!isPreview) {
-                    AsyncImage(
-                        model = R.drawable.img_earn_checkin_bg,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                scaleX = 1.14f
-                                scaleY = 1.14f
-                            },
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(Color(0xF20A2F22), Color(0xD20C3627), Color(0x360C3627))
-                            )
-                        ),
-                )
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(18.dp),
-                    verticalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background((if (checkedInToday) ElectricEmerald else AmberGold).copy(alpha = 0.26f)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = if (checkedInToday) Icons.Filled.CheckCircle else Icons.Filled.VerifiedUser,
-                                    contentDescription = null,
-                                    tint = if (checkedInToday) ElectricEmerald else Color(0xFFF3D9A4),
-                                    modifier = Modifier.size(22.dp),
-                                )
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Column {
-                                Text(
-                                    text = strings.dailyCheckIn,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = if (checkedInToday) {
-                                        "${strings.checkInNextIn} ${AppConstants.formatCountdown(state.nextCheckInRemainingSec)}"
-                                    } else {
-                                        strings.checkInReady
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = Color(0xFFE3F0E7),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
+        if (currentGame == null && activeEarnItem != null) {
+            EarnItemDetailView(
+                item = activeEarnItem,
+                isBn = strings.isBengali,
+                onBack = { selectedEarnKey = null },
+                onAction = {
+                    when (activeEarnItem.key) {
+                        "checkin" -> {
+                            onClaimCheckIn()
                         }
-                        Spacer(Modifier.width(8.dp))
-                        Surface(shape = CircleShape, color = Color(0xE6332A19)) {
-                            Text(
-                                text = "+$checkInUserCoins ${strings.coinsLabel}",
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFFF3D9A4),
-                            )
+                        "social" -> {
+                            selectedEarnKey = null
+                            onOpenSocialLikes()
+                        }
+                        "offerwall" -> {
+                            selectedEarnKey = null
+                            onOpenOfferwall()
+                        }
+                        "marketplace" -> {
+                            selectedEarnKey = null
+                            onOpenReferMarketplace()
+                        }
+                        "watch_ads" -> {
+                            selectedEarnKey = null
+                            onOpenWatchAds()
                         }
                     }
-                    Button(
-                        onClick = onClaimCheckIn,
-                        enabled = !checkedInToday && !state.isBusy,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color.White,
-                            contentColor = Color(0xFF10543C),
-                            disabledContainerColor = Color.White.copy(alpha = 0.24f),
-                            disabledContentColor = Color.White,
-                        ),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("daily_checkin_btn"),
-                    ) {
-                        Icon(
-                            imageVector = if (checkedInToday) Icons.Filled.Schedule else Icons.Filled.CheckCircle,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (checkedInToday) strings.checkInDone else strings.checkInClaimBtn,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                }
-            }
+                },
+            )
+        } else if (currentGame == null) {
+            SectionHeader(title = strings.gamesTitle, subtitle = if (strings.isBengali) "যেকোনো টাস্ক বেছে নিয়ে বিস্তারিত দেখুন" else "Tap any item to view details & policy")
 
-            if (cfg.socialEnabled) {
-                EarnSectionGraphicCard(
-                    title = if (strings.isBengali) "সোশ্যাল (Instagram)" else "Social (Instagram)",
-                    description = if (strings.isBengali) "লাইক ও ফলো আলাদা পেজে — স্পট ও রিওয়ার্ড দেখে নিন" else "Separate Like & Follow task pages with live spots",
-                    badgeText = if (strings.isBengali) "শুধু Instagram" else "Instagram Only",
-                    actionText = if (strings.isBengali) "খুলুন" else "Open",
-                    icon = Icons.Filled.Favorite,
-                    drawableRes = R.drawable.img_earn_social_bg,
-                    baseColor = Color(0xFF281227),
-                    scrimColors = listOf(Color(0xF01D0F1E), Color(0xCD1D1723), Color(0x321D0F1E)),
-                    accentColor = Color(0xFFFFCEE6),
-                    accentPillBg = Color(0xD9491B3D),
-                    onClick = onOpenSocialLikes,
-                    testTag = "earn_card_social",
+            earnItems.forEach { item ->
+                EarnListCard(
+                    item = item,
+                    isBn = strings.isBengali,
+                    onClick = { selectedEarnKey = item.key },
                 )
             }
-
-            if (cfg.offerwallEnabled) {
-                EarnSectionGraphicCard(
-                    title = if (strings.isBengali) "অফারওয়াল (Offers)" else "Offerwall (Offers)",
-                    description = if (strings.isBengali) "লগইন ছাড়াই অফার, সার্ভে ও শর্টলিংক করুন" else "Complete offers, surveys & links — no extra login",
-                    badgeText = if (strings.isBengali) "অটো ক্রেডিট" else "Auto Credit",
-                    actionText = if (strings.isBengali) "খুলুন" else "Open",
-                    icon = Icons.Filled.Public,
-                    drawableRes = R.drawable.img_earn_offerwall_bg,
-                    baseColor = Color(0xFF0A2E33),
-                    scrimColors = listOf(Color(0xF0082529), Color(0xCB0A3035), Color(0x300A3035)),
-                    accentColor = Color(0xFFA6F2FA),
-                    accentPillBg = Color(0xD90E474E),
-                    onClick = onOpenOfferwall,
-                    testTag = "earn_card_offerwall",
-                )
-            }
-
-            EarnSectionGraphicCard(
-                title = if (strings.isBengali) "টাস্ক (Tasks)" else "Tasks",
-                description = if (strings.isBengali) "রেফারেল, ফলো, লাইক, ভিউসহ বিভিন্ন টাস্ক করে Leaves আয় করুন" else "Complete referral, follow, like, view & more tasks to earn Leaves",
-                badgeText = if (strings.isBengali) "টাস্ক মার্কেট" else "Marketplace",
-                actionText = if (strings.isBengali) "দেখুন" else "Browse",
-                icon = Icons.Filled.AutoAwesome,
-                drawableRes = R.drawable.img_earn_checkin_bg,
-                baseColor = Color(0xFF0E3B2B),
-                scrimColors = listOf(Color(0xF00A2D21), Color(0xCC114756), Color(0x380E3B2B)),
-                accentColor = Color(0xFFA7F3D0),
-                accentPillBg = Color(0xD9115E59),
-                onClick = onOpenReferMarketplace,
-                testTag = "earn_card_refer_marketplace",
-            )
-
-            EarnSectionGraphicCard(
-                title = if (strings.isBengali) "অ্যাড দেখে আয়" else "Watch & Earn",
-                description = if (strings.isBengali) "ভিডিও অ্যাড সম্পূর্ণ দেখুন এবং সাথে সাথে পাতা আয় করুন" else "Finish short video ads to earn Leaves instantly",
-                badgeText = if (strings.isBengali) "ভিডিও রিওয়ার্ড" else "Video Ads",
-                actionText = if (strings.isBengali) "দেখুন" else "Watch",
-                icon = Icons.Filled.AutoAwesome,
-                drawableRes = R.drawable.img_earn_offerwall_bg,
-                baseColor = Color(0xFF1E293B),
-                scrimColors = listOf(Color(0xF00F172A), Color(0xCC1E3A5F), Color(0x360F172A)),
-                accentColor = Color(0xFFFDE68A),
-                accentPillBg = Color(0xD945330A),
-                onClick = onOpenWatchAds,
-                testTag = "earn_card_watch_ads",
-            )
         } else {
             val (gameTitle, gameArtwork, used, limit, gameCd) = when (currentGame) {
                 TaskType.CAPTCHA -> GameMeta(strings.gameCaptcha, R.drawable.game_captcha_bg_1798142516586, captchaUsed, cfg.captchaDailyLimit, captchaCd)
@@ -490,6 +465,265 @@ private data class GameMeta(
     val limit: Long,
     val cooldownSec: Long,
 )
+
+private data class EarnListItem(
+    val key: String,
+    val title: String,
+    val subtitle: String,
+    val description: String,
+    val badge: String,
+    val actionLabel: String,
+    val actionEnabled: Boolean,
+    val logoUrl: String,
+    val policy: String,
+    val accent: Color,
+    val icon: ImageVector,
+    val testTag: String,
+)
+
+@Composable
+private fun EarnListCard(
+    item: EarnListItem,
+    isBn: Boolean,
+    onClick: () -> Unit,
+) {
+    val dark = isAppDarkTheme()
+    GlassCard(
+        cornerRadius = 18.dp,
+        elevation = 4.dp,
+        onClick = onClick,
+        contentPadding = PaddingValues(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(item.testTag),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Left Logo (Admin-uploaded image URL or crisp fallback icon)
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(item.accent.copy(alpha = if (dark) 0.22f else 0.14f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (item.logoUrl.startsWith("http")) {
+                    AsyncImage(
+                        model = item.logoUrl,
+                        contentDescription = item.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Icon(
+                        imageVector = item.icon,
+                        contentDescription = item.title,
+                        tint = item.accent,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
+            }
+
+            // Right Details beside logo
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = item.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Surface(
+                        shape = CircleShape,
+                        color = item.accent.copy(alpha = if (dark) 0.22f else 0.14f),
+                    ) {
+                        Text(
+                            text = item.badge,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (dark) Color.White else item.accent,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+                Text(
+                    text = item.subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (item.policy.isNotBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.VerifiedUser,
+                            contentDescription = null,
+                            tint = ElectricEmerald,
+                            modifier = Modifier.size(12.dp),
+                        )
+                        Text(
+                            text = if (isBn) "নীতিমালা যুক্ত আছে" else "Policy included",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ElectricEmerald,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EarnItemDetailView(
+    item: EarnListItem,
+    isBn: Boolean,
+    onBack: () -> Unit,
+    onAction: () -> Unit,
+) {
+    val dark = isAppDarkTheme()
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.testTag("earn_detail_back_btn"),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = if (isBn) "ফিরে যান" else "Back",
+                    tint = MaterialTheme.colorScheme.onBackground,
+                )
+            }
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = item.title,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.weight(1f),
+            )
+            StatusChip(text = item.badge, color = item.accent)
+        }
+
+        GlassCard(accentBorder = item.accent.copy(alpha = 0.45f), elevation = 6.dp) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(item.accent.copy(alpha = if (dark) 0.24f else 0.14f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (item.logoUrl.startsWith("http")) {
+                        AsyncImage(
+                            model = item.logoUrl,
+                            contentDescription = item.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = item.icon,
+                            contentDescription = item.title,
+                            tint = item.accent,
+                            modifier = Modifier.size(34.dp),
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = item.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = item.subtitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = item.description,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+
+        if (item.policy.isNotBlank()) {
+            GlassCard(
+                accentBorder = AmberGold.copy(alpha = 0.55f),
+                elevation = 4.dp,
+                contentPadding = PaddingValues(14.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.VerifiedUser,
+                        contentDescription = null,
+                        tint = AmberGold,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = if (isBn) "নীতিমালা ও নির্দেশনা" else "Policy & Guidelines",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = item.policy,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        Button(
+            onClick = onAction,
+            enabled = item.actionEnabled,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .testTag("earn_detail_action_btn"),
+        ) {
+            Text(text = item.actionLabel, fontWeight = FontWeight.Bold)
+        }
+    }
+}
 
 @Composable
 private fun EarnSectionGraphicCard(

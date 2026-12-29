@@ -54,6 +54,7 @@ internal enum class AdminRoute(val label: String) {
     CONTESTS("Contests"),
     NEWS("News & Updates"),
     ROADMAP("Roadmap"),
+    EARN_ITEMS("Earn Items"),
     BROADCAST("Broadcast Push"),
     SETTINGS("System Settings"),
 }
@@ -142,6 +143,17 @@ internal fun AdminMoreScreen(
                 badgeText = null,
                 testTag = "admin_menu_roadmap",
                 onClick = { onNavigate(AdminRoute.ROADMAP) },
+            )
+        }
+        item {
+            AdminMenuTile(
+                icon = Icons.Filled.Campaign,
+                accent = ElectricEmerald,
+                title = "Earn Items (Logos & Policy)",
+                subtitle = "Upload logos & edit per-item policy text",
+                badgeText = null,
+                testTag = "admin_menu_earn_items",
+                onClick = { onNavigate(AdminRoute.EARN_ITEMS) },
             )
         }
         item {

@@ -68,10 +68,10 @@ import com.example.ui.theme.RoseError
 import java.util.Locale
 import kotlin.math.max
 
-private val HeroForestStart = Color(0xFF064E3B)
-private val HeroForestMid = Color(0xFF0A664B)
-private val HeroForestEnd = Color(0xFF0D7A58)
-private val VioletAccent = Color(0xFF8B5CF6)
+private val HeroForestStart = Color(0xFF103D2B)
+private val HeroForestMid = Color(0xFF176B45)
+private val HeroForestEnd = Color(0xFF32A875)
+private val VioletAccent = Color(0xFF4B83C5)
 
 @Composable
 fun AdminDashboardTab(
@@ -292,6 +292,28 @@ fun AdminDashboardTab(
                         modifier = Modifier.weight(1f),
                         testTag = "kpi_disputes_card",
                         onClick = { onOpenTab(1) },
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    DashboardKpiCard(
+                        title = "Roadmap",
+                        value = "Add / Edit",
+                        subtitle = "Manage milestones",
+                        icon = Icons.Filled.TrendingUp,
+                        accent = AmberGold,
+                        modifier = Modifier.weight(1f),
+                        testTag = "kpi_roadmap_card",
+                        onClick = { onOpenTab(9) },
+                    )
+                    DashboardKpiCard(
+                        title = "Earn Items",
+                        value = "Logos",
+                        subtitle = "Logo & policy editor",
+                        icon = Icons.Filled.AccountBalanceWallet,
+                        accent = ElectricEmerald,
+                        modifier = Modifier.weight(1f),
+                        testTag = "kpi_earn_items_card",
+                        onClick = { onOpenTab(10) },
                     )
                 }
             }

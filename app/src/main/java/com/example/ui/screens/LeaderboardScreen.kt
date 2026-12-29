@@ -20,11 +20,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,6 +48,7 @@ import com.example.core.LeafLevels
 import com.example.core.LocalStrings
 import com.example.core.ProfitCalculator
 import com.example.data.model.LeaderboardEntry
+import com.example.data.model.ReferralContestEntry
 import com.example.ui.components.CoinPill
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.GlassCard
@@ -50,7 +58,9 @@ import com.example.ui.components.LeafTokenIcon
 import com.example.ui.components.StatusChip
 import com.example.ui.components.isAppDarkTheme
 import com.example.ui.theme.AmberGold
-import com.example.ui.theme.EmeraldPressed
+import com.example.ui.theme.CyberCyan
+import com.example.ui.theme.DeepEmerald
+import com.example.ui.theme.EmeraldAccent
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.viewmodel.MainUiState
 
@@ -61,267 +71,377 @@ fun LeaderboardScreen(
     showBackButton: Boolean = true,
 ) {
     val strings = LocalStrings.current
+    val isBn = strings.isBengali
     val dark = isAppDarkTheme()
-    val entries = state.leaderboard.take(100)
+    var selectedSection by remember { mutableIntStateOf(0) } // 0 = Top 100 Earners, 1 = Top 100 Referrers
+
+    val earners = state.leaderboard.take(100)
+    val referrers = state.referralContest.take(100)
     val myUid = state.user?.userId.orEmpty()
-    val myIndex = entries.indexOfFirst { it.userId == myUid }
-    val myMonthlyCoins = if (state.user?.earnedMonth == state.currentMonthIso) {
-        state.user.monthlyEarned
-    } else {
-        0L
-    }
+    val myMonthlyCoins = if (state.user?.earnedMonth == state.currentMonthIso) state.user.monthlyEarned else 0L
+    val myActiveRefs = maxOf(state.verifiedActiveReferrals, state.user?.activeReferralCount ?: 0L)
+    val myRefIncome = state.user?.referralIncome ?: 0L
     val myLevel = LeafLevels.resolve(state.user?.totalEarned ?: 0L).current
     val myBdt = ProfitCalculator.round2(
         ProfitCalculator.coinsToBdt(myMonthlyCoins, state.config.coinsPerUsd, state.usdtToBdtRate)
     )
     val monthLabel = AppConstants.formatMonthLabel(state.currentMonthIso)
 
-    // When NOT in Top 100, strictly show percentile — never a rank number
-    val positionLabel = when {
-        myIndex >= 0 -> "#${myIndex + 1}"
+    val myEarnerIdx = earners.indexOfFirst { it.userId == myUid }
+    val myRefIdx = referrers.indexOfFirst { it.userId == myUid }
+
+    val earnerPosLabel = when {
+        myEarnerIdx >= 0 -> "#${myEarnerIdx + 1}"
         state.leaderboardPercentile != null -> {
             val pct = state.leaderboardPercentile.coerceIn(1, 99)
-            if (strings.isBengali) "শীর্ষ $pct%" else "Top $pct%"
+            if (isBn) "শীর্ষ $pct%" else "Top $pct%"
         }
-        else -> if (strings.isBengali) "শীর্ষের বাইরে" else "Outside Top 100"
+        else -> if (isBn) "শীর্ষ ১০০-এর বাইরে" else "Outside Top 100"
+    }
+    val refPosLabel = when {
+        myRefIdx >= 0 -> "#${myRefIdx + 1}"
+        else -> if (isBn) "শীর্ষ ১০০-এর বাইরে" else "Outside Top 100"
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        // Header with optional Back Button
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (showBackButton) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("leaderboard_back_btn"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = strings.navHome,
-                            tint = MaterialTheme.colorScheme.onBackground,
-                        )
-                    }
-                    Spacer(Modifier.width(4.dp))
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = strings.leaderboardTitle,
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "${strings.leaderboardSubtitle} • $monthLabel",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                StatusChip(text = monthLabel.substringBefore(" "), color = AmberGold)
-            }
-        }
+    val tabs = if (isBn) {
+        listOf("শীর্ষ ১০০ আর্নার", "শীর্ষ ১০০ রেফারার")
+    } else {
+        listOf("Top 100 Earners", "Top 100 Referrers")
+    }
 
-        // User's Own Monthly Position Card (Rank #1..#100 OR Percentile if outside Top 100)
-        item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .shadow(10.dp, RoundedCornerShape(24.dp), spotColor = EmeraldPrimary.copy(alpha = 0.28f))
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(
-                        Brush.linearGradient(listOf(EmeraldPressed, EmeraldPrimary, Color(0xFF1F382E)))
-                    )
-                    .padding(18.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Header
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (showBackButton) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.testTag("leaderboard_back_btn"),
                 ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        LeafLevelBadge(level = myLevel, size = 46.dp, showLevelPill = true)
-                        Spacer(Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                text = strings.yourRank,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Color.White.copy(alpha = 0.82f),
-                            )
-                            Text(
-                                text = positionLabel,
-                                style = if (myIndex >= 0) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = "Lv ${myLevel.level} • ${myLevel.displayName(strings.isBengali)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = myLevel.rimColor,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            text = strings.monthlyIncome,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.8f),
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            LeafTokenIcon(size = 18.dp)
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                text = AppConstants.formatCoins(myMonthlyCoins),
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                            )
-                        }
-                        Text(
-                            text = "≈ ৳$myBdt",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color(0xFFD5F2E5),
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = strings.navHome,
+                        tint = MaterialTheme.colorScheme.onBackground,
+                    )
                 }
+                Spacer(Modifier.width(4.dp))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = strings.leaderboardTitle,
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${strings.leaderboardSubtitle} • $monthLabel",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            StatusChip(text = monthLabel.substringBefore(" "), color = AmberGold)
+        }
+
+        // Two-Section Switcher: Top 100 Earners | Top 100 Referrers
+        PrimaryTabRow(
+            selectedTabIndex = selectedSection,
+            containerColor = Color.Transparent,
+        ) {
+            tabs.forEachIndexed { idx, label ->
+                Tab(
+                    selected = selectedSection == idx,
+                    onClick = { selectedSection = idx },
+                    text = {
+                        Text(
+                            text = label,
+                            fontWeight = if (selectedSection == idx) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    modifier = Modifier.testTag("leaderboard_tab_$idx"),
+                )
             }
         }
 
-        if (state.isLoadingLeaderboard) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // My Position Banner
             item {
-                LeaderboardShimmerList()
-            }
-        } else if (entries.isEmpty()) {
-            item {
-                EmptyStateCard(
-                    icon = Icons.Filled.EmojiEvents,
-                    message = strings.noLeaderboardYet,
-                )
-            }
-        } else {
-            // Top 3 Podium
-            item {
-                TopPodiumRow(
-                    topThree = entries.take(3),
-                    coinsPerUsd = state.config.coinsPerUsd,
-                    usdtToBdtRate = state.usdtToBdtRate,
-                    myUid = myUid,
-                    myTotalEarned = state.user?.totalEarned ?: 0L,
-                )
-            }
-
-            // Full Ranked List (#1 .. #100) with explicit position number + Leaf Level badge
-            itemsIndexed(entries, key = { _, item -> item.userId }) { idx, entry ->
-                val rank = idx + 1
-                val isMe = entry.userId == myUid
-                val effectiveEarned = if (isMe) {
-                    maxOf(entry.totalEarned, state.user?.totalEarned ?: 0L)
-                } else {
-                    if (entry.totalEarned > 0L) entry.totalEarned else entry.monthlyCoins
-                }
-                val entryLevel = LeafLevels.resolve(effectiveEarned).current
-                val bdtVal = ProfitCalculator.round2(
-                    ProfitCalculator.coinsToBdt(entry.monthlyCoins, state.config.coinsPerUsd, state.usdtToBdtRate)
-                )
-                val badgeColor = when (rank) {
-                    1 -> Color(0xFFD4A03E)
-                    2 -> Color(0xFF94A3B8)
-                    3 -> Color(0xFFB87333)
-                    else -> MaterialTheme.colorScheme.primary
-                }
-                GlassCard(
-                    cornerRadius = 18.dp,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 11.dp),
-                    elevation = if (isMe) 9.dp else 5.dp,
-                    containerColor = if (isMe) {
-                        if (dark) Color(0xFF1A2F25) else Color(0xFFEAF4EE)
-                    } else {
-                        MaterialTheme.colorScheme.surface
-                    },
-                    accentBorder = if (isMe) EmeraldPrimary else if (rank <= 3) badgeColor else null,
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .shadow(10.dp, RoundedCornerShape(24.dp), spotColor = EmeraldPrimary.copy(alpha = 0.28f))
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(Brush.linearGradient(listOf(DeepEmerald, EmeraldPrimary, EmeraldAccent)))
+                        .padding(18.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        // Explicit position number (#1 .. #100)
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(badgeColor.copy(alpha = if (dark) 0.25f else 0.16f)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = "#$rank",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = badgeColor,
-                                maxLines = 1,
-                            )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        // User Leaf Level Badge
-                        LeafLevelBadge(
-                            level = entryLevel,
-                            size = 34.dp,
-                            showLevelPill = false,
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
+                        Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                            LeafLevelBadge(level = myLevel, size = 46.dp, showLevelPill = true)
+                            Spacer(Modifier.width(12.dp))
+                            Column {
                                 Text(
-                                    text = entry.maskedName.ifBlank { AppConstants.maskName("Player") },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    text = strings.yourRank,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White.copy(alpha = 0.85f),
+                                )
+                                Text(
+                                    text = if (selectedSection == 0) earnerPosLabel else refPosLabel,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.White,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false),
                                 )
-                                if (isMe) {
-                                    StatusChip(
-                                        text = if (strings.isBengali) "আপনি" else "You",
-                                        color = MaterialTheme.colorScheme.primary,
+                                Text(
+                                    text = "Lv ${myLevel.level} • ${myLevel.displayName(isBn)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF8CE0B2),
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Column(horizontalAlignment = Alignment.End) {
+                            if (selectedSection == 0) {
+                                Text(strings.monthlyIncome, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.85f))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    LeafTokenIcon(size = 18.dp)
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = AppConstants.formatCoins(myMonthlyCoins),
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
                                     )
                                 }
+                                Text("≈ ৳$myBdt", style = MaterialTheme.typography.labelMedium, color = Color(0xFFDDF8E9))
+                            } else {
+                                Text(if (isBn) "অ্যাক্টিভ রেফার" else "Active Refs", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.85f))
+                                Text(
+                                    text = "$myActiveRefs",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                )
+                                Text(
+                                    text = "${AppConstants.formatCoins(myRefIncome)} ${strings.coinsLabel}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color(0xFFDDF8E9),
+                                )
                             }
-                            Text(
-                                text = "Lv ${entryLevel.level} • ${entryLevel.displayName(strings.isBengali)} • ≈ ৳$bdtVal",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
                         }
-                        Spacer(Modifier.width(6.dp))
-                        CoinPill(AppConstants.formatCoins(entry.monthlyCoins))
                     }
                 }
             }
+
+            if (selectedSection == 0) {
+                if (state.isLoadingLeaderboard) {
+                    item { LeaderboardShimmerList() }
+                } else if (earners.isEmpty()) {
+                    item { EmptyStateCard(icon = Icons.Filled.EmojiEvents, message = strings.noLeaderboardYet) }
+                } else {
+                    item {
+                        TopPodiumRow(
+                            topThree = earners.take(3),
+                            coinsPerUsd = state.config.coinsPerUsd,
+                            usdtToBdtRate = state.usdtToBdtRate,
+                            myUid = myUid,
+                            myTotalEarned = state.user?.totalEarned ?: 0L,
+                        )
+                    }
+                    itemsIndexed(earners, key = { _, item -> "e_${item.userId}" }) { idx, entry ->
+                        EarnerLeaderboardRow(
+                            rank = idx + 1,
+                            entry = entry,
+                            isMe = entry.userId == myUid,
+                            myTotalEarned = state.user?.totalEarned ?: 0L,
+                            coinsPerUsd = state.config.coinsPerUsd,
+                            usdtToBdtRate = state.usdtToBdtRate,
+                            isBn = isBn,
+                            dark = dark,
+                        )
+                    }
+                }
+            } else {
+                if (referrers.isEmpty()) {
+                    item {
+                        EmptyStateCard(
+                            icon = Icons.Filled.GroupAdd,
+                            message = if (isBn) "এখনও কোনো রেফারার র‍্যাঙ্কিং নেই।" else "No referrer rankings yet.",
+                        )
+                    }
+                } else {
+                    itemsIndexed(referrers, key = { _, item -> "r_${item.userId}" }) { idx, entry ->
+                        ReferrerLeaderboardRow(
+                            rank = idx + 1,
+                            entry = entry,
+                            isMe = entry.userId == myUid,
+                            myTotalEarned = state.user?.totalEarned ?: 0L,
+                            isBn = isBn,
+                            dark = dark,
+                        )
+                    }
+                }
+            }
+            item { Spacer(Modifier.height(16.dp)) }
         }
-        item { Spacer(Modifier.height(16.dp)) }
+    }
+}
+
+@Composable
+private fun EarnerLeaderboardRow(
+    rank: Int,
+    entry: LeaderboardEntry,
+    isMe: Boolean,
+    myTotalEarned: Long,
+    coinsPerUsd: Long,
+    usdtToBdtRate: Double,
+    isBn: Boolean,
+    dark: Boolean,
+) {
+    val effectiveEarned = if (isMe) maxOf(entry.totalEarned, myTotalEarned) else if (entry.totalEarned > 0L) entry.totalEarned else entry.monthlyCoins
+    val entryLevel = LeafLevels.resolve(effectiveEarned).current
+    val bdtVal = ProfitCalculator.round2(ProfitCalculator.coinsToBdt(entry.monthlyCoins, coinsPerUsd, usdtToBdtRate))
+    val badgeColor = when (rank) {
+        1 -> Color(0xFFD4A03E)
+        2 -> Color(0xFF94A3B8)
+        3 -> Color(0xFFB87333)
+        else -> MaterialTheme.colorScheme.primary
+    }
+    GlassCard(
+        cornerRadius = 18.dp,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 11.dp),
+        elevation = if (isMe) 8.dp else 4.dp,
+        containerColor = if (isMe) {
+            if (dark) Color(0xFF22392B) else Color(0xFFDDF8E9)
+        } else null,
+        accentBorder = if (isMe) EmeraldPrimary else if (rank <= 3) badgeColor else null,
+    ) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(badgeColor.copy(alpha = if (dark) 0.25f else 0.16f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("#$rank", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold, color = badgeColor, maxLines = 1)
+            }
+            Spacer(Modifier.width(8.dp))
+            LeafLevelBadge(level = entryLevel, size = 34.dp, showLevelPill = false)
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = entry.maskedName.ifBlank { AppConstants.maskName("Player") },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (isMe) StatusChip(text = if (isBn) "আপনি" else "You", color = MaterialTheme.colorScheme.primary)
+                }
+                Text(
+                    text = "Lv ${entryLevel.level} • ${entryLevel.displayName(isBn)} • ≈ ৳$bdtVal",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            CoinPill(AppConstants.formatCoins(entry.monthlyCoins))
+        }
+    }
+}
+
+@Composable
+private fun ReferrerLeaderboardRow(
+    rank: Int,
+    entry: ReferralContestEntry,
+    isMe: Boolean,
+    myTotalEarned: Long,
+    isBn: Boolean,
+    dark: Boolean,
+) {
+    val effectiveEarned = if (isMe) maxOf(entry.totalEarned, myTotalEarned) else entry.totalEarned
+    val entryLevel = LeafLevels.resolve(effectiveEarned).current
+    val badgeColor = when (rank) {
+        1 -> Color(0xFFD4A03E)
+        2 -> Color(0xFF94A3B8)
+        3 -> Color(0xFFB87333)
+        else -> CyberCyan
+    }
+    GlassCard(
+        cornerRadius = 18.dp,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 11.dp),
+        elevation = if (isMe) 8.dp else 4.dp,
+        containerColor = if (isMe) {
+            if (dark) Color(0xFF22392B) else Color(0xFFDDF8E9)
+        } else null,
+        accentBorder = if (isMe) EmeraldPrimary else if (rank <= 3) badgeColor else null,
+    ) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(badgeColor.copy(alpha = if (dark) 0.25f else 0.16f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("#$rank", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold, color = badgeColor, maxLines = 1)
+            }
+            Spacer(Modifier.width(8.dp))
+            LeafLevelBadge(level = entryLevel, size = 34.dp, showLevelPill = false)
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = entry.maskedName.ifBlank { AppConstants.maskName("Player") },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (isMe) StatusChip(text = if (isBn) "আপনি" else "You", color = MaterialTheme.colorScheme.primary)
+                }
+                Text(
+                    text = if (isBn) "আয়: ${AppConstants.formatCoins(entry.referralIncome)} পাতা" else "Income: ${AppConstants.formatCoins(entry.referralIncome)} leaves",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            StatusChip(
+                text = if (isBn) "${entry.activeReferrals} রেফার" else "${entry.activeReferrals} refs",
+                color = badgeColor,
+            )
+        }
     }
 }
 
@@ -345,45 +465,15 @@ private fun TopPodiumRow(
         verticalAlignment = Alignment.Bottom,
     ) {
         if (second != null) {
-            PodiumCard(
-                rank = 2,
-                entry = second,
-                accent = Color(0xFF94A3B8),
-                heightBoost = 0,
-                coinsPerUsd = coinsPerUsd,
-                usdtToBdtRate = usdtToBdtRate,
-                isMe = second.userId == myUid,
-                myTotalEarned = myTotalEarned,
-                modifier = Modifier.weight(1f),
-            )
+            PodiumCard(2, second, Color(0xFF94A3B8), 0, coinsPerUsd, usdtToBdtRate, second.userId == myUid, myTotalEarned, Modifier.weight(1f))
         } else {
             Spacer(Modifier.weight(1f))
         }
         if (first != null) {
-            PodiumCard(
-                rank = 1,
-                entry = first,
-                accent = Color(0xFFD4A03E),
-                heightBoost = 18,
-                coinsPerUsd = coinsPerUsd,
-                usdtToBdtRate = usdtToBdtRate,
-                isMe = first.userId == myUid,
-                myTotalEarned = myTotalEarned,
-                modifier = Modifier.weight(1.12f),
-            )
+            PodiumCard(1, first, Color(0xFFD4A03E), 18, coinsPerUsd, usdtToBdtRate, first.userId == myUid, myTotalEarned, Modifier.weight(1.12f))
         }
         if (third != null) {
-            PodiumCard(
-                rank = 3,
-                entry = third,
-                accent = Color(0xFFB87333),
-                heightBoost = 0,
-                coinsPerUsd = coinsPerUsd,
-                usdtToBdtRate = usdtToBdtRate,
-                isMe = third.userId == myUid,
-                myTotalEarned = myTotalEarned,
-                modifier = Modifier.weight(1f),
-            )
+            PodiumCard(3, third, Color(0xFFB87333), 0, coinsPerUsd, usdtToBdtRate, third.userId == myUid, myTotalEarned, Modifier.weight(1f))
         } else {
             Spacer(Modifier.weight(1f))
         }
@@ -402,38 +492,20 @@ private fun PodiumCard(
     myTotalEarned: Long,
     modifier: Modifier = Modifier,
 ) {
-    val effectiveEarned = if (isMe) {
-        maxOf(entry.totalEarned, myTotalEarned)
-    } else {
-        if (entry.totalEarned > 0L) entry.totalEarned else entry.monthlyCoins
-    }
+    val effectiveEarned = if (isMe) maxOf(entry.totalEarned, myTotalEarned) else if (entry.totalEarned > 0L) entry.totalEarned else entry.monthlyCoins
     val entryLevel = LeafLevels.resolve(effectiveEarned).current
-    val bdt = ProfitCalculator.round2(
-        ProfitCalculator.coinsToBdt(entry.monthlyCoins, coinsPerUsd, usdtToBdtRate)
-    )
+    val bdt = ProfitCalculator.round2(ProfitCalculator.coinsToBdt(entry.monthlyCoins, coinsPerUsd, usdtToBdtRate))
     GlassCard(
         modifier = modifier,
         cornerRadius = 20.dp,
-        elevation = if (rank == 1) 12.dp else 7.dp,
+        elevation = if (rank == 1) 10.dp else 6.dp,
         accentBorder = if (isMe) EmeraldPrimary else accent,
         contentPadding = PaddingValues(horizontal = 8.dp, vertical = (12 + heightBoost / 2).dp),
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            LeafLevelBadge(
-                level = entryLevel,
-                size = if (rank == 1) 48.dp else 40.dp,
-                showLevelPill = true,
-            )
+        Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            LeafLevelBadge(level = entryLevel, size = if (rank == 1) 48.dp else 40.dp, showLevelPill = true)
             Spacer(Modifier.height(6.dp))
-            Text(
-                text = "#$rank",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.ExtraBold,
-                color = accent,
-            )
+            Text("#$rank", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold, color = accent)
             Spacer(Modifier.height(2.dp))
             Text(
                 text = entry.maskedName.ifBlank { "Pl***r" },
@@ -456,11 +528,7 @@ private fun PodiumCard(
                     maxLines = 1,
                 )
             }
-            Text(
-                text = "৳$bdt",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Text("৳$bdt", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

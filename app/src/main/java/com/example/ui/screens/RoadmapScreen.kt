@@ -152,9 +152,9 @@ fun RoadmapScreen(
     LaunchedEffect(Unit) { loadRoadmap() }
 
     val bgBrush = if (dark) {
-        Brush.verticalGradient(listOf(Color(0xFF071F17), Color(0xFF0B2C21), Color(0xFF061611)))
+        Brush.verticalGradient(listOf(Color(0xFF0C1912), Color(0xFF17271D), Color(0xFF0C1912)))
     } else {
-        Brush.verticalGradient(listOf(Color(0xFF0D4734), Color(0xFF0E5540), Color(0xFF093628)))
+        Brush.verticalGradient(listOf(Color(0xFF103D2B), Color(0xFF176B45), Color(0xFF32A875)))
     }
 
     Box(

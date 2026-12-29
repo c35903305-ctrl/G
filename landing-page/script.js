@@ -2,11 +2,11 @@
 // আপডেট বা নতুন APK লিংক বদলাতে শুধু নিচের APK_DOWNLOAD_URL পরিবর্তন করুন:
 // যেমন: GitHub Releases URL, Cloudflare R2 URL, অথবা "./LeafRewards-User-debug.apk"
 const APK_CONFIG = {
-  downloadUrl: "./LeafRewards-User-v2.3.apk",
-  fileName: "LeafRewards-v2.3.apk",
-  version: "2.3",
+  downloadUrl: "./LeafRewards-User-v2.4.apk",
+  fileName: "LeafRewards-v2.4.apk",
+  version: "2.4",
   sizeLabel: "31 MB",
-  sha256: "ef6681d6d6b2e392a1d81c75a261b8ef1e21af4b6dd8304d273f4181bbb382de",
+  sha256: "9d28ead2bf885075e40a08ad7e19c10c715a5b9f073136744ab4c98a3ea99fbf",
 };
 
 // Exact 10 Leaf Levels matching LeafLevels.kt
@@ -31,7 +31,7 @@ const I18N = {
     nav_install: "ইনস্টল",
     nav_faq: "FAQ",
     nav_download: "ডাউনলোড",
-    hero_pill: "নতুন ভার্সন v2.3 • Android 7.0+",
+    hero_pill: "নতুন ভার্সন v2.4 • Android 7.0+",
     hero_title: 'প্রতিদিনের ছোট কাজেই <span class="text-gradient">পাতা (Leaf)</span> জমান, সহজেই রিওয়ার্ড নিন',
     hero_desc: "Leaf Rewards হলো আধুনিক রিওয়ার্ড অ্যাপ যেখানে অফারওয়াল, মার্কেটপ্লেস টাস্ক, অ্যাড দেখে আয়, রেফারেল ও মাসিক কনটেস্টের মাধ্যমে পাতা সংগ্রহ করে সহজেই উইথড্র করতে পারবেন।",
     btn_download_apk: "APK ডাউনলোড করুন",
@@ -73,7 +73,7 @@ const I18N = {
     inst_eyebrow: "ইনস্টল নির্দেশিকা",
     inst_title: "মাত্র ৩টি সহজ ধাপে শুরু করুন",
     s1_title: "APK ফাইল ডাউনলোড করুন",
-    s1_desc: "উপরের বা নিচের <strong>APK ডাউনলোড</strong> বাটনে ট্যাপ করে <code>LeafRewards-v2.3.apk</code> ফাইলটি আপনার ফোনে সেভ করুন।",
+    s1_desc: "উপরের বা নিচের <strong>APK ডাউনলোড</strong> বাটনে ট্যাপ করে <code>LeafRewards-v2.4.apk</code> ফাইলটি আপনার ফোনে সেভ করুন।",
     s2_title: "ইনস্টল পারমিশন দিন",
     s2_desc: "ডাউনলোড করা ফাইলে ট্যাপ করুন এবং প্রয়োজনে আপনার ব্রাউজারের জন্য <strong>“Allow from this source”</strong> চালু করে দিন।",
     s3_title: "Google দিয়ে সাইন-ইন করুন",
@@ -106,7 +106,7 @@ const I18N = {
     nav_install: "Install",
     nav_faq: "FAQ",
     nav_download: "Download",
-    hero_pill: "New Release v2.3 • Android 7.0+",
+    hero_pill: "New Release v2.4 • Android 7.0+",
     hero_title: 'Collect <span class="text-gradient">Leaves</span> daily and redeem rewards effortlessly',
     hero_desc: "Leaf Rewards is a modern Android reward app where you earn Leaves through offerwalls, marketplace tasks, Watch & Earn videos, referrals, and monthly contests.",
     btn_download_apk: "Download APK",
@@ -148,7 +148,7 @@ const I18N = {
     inst_eyebrow: "Install Guide",
     inst_title: "Get started in 3 easy steps",
     s1_title: "Download the APK",
-    s1_desc: "Tap <strong>Download APK</strong> to save <code>LeafRewards-v2.3.apk</code> directly to your Android phone.",
+    s1_desc: "Tap <strong>Download APK</strong> to save <code>LeafRewards-v2.4.apk</code> directly to your Android phone.",
     s2_title: "Allow Unknown Sources",
     s2_desc: "Open the downloaded file and enable <strong>“Allow from this source”</strong> for your browser if prompted.",
     s3_title: "Sign in with Google",

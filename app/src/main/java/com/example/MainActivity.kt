@@ -11,10 +11,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import android.app.Activity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
@@ -62,11 +65,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -110,6 +117,7 @@ import com.example.ui.screens.SocialTaskPage
 import com.example.ui.screens.SupportScreen
 import com.example.ui.screens.WalletScreen
 import com.example.ui.screens.WatchAdsScreen
+import com.example.ui.screens.WithdrawScreen
 import com.example.ui.theme.CoinMintTheme
 import com.example.ui.viewmodel.MainViewModel
 import com.example.ui.viewmodel.NotificationDeepLink
@@ -325,7 +333,7 @@ private fun CoinMintRoot(
 }
 
 private enum class MenuSubScreen { NONE, PROFILE, SUPPORT, ACTIVITIES }
-private enum class OverlayPage { NONE, NEWS, LEAFBOARD, CONTENT_CONTEST, OFFERWALL, SOCIAL_LIKE, SOCIAL_FOLLOW, MARKETPLACE_WORKER, WATCH_ADS, ROADMAP }
+private enum class OverlayPage { NONE, NEWS, LEAFBOARD, CONTENT_CONTEST, OFFERWALL, SOCIAL_LIKE, SOCIAL_FOLLOW, MARKETPLACE_WORKER, WATCH_ADS, ROADMAP, WITHDRAW }
 
 private fun resolveNotificationRoute(
     targetScreen: String,
@@ -606,14 +614,14 @@ private fun UserAppShell(
                                                 .shadow(
                                                     elevation = if (isSelected) 10.dp else 6.dp,
                                                     shape = CircleShape,
-                                                    spotColor = Color(0xFF176B4D),
+                                                    spotColor = Color(0xFF176B45),
                                                 )
                                                 .background(
                                                     brush = Brush.linearGradient(
                                                         colors = if (isSelected) {
-                                                            listOf(Color(0xFF176B4D), Color(0xFF42C48F))
+                                                            listOf(Color(0xFF176B45), Color(0xFF32A875))
                                                         } else {
-                                                            listOf(Color(0xFF10543C), Color(0xFF176B4D))
+                                                            listOf(Color(0xFF103D2B), Color(0xFF176B45))
                                                         }
                                                     ),
                                                     shape = CircleShape,
@@ -645,7 +653,34 @@ private fun UserAppShell(
                 }
             },
         ) { innerPadding ->
-            Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            val isHomeHeroVisible = overlayPage == OverlayPage.NONE && !isAdvMode && currentTab == 0
+            val layoutDir = LocalLayoutDirection.current
+            val view = LocalView.current
+            val appIsDark = state.themeMode == ThemeMode.DARK || (state.themeMode == ThemeMode.SYSTEM && androidx.compose.foundation.isSystemInDarkTheme())
+            if (!view.isInEditMode) {
+                SideEffect {
+                    val window = (view.context as? Activity)?.window
+                    if (window != null) {
+                        val isRoadmapVisible = overlayPage == OverlayPage.ROADMAP
+                        WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars =
+                            if (isHomeHeroVisible || isRoadmapVisible) false else !appIsDark
+                    }
+                }
+            }
+            val contentModifier = if (isHomeHeroVisible) {
+                Modifier
+                    .fillMaxSize()
+                    .padding(
+                        start = innerPadding.calculateStartPadding(layoutDir),
+                        end = innerPadding.calculateEndPadding(layoutDir),
+                        bottom = innerPadding.calculateBottomPadding(),
+                    )
+            } else {
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            }
+            Row(modifier = contentModifier) {
                 if (isExpanded) {
                     NavigationRail(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)) {
                         navItems.forEachIndexed { idx, (label, icon, tag) ->
@@ -723,6 +758,18 @@ private fun UserAppShell(
                         OverlayPage.ROADMAP -> RoadmapScreen(
                             onBack = { overlayPage = OverlayPage.NONE },
                         )
+                        OverlayPage.WITHDRAW -> WithdrawScreen(
+                            state = state,
+                            getSavedAccount = vm::getSavedAccount,
+                            onSubmitWithdraw = vm::submitWithdraw,
+                            onOpenSupport = {
+                                overlayPage = OverlayPage.NONE
+                                currentTab = menuTabIdx
+                                menuSubScreen = MenuSubScreen.SUPPORT
+                                vm.refreshTickets()
+                            },
+                            onBack = { overlayPage = OverlayPage.NONE },
+                        )
                         OverlayPage.NONE -> if (isAdvMode) {
                             when (currentTab) {
                                 0 -> MarketplaceAdvertiserScreen(
@@ -785,14 +832,8 @@ private fun UserAppShell(
                                 )
                                 3 -> WalletScreen(
                                     state = state,
-                                    getSavedAccount = vm::getSavedAccount,
                                     onRefreshRate = vm::refreshRateNow,
-                                    onSubmitWithdraw = vm::submitWithdraw,
-                                    onOpenSupport = {
-                                        currentTab = menuTabIdx
-                                        menuSubScreen = MenuSubScreen.SUPPORT
-                                        vm.refreshTickets()
-                                    },
+                                    onOpenWithdrawPage = { overlayPage = OverlayPage.WITHDRAW },
                                 )
                                 else -> menuContent()
                             }

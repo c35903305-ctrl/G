@@ -118,9 +118,9 @@ fun AmbientGlassBackground(
 ) {
     val dark = isAppDarkTheme()
     val bgColor = MaterialTheme.colorScheme.background
-    val glowEmerald = if (dark) Color(0xFF176B4D).copy(alpha = 0.24f) else Color(0xFFE3F0E7).copy(alpha = 0.85f)
-    val glowGold = if (dark) Color(0xFFC5A46D).copy(alpha = 0.14f) else Color(0xFFC5A46D).copy(alpha = 0.16f)
-    val glowPlatinum = if (dark) Color(0xFF28332D).copy(alpha = 0.25f) else Color(0xFFEEF1EB).copy(alpha = 0.9f)
+    val glowEmerald = if (dark) Color(0xFF176B45).copy(alpha = 0.24f) else Color(0xFFDDF8E9).copy(alpha = 0.85f)
+    val glowMint = if (dark) Color(0xFF45C58A).copy(alpha = 0.12f) else Color(0xFF8CE0B2).copy(alpha = 0.20f)
+    val glowSoft = if (dark) Color(0xFF22392B).copy(alpha = 0.30f) else Color(0xFFEAF3ED).copy(alpha = 0.90f)
 
     Box(
         modifier = modifier
@@ -135,14 +135,14 @@ fun AmbientGlassBackground(
             )
             .background(
                 Brush.radialGradient(
-                    colors = listOf(glowGold, Color.Transparent),
+                    colors = listOf(glowMint, Color.Transparent),
                     center = Offset(980f, 520f),
                     radius = 740f,
                 )
             )
             .background(
                 Brush.radialGradient(
-                    colors = listOf(glowPlatinum, Color.Transparent),
+                    colors = listOf(glowSoft, Color.Transparent),
                     center = Offset(320f, 1800f),
                     radius = 900f,
                 )
@@ -152,7 +152,7 @@ fun AmbientGlassBackground(
 }
 
 /**
- * Elevated soft-shadow card (no harsh borders) with crisp Light/Dark surface contrast.
+ * Elevated soft-shadow card with glass border & Light/Dark surface contrast.
  */
 @Composable
 fun GlassCard(
@@ -166,14 +166,16 @@ fun GlassCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val dark = isAppDarkTheme()
-    val baseFill = containerColor ?: MaterialTheme.colorScheme.surface
-    val sheen = if (dark) Color.White.copy(alpha = 0.04f) else Color.White.copy(alpha = 0.7f)
+    val baseFill = containerColor ?: if (dark) Color(0xFF17271D) else Color(0xCCFFFFFF)
+    val bottomTint = if (dark) Color(0xFF17271D) else Color(0xFFEDF7F0)
+    val borderCol = accentBorder?.copy(alpha = if (dark) 0.55f else 0.45f)
+        ?: if (dark) Color(0xFF2D4033) else Color(0xB8FFFFFF)
     val shadowTint = if (accentBorder != null) {
-        accentBorder.copy(alpha = if (dark) 0.35f else 0.22f)
+        accentBorder.copy(alpha = if (dark) 0.32f else 0.18f)
     } else if (dark) {
-        Color.Black.copy(alpha = 0.55f)
+        Color.Black.copy(alpha = 0.50f)
     } else {
-        Color(0xFF18211B).copy(alpha = 0.14f)
+        Color(0x12103D2B)
     }
     val shape = RoundedCornerShape(cornerRadius)
     val clickMod = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
@@ -181,14 +183,14 @@ fun GlassCard(
     Box(
         modifier = modifier
             .shadow(
-                elevation = if (dark) (elevation * 1.15f) else elevation,
+                elevation = if (dark) (elevation * 1.1f) else elevation,
                 shape = shape,
                 ambientColor = shadowTint,
                 spotColor = shadowTint,
             )
             .clip(shape)
-            .background(baseFill)
-            .background(Brush.verticalGradient(colors = listOf(sheen, Color.Transparent)))
+            .background(if (containerColor != null) Brush.verticalGradient(listOf(baseFill, baseFill)) else Brush.verticalGradient(listOf(baseFill, bottomTint)))
+            .border(width = 1.dp, color = borderCol, shape = shape)
             .then(clickMod),
     ) {
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
@@ -219,9 +221,9 @@ fun SoftTextField(
 ) {
     val dark = isAppDarkTheme()
     val shape = RoundedCornerShape(15.dp)
-    val bgColor = if (dark) Color(0xFF232E28) else Color(0xFFF1F4EE)
-    val focusBorder = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
-    val idleBorder = if (isError) MaterialTheme.colorScheme.error.copy(alpha = 0.7f) else Color.Transparent
+    val bgColor = if (dark) Color(0xFF22392B) else Color(0xFFEAF3ED)
+    val focusBorder = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+    val idleBorder = if (isError) MaterialTheme.colorScheme.error.copy(alpha = 0.7f) else if (dark) Color(0xFF2D4033) else Color(0xFFE1ECE4)
 
     Column(modifier = modifier) {
         if (!label.isNullOrBlank()) {

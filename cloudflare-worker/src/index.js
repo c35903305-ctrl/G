@@ -3327,16 +3327,16 @@ export default {
           return jsonResponse({
             ok: false,
             configured: false,
-            error: "Payment rejected. Please contact support.",
+            error: "could not verify please contact support",
           }, 200);
         }
         const rawOrderId = String(body.orderId || "").trim();
         const expectedUsd = usdRound(Number(body.amountUsd));
         if (!rawOrderId || rawOrderId.length < 6 || rawOrderId.length > 80 || !/^[A-Za-z0-9_-]+$/.test(rawOrderId)) {
-          return jsonResponse({ error: "Payment rejected. Please enter a valid Order ID or contact support." }, 400);
+          return jsonResponse({ error: "could not verify please contact support" }, 400);
         }
         if (!Number.isFinite(expectedUsd) || expectedUsd < MP_MIN_DEPOSIT_USD || expectedUsd > 5000) {
-          return jsonResponse({ error: `Minimum deposit is $${MP_MIN_DEPOSIT_USD.toFixed(2)} USD.` }, 400);
+          return jsonResponse({ error: "could not verify please contact support" }, 400);
         }
 
         // Strict anti-duplicate check BEFORE hitting Binance API
@@ -3346,7 +3346,7 @@ export default {
           fsQuery(cfg, accessToken, "marketplaceDeposits", [fieldFilterEq("gatewayTxId", rawOrderId)], 2),
         ]);
         if (existingDet || dupQuery.some((d) => d.data.status === "VERIFIED")) {
-          return jsonResponse({ error: "Payment rejected. This Order ID has already been used." }, 409);
+          return jsonResponse({ error: "could not verify please contact support" }, 409);
         }
 
         // Call Binance Personal Account Read-Only API: GET /sapi/v1/pay/transactions
@@ -3404,7 +3404,7 @@ export default {
           if (parsed && (parsed.code !== undefined || parsed.msg || parsed.message)) {
             console.error(`[binance-verify] Binance error on ${base}: HTTP ${bnRes.status} code=${parsed.code} msg=${parsed.msg || parsed.message}`);
             return jsonResponse({
-              error: "Payment rejected. Please contact support.",
+              error: "could not verify please contact support",
             }, 502);
           }
 
@@ -3424,7 +3424,7 @@ export default {
 
         if (!bnJson) {
           return jsonResponse({
-            error: "Payment could not be verified. Please contact support.",
+            error: "could not verify please contact support",
           }, 502);
         }
 
@@ -3435,20 +3435,20 @@ export default {
           return oid === rawOrderId || tid === rawOrderId;
         });
         if (!matchedTx) {
-          return jsonResponse({ error: "Payment rejected. Please check your Order ID or contact support." }, 404);
+          return jsonResponse({ error: "could not verify please contact support" }, 404);
         }
 
         const txCurrency = String(matchedTx.currency || matchedTx.asset || "").toUpperCase();
         const allowedUsdAssets = new Set(["USDT", "USDC", "FDUSD", "BUSD", "TUSD", "DAI"]);
         if (!allowedUsdAssets.has(txCurrency)) {
           console.error(`[binance-verify] Unsupported currency: ${txCurrency} for order=${rawOrderId}`);
-          return jsonResponse({ error: "Payment rejected. Please contact support." }, 400);
+          return jsonResponse({ error: "could not verify please contact support" }, 400);
         }
 
         const receivedAmount = Number(matchedTx.amount || 0);
         if (!Number.isFinite(receivedAmount) || receivedAmount <= 0 || Math.abs(receivedAmount - expectedUsd) > 0.005) {
           console.error(`[binance-verify] Amount/direction mismatch: expected=${expectedUsd} received=${receivedAmount} ${txCurrency} order=${rawOrderId}`);
-          return jsonResponse({ error: "Payment rejected. Please check your amount or contact support." }, 400);
+          return jsonResponse({ error: "could not verify please contact support" }, 400);
         }
 
         // Also guard against duplicate by alternate ID (orderId vs transactionId)
@@ -3458,13 +3458,13 @@ export default {
         if (canonicalDocId !== detOrderDocId) {
           const existingCanonical = await fsGet(cfg, accessToken, `marketplaceDeposits/${canonicalDocId}`);
           if (existingCanonical) {
-            return jsonResponse({ error: "Payment rejected. This Order ID has already been used." }, 409);
+            return jsonResponse({ error: "could not verify please contact support" }, 409);
           }
         }
         if (altTxId && altTxId !== rawOrderId) {
           const dupAlt = await fsQuery(cfg, accessToken, "marketplaceDeposits", [fieldFilterEq("gatewayTxId", altTxId)], 2);
           if (dupAlt.some((d) => d.data.status === "VERIFIED")) {
-            return jsonResponse({ error: "Payment rejected. This Order ID has already been used." }, 409);
+            return jsonResponse({ error: "could not verify please contact support" }, 409);
           }
         }
 

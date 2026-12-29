@@ -188,6 +188,11 @@ private fun LeafboardContestTab(
                 infoTestTag = "contest_lb_info_btn",
                 onInfoClick = { onShowInfo(infoTitle, infoBullets) },
             )
+            ContestScheduleBanner(
+                startMs = cfg.contestLbStartMs,
+                endMs = cfg.contestLbEndMs,
+                isBn = strings.isBengali,
+            )
         }
 
         // Compact Auto-enrollment Eligibility Card
@@ -348,12 +353,13 @@ private fun ContentContestPreviewTab(
     val used = state.contentSubmissions.size
 
     val infoTitle = if (strings.isBengali) "কনটেন্ট ক্রিয়েশন নিয়মাবলি" else "Content Contest Policy"
+    val endLabel = if (cfg.contestContentEndMs > 0L) AppConstants.formatDateTime(java.util.Date(cfg.contestContentEndMs)).substringBefore(",") else null
     val infoBullets = if (strings.isBengali) {
         listOf(
             "YouTube, TikTok, Instagram, Facebook বা X-এ অ্যাপ সম্পর্কিত আসল ভিডিও বানিয়ে সাবমিট করুন।",
             "একজন ইউজার সর্বোচ্চ $maxSubs টি ভিডিও সাবমিট করতে পারবেন।",
             "সাবমিট করা $maxSubs টি ভিডিওর মধ্যে সেরা ২ টি ভিডিওর পারফরম্যান্স সিলেক্ট করা হবে।",
-            "প্রতিটি ভিডিও ৭ দিন পর্যবেক্ষণে থাকবে (প্রয়োজনে ৩০ দিন পর্যন্ত)।",
+            if (endLabel != null) "স্ন্যাপশট / শেষ তারিখ: $endLabel (এটিই চূড়ান্ত তারিখ)।" else "নির্ধারিত স্ন্যাপশট তারিখই হবে চূড়ান্ত ফলাফলের তারিখ।",
             "মোট $$poolUsd প্রাইজ পুল সেরা পারফর্মারদের মধ্যে ভাগ করা হবে।",
         )
     } else {
@@ -361,7 +367,7 @@ private fun ContentContestPreviewTab(
             "Create original videos about the app on YouTube, TikTok, Instagram, Facebook, or X.",
             "Each user may submit up to $maxSubs videos.",
             "Out of your $maxSubs submitted videos, the top 2 performing videos will be selected.",
-            "Each video has a 7-day observation window (up to 30 days if needed).",
+            if (endLabel != null) "Snapshot / End Date: $endLabel (final date)." else "The snapshot date is the final cutoff date.",
             "The $$poolUsd prize pool is shared among top performers.",
         )
     }
@@ -376,7 +382,7 @@ private fun ContentContestPreviewTab(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(22.dp))
-                    .background(Brush.linearGradient(listOf(Color(0xFF10543C), Color(0xFF176B4D), Color(0xFF1B2B25))))
+                    .background(Brush.linearGradient(listOf(Color(0xFF103D2B), Color(0xFF176B45), Color(0xFF32A875))))
                     .padding(18.dp),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -442,6 +448,11 @@ private fun ContentContestPreviewTab(
                     }
                 }
             }
+            ContestScheduleBanner(
+                startMs = cfg.contestContentStartMs,
+                endMs = cfg.contestContentEndMs,
+                isBn = strings.isBengali,
+            )
         }
         item {
             GlassCard(accentBorder = CyberCyan, elevation = 5.dp) {
@@ -518,6 +529,11 @@ private fun ReferralContestTab(
                 isBengali = strings.isBengali,
                 infoTestTag = "contest_ref_info_btn",
                 onInfoClick = { onShowInfo(infoTitle, infoBullets) },
+            )
+            ContestScheduleBanner(
+                startMs = cfg.contestRefStartMs,
+                endMs = cfg.contestRefEndMs,
+                isBn = strings.isBengali,
             )
         }
 
@@ -827,3 +843,56 @@ private fun PrizeBadge(place: String, amount: String, color: Color, modifier: Mo
         Text(amount, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = color)
     }
 }
+
+@Composable
+private fun ContestScheduleBanner(
+    startMs: Long,
+    endMs: Long,
+    isBn: Boolean,
+) {
+    if (startMs <= 0L && endMs <= 0L) return
+    val fmt = remember { java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.US) }
+    val startStr = if (startMs > 0L) fmt.format(java.util.Date(startMs)) else null
+    val endStr = if (endMs > 0L) fmt.format(java.util.Date(endMs)) else null
+    val nowMs = System.currentTimeMillis()
+    val ended = endMs > 0L && nowMs > endMs
+    val statusColor = if (ended) MaterialTheme.colorScheme.error else ElectricEmerald
+    val statusText = when {
+        ended -> if (isBn) "স্ন্যাপশট সম্পন্ন / শেষ" else "Ended (Snapshot Final)"
+        startMs > 0L && nowMs < startMs -> if (isBn) "শীঘ্রই শুরু" else "Starts Soon"
+        else -> if (isBn) "চলমান" else "Live"
+    }
+    Spacer(Modifier.height(8.dp))
+    GlassCard(
+        cornerRadius = 16.dp,
+        elevation = 3.dp,
+        accentBorder = statusColor.copy(alpha = 0.45f),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                if (startStr != null) {
+                    Text(
+                        text = if (isBn) "শুরু: $startStr" else "Start: $startStr",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (endStr != null) {
+                    Text(
+                        text = if (isBn) "ফাইনাল স্ন্যাপশট: $endStr" else "Final Snapshot: $endStr",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+            StatusChip(text = statusText, color = statusColor)
+        }
+    }
+}
+

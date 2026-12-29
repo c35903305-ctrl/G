@@ -1,43 +1,70 @@
 package com.example.ui.theme
 
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 
-// Design Theme: Graphite × Platinum × Emerald
-// Exact Light Mode Palette requested by user
-val LightBackground = Color(0xFFF6F7F3)       // Background #F6F7F3
-val LightMainCard = Color(0xFFFFFFFF)         // Main Card #FFFFFF
-val LightSecondarySurface = Color(0xFFEEF1EB) // Secondary Surface #EEF1EB
-val EmeraldPrimary = Color(0xFF176B4D)        // Primary Green #176B4D
-val EmeraldPressed = Color(0xFF10543C)        // Pressed Green #10543C
-val EmeraldSoft = Color(0xFFE3F0E7)           // Soft Green #E3F0E7
-val GoldAccent = Color(0xFFC5A46D)            // Gold Accent #C5A46D
-val LightMainText = Color(0xFF18211B)         // Main Text #18211B
-val LightSecondaryText = Color(0xFF6D786F)    // Secondary Text #6D786F
+// PRIMARY COLORS
+val DeepEmerald = Color(0xFF103D2B)         // Brand Identity / Deep Emerald
+val EmeraldPrimary = Color(0xFF176B45)      // Primary Buttons / Navigation
+val EmeraldPressed = Color(0xFF103D2B)      // Pressed / Deep Brand
+val EmeraldAccent = Color(0xFF32A875)       // Accent / Interactive Elements
+val MintHighlight = Color(0xFF8CE0B2)       // Highlights / Progress Bars
+val EmeraldSoft = Color(0xFFDDF8E9)         // Soft Green Backgrounds
 
-// Harmonious Graphite × Platinum × Emerald Dark Mode Palette
-val GraphiteBg = Color(0xFF0E1411)
-val GraphiteCard = Color(0xFF171F1B)
-val GraphiteSurface = Color(0xFF212B25)
-val EmeraldDarkPrimary = Color(0xFF42C48F)
-val EmeraldDarkContainer = Color(0xFF15382B)
-val PlatinumText = Color(0xFFF3F6F1)
-val PlatinumMuted = Color(0xFFB5BEB7)
+// BACKGROUND & SURFACES (Light)
+val LightBackground = Color(0xFFF5F9F6)       // Main App Background
+val LightMainCard = Color(0xFFFFFFFF)         // Cards / Containers
+val LightSecondarySurface = Color(0xFFEAF3ED) // Secondary Background
+val LightBorder = Color(0xFFE1ECE4)           // Borders
+val SoftShadowEmerald = Color(0x12103D2B)     // Soft Shadows (#103D2B12)
 
-// Semantic Accents (kept tasteful & harmonized with Graphite/Platinum/Emerald)
-val RoseError = Color(0xFFD95353)
-val RoseSoft = Color(0xFFFCEAEA)
+// TYPOGRAPHY (Light)
+val LightMainText = Color(0xFF173629)         // Primary Text / Headings
+val LightBodyText = Color(0xFF42574A)         // Body Text
+val LightSecondaryText = Color(0xFF84958A)    // Secondary Text / Subtitles
+val LightDisabledText = Color(0xFFB8C5BC)     // Disabled Text
+
+// STATUS COLORS
+val StatusSuccess = Color(0xFF229B62)       // Success / Earnings
+val StatusWarning = Color(0xFFE5A23B)       // Warning / Pending
+val StatusError = Color(0xFFDC5757)         // Error / Failed
+val StatusInfo = Color(0xFF4B83C5)          // Information
+val RoseError = StatusError
+val RoseSoft = Color(0xFFFCECEC)
+
+// DARK MODE
+val GraphiteBg = Color(0xFF0C1912)          // Main Background
+val GraphiteCard = Color(0xFF17271D)        // Card Background
+val GraphiteSurface = Color(0xFF22392B)     // Secondary Surface
+val EmeraldDarkPrimary = Color(0xFF45C58A)  // Primary Accent
+val EmeraldDarkContainer = Color(0xFF1B3A29)
+val PlatinumText = Color(0xFFF0F5F0)        // Primary Text
+val PlatinumMuted = Color(0xFFA0B0A4)       // Secondary Text
+val DarkBorder = Color(0xFF2D4033)          // Borders
+
+// GLASSMORPHISM
+val GlassLightFill = Color(0xCCFFFFFF)      // #FFFFFFCC
+val GlassLightBorder = Color(0xB8FFFFFF)    // #FFFFFFB8
+val GlassLightHighlight = Color(0xFFEDF7F0) // Glass gradient end
+
+val GlassDarkFill = Color(0xCC17271D)
+val GlassDarkBorder = Color(0xFF2D4033)
+val GlassDarkHighlight = Color(0xFF22392B)
+
+// GRADIENTS
+val PrimaryEmeraldGradient = Brush.linearGradient(
+    colors = listOf(Color(0xFF103D2B), Color(0xFF176B45), Color(0xFF32A875)),
+)
+val MintGradient = Brush.linearGradient(
+    colors = listOf(Color(0xFFDDF8E9), Color(0xFFB8EBCF), Color(0xFF8CE0B2)),
+)
+val GlassCardGradient = Brush.verticalGradient(
+    colors = listOf(Color(0xFFFFFFFF), Color(0xFFEDF7F0)),
+)
 
 // Compatibility aliases used across screens
-val ElectricEmerald = EmeraldPrimary
-val CyberCyan = Color(0xFF3E8E81)
-val RoyalIndigo = Color(0xFF3E4A44)
-val AmberGold = GoldAccent
-
-// Glossy / Platinum hairline card overlays
-val GlassLightFill = Color(0xEBFFFFFF)
-val GlassLightBorder = Color(0x28176B4D)
-val GlassLightHighlight = Color(0xB3FFFFFF)
-
-val GlassDarkFill = Color(0xDB171E1A)
-val GlassDarkBorder = Color(0x33C5A46D)
-val GlassDarkHighlight = Color(0x14ECEFE9)
+val GoldAccent = StatusWarning
+val ElectricEmerald = StatusSuccess
+val CyberCyan = StatusInfo
+val RoyalIndigo = DeepEmerald
+val AmberGold = StatusWarning

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -158,7 +159,7 @@ fun HomeScreen(
                         )
                     }
                 }
-                topOffers = parsed
+                topOffers = parsed.take(5)
             }
         offersLoading = false
     }
@@ -175,7 +176,7 @@ fun HomeScreen(
                 topTasks = ov.activeCampaigns
                     .filter { it.status.equals("ACTIVE", true) && (it.totalSlots - it.usedSlots) > 0 }
                     .sortedByDescending { if (it.workerNetUsd > 0.0) it.workerNetUsd else it.rewardUsd }
-                    .take(10)
+                    .take(5)
             }
         tasksLoading = false
     }
@@ -187,7 +188,7 @@ fun HomeScreen(
         contentPadding = PaddingValues(bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // FULLSCREEN EDGE-TO-EDGE HERO DASHBOARD WITH SMOOTH BOTTOM BLEND
+        // FULLSCREEN EDGE-TO-EDGE HERO DASHBOARD (extends behind status bar cutout) WITH TIGHT 8% BOTTOM BLEND
         item(key = "home_dashboard_hero") {
             Box(
                 modifier = Modifier
@@ -195,9 +196,10 @@ fun HomeScreen(
                     .background(
                         Brush.verticalGradient(
                             colorStops = arrayOf(
-                                0.0f to Color(0xFF0A3928),
-                                0.58f to Color(0xFF145940),
-                                0.88f to if (isDark) Color(0xFF10241D) else Color(0xFF9ACBB6),
+                                0.0f to Color(0xFF103D2B),
+                                0.45f to Color(0xFF176B45),
+                                0.90f to Color(0xFF32A875),
+                                0.96f to if (isDark) Color(0xFF17271D) else Color(0xFFDDF8E9),
                                 1.0f to bgColor,
                             ),
                         )
@@ -207,19 +209,23 @@ fun HomeScreen(
                     painter = painterResource(id = R.drawable.img_hero_rewards_1798130671086),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    alpha = 0.22f,
-                    modifier = Modifier.matchParentSize(),
+                    alignment = Alignment.BottomCenter,
+                    alpha = if (isDark) 0.30f else 0.36f,
+                    modifier = Modifier
+                        .matchParentSize()
+                        .padding(top = 28.dp, bottom = 6.dp),
                 )
-                // Smooth bottom blend fading artwork seamlessly into the screen background
+                // Ultra-tight bottom blend (~8% range, 80% shorter than before)
                 Box(
                     modifier = Modifier
                         .matchParentSize()
                         .background(
                             Brush.verticalGradient(
                                 colorStops = arrayOf(
-                                    0.0f to Color(0x4506261B),
-                                    0.55f to Color(0x2806261B),
-                                    0.86f to bgColor.copy(alpha = 0.72f),
+                                    0.0f to Color(0x4A103D2B),
+                                    0.86f to Color(0x18103D2B),
+                                    0.92f to bgColor.copy(alpha = 0.0f),
+                                    0.965f to bgColor.copy(alpha = 0.65f),
                                     1.0f to bgColor,
                                 ),
                             )
@@ -229,7 +235,8 @@ fun HomeScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 10.dp, bottom = 18.dp),
+                        .statusBarsPadding()
+                        .padding(top = 8.dp, bottom = 26.dp),
                 ) {
                     // Top App Header embedded cleanly on top of the fullscreen hero
                     Row(
@@ -459,13 +466,15 @@ fun HomeScreen(
 
                     Spacer(Modifier.height(10.dp))
 
-                    EmbeddedEarningsChart(
-                        taskLogs = state.taskLogs,
-                        referralRewards = state.referralRewards,
-                        coinsPerUsd = cfg.coinsPerUsd,
-                        isBengali = isBn,
-                        fullBleed = true,
-                    )
+                    Box(modifier = Modifier.padding(horizontal = 18.dp)) {
+                        EmbeddedEarningsChart(
+                            taskLogs = state.taskLogs,
+                            referralRewards = state.referralRewards,
+                            coinsPerUsd = cfg.coinsPerUsd,
+                            isBengali = isBn,
+                            fullBleed = false,
+                        )
+                    }
 
                     Spacer(Modifier.height(12.dp))
 
@@ -504,8 +513,8 @@ fun HomeScreen(
                                 onClick = onNavigateToEarn,
                                 shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFF7FE0B6),
-                                    contentColor = Color(0xFF0A3928),
+                                    containerColor = Color(0xFF8CE0B2),
+                                    contentColor = Color(0xFF103D2B),
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
@@ -524,10 +533,10 @@ fun HomeScreen(
                             OutlinedButton(
                                 onClick = onNavigateToWithdraw,
                                 shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(1.2.dp, if (isDark) Color.White.copy(alpha = 0.45f) else Color(0xFF0A3928).copy(alpha = 0.45f)),
+                                border = BorderStroke(1.2.dp, Color.White.copy(alpha = 0.55f)),
                                 colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = if (isDark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.65f),
-                                    contentColor = if (isDark) Color.White else Color(0xFF0A3928),
+                                    containerColor = Color.White.copy(alpha = 0.16f),
+                                    contentColor = Color.White,
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
@@ -836,12 +845,12 @@ private fun FeaturedHorizontalCard(
     val dark = isAppDarkTheme()
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(20.dp),
-        color = if (dark) Color(0xFF1A2521) else Color.White,
-        shadowElevation = 4.dp,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.25f)),
+        shape = RoundedCornerShape(18.dp),
+        color = if (dark) Color(0xFF17271D) else Color.White,
+        shadowElevation = 3.dp,
+        border = BorderStroke(1.dp, if (dark) Color(0xFF2D4033) else Color(0xFFE1ECE4)),
         modifier = Modifier
-            .width(196.dp)
+            .width(166.dp)
             .testTag(testTag),
     ) {
         Column(
@@ -924,18 +933,17 @@ private fun HeroMiniStat(
     value: String,
     modifier: Modifier = Modifier,
 ) {
-    val isDark = isAppDarkTheme()
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(if (isDark) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.42f))
+            .background(Color.White.copy(alpha = 0.14f))
             .padding(vertical = 8.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(
             icon,
             contentDescription = null,
-            tint = if (isDark) Color.White else Color(0xFF0A3928),
+            tint = Color(0xFF8CE0B2),
             modifier = Modifier.size(16.dp),
         )
         Spacer(Modifier.height(2.dp))
@@ -943,14 +951,14 @@ private fun HeroMiniStat(
             value,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
-            color = if (isDark) Color.White else Color(0xFF0A3928),
+            color = Color.White,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
         Text(
             label,
             style = MaterialTheme.typography.labelSmall,
-            color = if (isDark) Color.White.copy(alpha = 0.85f) else Color(0xFF0A3928).copy(alpha = 0.78f),
+            color = Color.White.copy(alpha = 0.85f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

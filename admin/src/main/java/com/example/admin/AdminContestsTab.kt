@@ -24,8 +24,11 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.VideoLibrary
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -187,7 +190,7 @@ private fun SubmissionsListSection(
         item {
             SectionHeader(
                 title = "Content Submissions",
-                subtitle = "Review creator videos, extend 30d observation, or approve",
+                subtitle = "Review creator videos and approve or reject entries",
             )
         }
         item {
@@ -270,7 +273,6 @@ private fun SubmissionsListSection(
                     ) {
                         StatusChip(text = platformLabel, color = MaterialTheme.colorScheme.primary)
                         StatusChip(text = statusLabel, color = statusColor)
-                        StatusChip(text = "${sub.observeDays}d", color = AmberGold)
                         Spacer(Modifier.weight(1f))
                         Text(
                             text = AppConstants.formatDateTime(sub.createdAt?.toDate()),
@@ -338,20 +340,6 @@ private fun SubmissionsListSection(
                             Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("Approve", maxLines = 1, style = MaterialTheme.typography.labelLarge)
-                        }
-                        OutlinedButton(
-                            onClick = { onRequestReview(sub, ContentSubmissionStatus.OBSERVING, 30L) },
-                            enabled = !isBusy,
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("admin_sub_extend_${sub.id}"),
-                        ) {
-                            Icon(Icons.Filled.Schedule, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("30d Obs", maxLines = 1, style = MaterialTheme.typography.labelLarge)
                         }
                         OutlinedButton(
                             onClick = { onRequestReview(sub, ContentSubmissionStatus.REJECTED, sub.observeDays) },
@@ -432,7 +420,7 @@ private fun ReviewSubmissionDialog(
     val heading = when (request.status) {
         ContentSubmissionStatus.APPROVED -> "Approve Submission"
         ContentSubmissionStatus.REJECTED -> "Reject Submission"
-        ContentSubmissionStatus.OBSERVING -> "Extend Observation (${request.observeDays}d)"
+        ContentSubmissionStatus.OBSERVING -> "Update Submission"
     }
     val actionColor = when (request.status) {
         ContentSubmissionStatus.APPROVED -> ElectricEmerald
@@ -442,7 +430,7 @@ private fun ReviewSubmissionDialog(
     val actionLabel = when (request.status) {
         ContentSubmissionStatus.APPROVED -> "Approve"
         ContentSubmissionStatus.REJECTED -> "Reject"
-        ContentSubmissionStatus.OBSERVING -> "Save 30d"
+        ContentSubmissionStatus.OBSERVING -> "Save"
     }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -522,6 +510,8 @@ private fun ContestRulesSection(
     var lbPrize1 by remember(config.contestLbPrize1Usd) { mutableStateOf(config.contestLbPrize1Usd.toString()) }
     var lbPrize2 by remember(config.contestLbPrize2Usd) { mutableStateOf(config.contestLbPrize2Usd.toString()) }
     var lbPrize3 by remember(config.contestLbPrize3Usd) { mutableStateOf(config.contestLbPrize3Usd.toString()) }
+    var lbStartDate by remember(config.contestLbStartMs) { mutableStateOf(formatUtcDate(config.contestLbStartMs)) }
+    var lbEndDate by remember(config.contestLbEndMs) { mutableStateOf(formatUtcDate(config.contestLbEndMs)) }
 
     var refMinActive by remember(config.contestReferralMinActive) { mutableStateOf(config.contestReferralMinActive.toString()) }
     var refMinIncome by remember(config.contestReferralMinIncome) { mutableStateOf(config.contestReferralMinIncome.toString()) }
@@ -530,9 +520,13 @@ private fun ContestRulesSection(
     var refPrize1 by remember(config.contestRefPrize1Usd) { mutableStateOf(config.contestRefPrize1Usd.toString()) }
     var refPrize2 by remember(config.contestRefPrize2Usd) { mutableStateOf(config.contestRefPrize2Usd.toString()) }
     var refPrize3 by remember(config.contestRefPrize3Usd) { mutableStateOf(config.contestRefPrize3Usd.toString()) }
+    var refStartDate by remember(config.contestRefStartMs) { mutableStateOf(formatUtcDate(config.contestRefStartMs)) }
+    var refEndDate by remember(config.contestRefEndMs) { mutableStateOf(formatUtcDate(config.contestRefEndMs)) }
 
     var contentPoolUsd by remember(config.contestContentPoolUsd) { mutableStateOf(config.contestContentPoolUsd.toString()) }
     var contentMaxSubs by remember(config.contestContentMaxSubmissions) { mutableStateOf(config.contestContentMaxSubmissions.toString()) }
+    var contentStartDate by remember(config.contestContentStartMs) { mutableStateOf(formatUtcDate(config.contestContentStartMs)) }
+    var contentEndDate by remember(config.contestContentEndMs) { mutableStateOf(formatUtcDate(config.contestContentEndMs)) }
 
     val selectedLevel = LeafLevels.ALL.firstOrNull { it.level == lbMinLevel } ?: LeafLevels.ALL.last()
 
@@ -598,6 +592,14 @@ private fun ContestRulesSection(
                         testTag = "admin_contest_lb_p3",
                     )
                 }
+                Spacer(Modifier.height(10.dp))
+                ContestDateRangeInputs(
+                    startDate = lbStartDate,
+                    onStartChange = { lbStartDate = it },
+                    endDate = lbEndDate,
+                    onEndChange = { lbEndDate = it },
+                    tagPrefix = "admin_contest_lb",
+                )
             }
         }
         item {
@@ -667,6 +669,14 @@ private fun ContestRulesSection(
                         testTag = "admin_contest_ref_p3",
                     )
                 }
+                Spacer(Modifier.height(10.dp))
+                ContestDateRangeInputs(
+                    startDate = refStartDate,
+                    onStartChange = { refStartDate = it },
+                    endDate = refEndDate,
+                    onEndChange = { refEndDate = it },
+                    tagPrefix = "admin_contest_ref",
+                )
             }
         }
         item {
@@ -697,6 +707,14 @@ private fun ContestRulesSection(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Spacer(Modifier.height(10.dp))
+                ContestDateRangeInputs(
+                    startDate = contentStartDate,
+                    onStartChange = { contentStartDate = it },
+                    endDate = contentEndDate,
+                    onEndChange = { contentEndDate = it },
+                    tagPrefix = "admin_contest_content",
+                )
             }
         }
         item {
@@ -708,6 +726,8 @@ private fun ContestRulesSection(
                         contestLbPrize1Usd = (lbPrize1.toLongOrNull() ?: config.contestLbPrize1Usd).coerceIn(0L, 100000L),
                         contestLbPrize2Usd = (lbPrize2.toLongOrNull() ?: config.contestLbPrize2Usd).coerceIn(0L, 100000L),
                         contestLbPrize3Usd = (lbPrize3.toLongOrNull() ?: config.contestLbPrize3Usd).coerceIn(0L, 100000L),
+                        contestLbStartMs = parseUtcDateMs(lbStartDate, endOfDay = false, fallback = config.contestLbStartMs),
+                        contestLbEndMs = parseUtcDateMs(lbEndDate, endOfDay = true, fallback = config.contestLbEndMs),
                         contestReferralMinActive = (refMinActive.toLongOrNull() ?: config.contestReferralMinActive).coerceIn(1L, 10000L),
                         contestReferralMinIncome = (refMinIncome.toLongOrNull() ?: config.contestReferralMinIncome).coerceIn(0L, 1000000L),
                         contestReferralMinParticipants = (refMinParticipants.toLongOrNull() ?: config.contestReferralMinParticipants).coerceIn(1L, 10000L),
@@ -715,8 +735,12 @@ private fun ContestRulesSection(
                         contestRefPrize1Usd = (refPrize1.toLongOrNull() ?: config.contestRefPrize1Usd).coerceIn(0L, 100000L),
                         contestRefPrize2Usd = (refPrize2.toLongOrNull() ?: config.contestRefPrize2Usd).coerceIn(0L, 100000L),
                         contestRefPrize3Usd = (refPrize3.toLongOrNull() ?: config.contestRefPrize3Usd).coerceIn(0L, 100000L),
+                        contestRefStartMs = parseUtcDateMs(refStartDate, endOfDay = false, fallback = config.contestRefStartMs),
+                        contestRefEndMs = parseUtcDateMs(refEndDate, endOfDay = true, fallback = config.contestRefEndMs),
                         contestContentPoolUsd = (contentPoolUsd.toLongOrNull() ?: config.contestContentPoolUsd).coerceIn(0L, 1000000L),
                         contestContentMaxSubmissions = (contentMaxSubs.toLongOrNull() ?: config.contestContentMaxSubmissions).coerceIn(1L, 20L),
+                        contestContentStartMs = parseUtcDateMs(contentStartDate, endOfDay = false, fallback = config.contestContentStartMs),
+                        contestContentEndMs = parseUtcDateMs(contentEndDate, endOfDay = true, fallback = config.contestContentEndMs),
                     )
                     onSaveConfig(updated)
                 },
@@ -734,4 +758,61 @@ private fun ContestRulesSection(
             Spacer(Modifier.height(16.dp))
         }
     }
+}
+
+@Composable
+private fun ContestDateRangeInputs(
+    startDate: String,
+    onStartChange: (String) -> Unit,
+    endDate: String,
+    onEndChange: (String) -> Unit,
+    tagPrefix: String,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = "Schedule (YYYY-MM-DD, UTC) — Snapshot date is final",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SoftTextField(
+                value = startDate,
+                onValueChange = { raw -> onStartChange(raw.filter { it.isDigit() || it == '-' }.take(10)) },
+                label = "Start Date",
+                placeholder = "2026-01-01",
+                modifier = Modifier.weight(1f),
+                testTag = "${tagPrefix}_start_date",
+            )
+            SoftTextField(
+                value = endDate,
+                onValueChange = { raw -> onEndChange(raw.filter { it.isDigit() || it == '-' }.take(10)) },
+                label = "Final Snapshot / End",
+                placeholder = "2026-01-31",
+                modifier = Modifier.weight(1f),
+                testTag = "${tagPrefix}_end_date",
+            )
+        }
+    }
+}
+
+private fun formatUtcDate(ms: Long): String {
+    if (ms <= 0L) return ""
+    val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+        timeZone = TimeZone.getTimeZone("UTC")
+    }
+    return fmt.format(Date(ms))
+}
+
+private fun parseUtcDateMs(raw: String, endOfDay: Boolean, fallback: Long): Long {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return 0L
+    if (!Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(trimmed)) return fallback
+    return runCatching {
+        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            isLenient = false
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        val base = fmt.parse(trimmed)?.time ?: return fallback
+        if (endOfDay) base + 86_399_999L else base
+    }.getOrDefault(fallback)
 }

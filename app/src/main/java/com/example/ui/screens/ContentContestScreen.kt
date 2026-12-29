@@ -136,11 +136,17 @@ fun ContentContestScreen(
         ) {
             // Rules & Prize Pool Hero Card
             item {
+                val startStr = if (cfg.contestContentStartMs > 0L) AppConstants.formatDateTime(java.util.Date(cfg.contestContentStartMs)).substringBefore(",") else null
+                val endStr = if (cfg.contestContentEndMs > 0L) AppConstants.formatDateTime(java.util.Date(cfg.contestContentEndMs)).substringBefore(",") else null
+                val snapshotLineBn = if (endStr != null) "\n• ফাইনাল স্ন্যাপশট / শেষ তারিখ: $endStr (এটিই চূড়ান্ত তারিখ)।" else "\n• স্ন্যাপশট তারিখই হবে চূড়ান্ত ফলাফলের তারিখ।"
+                val snapshotLineEn = if (endStr != null) "\n• Final Snapshot / End Date: $endStr (this is the final date)." else "\n• The snapshot date is the final cutoff date."
+                val startLineBn = if (startStr != null) "\n• শুরু: $startStr" else ""
+                val startLineEn = if (startStr != null) "\n• Start: $startStr" else ""
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(22.dp))
-                        .background(Brush.linearGradient(listOf(Color(0xFF10543C), Color(0xFF176B4D), Color(0xFF1D2822))))
+                        .background(Brush.linearGradient(listOf(Color(0xFF103D2B), Color(0xFF176B45), Color(0xFF32A875))))
                         .padding(18.dp),
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -158,12 +164,12 @@ fun ContentContestScreen(
                         }
                         Text(
                             text = if (strings.isBengali) {
-                                "• প্রাইজ পুল সেরা পারফর্মারদের মধ্যে ভাগ করে দেওয়া হবে (একজনকে নয়)।\n• প্রতিটি ভিডিও ৭ দিন পর্যবেক্ষণে থাকবে (সাড়া কম হলে ৩০ দিন পর্যন্ত)।\n• সর্বোচ্চ $maxSubs টি ভিডিও সাবমিট করা যাবে — এর মধ্যে সেরা ২ টি ভিডিওর পারফরম্যান্স সিলেক্ট হবে।"
+                                "• প্রাইজ পুল সেরা পারফর্মারদের মধ্যে ভাগ করে দেওয়া হবে (একজনকে নয়)।$startLineBn$snapshotLineBn\n• সর্বোচ্চ $maxSubs টি ভিডিও সাবমিট করা যাবে — এর মধ্যে সেরা ২ টি ভিডিওর পারফরম্যান্স সিলেক্ট হবে।"
                             } else {
-                                "• Shared among top performers — not awarded to a single winner.\n• Each video is observed for 7 days (extended to 30 days if response is low).\n• Submit up to $maxSubs videos — the top 2 performing videos will be selected."
+                                "• Shared among top performers — not awarded to a single winner.$startLineEn$snapshotLineEn\n• Submit up to $maxSubs videos — the top 2 performing videos will be selected."
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.90f),
+                            color = Color.White.copy(alpha = 0.92f),
                         )
                     }
                 }
