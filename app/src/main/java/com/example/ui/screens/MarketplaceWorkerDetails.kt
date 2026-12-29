@@ -159,39 +159,46 @@ internal fun WorkerCampaignDetailView(
 
         if (campaign.taskUrl.isNotBlank()) {
             Surface(
-                onClick = { openExternalUrl(context, campaign.taskUrl) },
                 shape = RoundedCornerShape(16.dp),
                 color = MpDeepEmerald.copy(alpha = if (dark) 0.25f else 0.10f),
                 border = BorderStroke(1.dp, MpDeepEmerald.copy(alpha = 0.45f)),
-                modifier = Modifier.fillMaxWidth().testTag("mp_detail_task_link_btn"),
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(
+                Column(
                     modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Icon(Icons.Filled.OpenInBrowser, contentDescription = null, tint = if (dark) Color(0xFF86EFAC) else MpDeepEmerald)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (isBn) "টাস্ক / রেফারেল লিংক" else "Task / Referral Link",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,
-                        )
-                        Text(
-                            text = campaign.taskUrl,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(Icons.Filled.OpenInBrowser, contentDescription = null, tint = if (dark) Color(0xFF86EFAC) else MpDeepEmerald)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isBn) "টাস্ক / রেফারেল লিংক" else "Task / Referral Link",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,
+                            )
+                            Text(
+                                text = campaign.taskUrl,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
-                    Text(
-                        text = if (isBn) "খুলুন" else "Open",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,
-                    )
+                    Button(
+                        onClick = { openExternalUrl(context, campaign.taskUrl) },
+                        colors = ButtonDefaults.buttonColors(containerColor = MpDeepEmerald),
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("mp_detail_task_link_btn"),
+                    ) {
+                        Icon(Icons.Filled.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (isBn) "টাস্ক লিংক খুলুন" else "Open Task Link", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
@@ -521,39 +528,46 @@ internal fun WorkerTaskPage(
         // Clickable Task / Referral Link
         if (submission.taskUrl.isNotBlank()) {
             Surface(
-                onClick = { openExternalUrl(context, submission.taskUrl) },
                 shape = RoundedCornerShape(16.dp),
                 color = MpDeepEmerald.copy(alpha = if (dark) 0.25f else 0.10f),
                 border = BorderStroke(1.dp, MpDeepEmerald.copy(alpha = 0.45f)),
-                modifier = Modifier.fillMaxWidth().testTag("mp_task_page_link_btn"),
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(
+                Column(
                     modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Icon(Icons.Filled.OpenInBrowser, contentDescription = null, tint = if (dark) Color(0xFF86EFAC) else MpDeepEmerald)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (isBn) "টাস্ক / রেফারেল লিংক" else "Task / Referral Link",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,
-                        )
-                        Text(
-                            text = submission.taskUrl,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(Icons.Filled.OpenInBrowser, contentDescription = null, tint = if (dark) Color(0xFF86EFAC) else MpDeepEmerald)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isBn) "টাস্ক / রেফারেল লিংক" else "Task / Referral Link",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,
+                            )
+                            Text(
+                                text = submission.taskUrl,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
-                    Text(
-                        text = if (isBn) "খুলুন" else "Open",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,
-                    )
+                    Button(
+                        onClick = { openExternalUrl(context, submission.taskUrl) },
+                        colors = ButtonDefaults.buttonColors(containerColor = MpDeepEmerald),
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("mp_task_page_link_btn"),
+                    ) {
+                        Icon(Icons.Filled.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (isBn) "টাস্ক লিংক খুলুন" else "Open Task Link", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
@@ -645,10 +659,18 @@ internal fun WorkerTaskPage(
 
                 if (needsImage) {
                     Spacer(Modifier.height(12.dp))
+                    val customImgLabel = submission.imageProofLabel.trim()
                     Text(
-                        text = if (isBn) "স্ক্রিনশট প্রুফ (${uploadedUrls.size}/$maxImages) *" else "Screenshot Proof (${uploadedUrls.size}/$maxImages) *",
+                        text = if (customImgLabel.isNotBlank()) {
+                            "$customImgLabel (${uploadedUrls.size}/$maxImages) *"
+                        } else if (isBn) {
+                            "স্ক্রিনশট প্রুফ (${uploadedUrls.size}/$maxImages) *"
+                        } else {
+                            "Screenshot Proof (${uploadedUrls.size}/$maxImages) *"
+                        },
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
+                        color = mpAccentText(dark),
                     )
                     Spacer(Modifier.height(6.dp))
                     if (!imgbbConfigured) {

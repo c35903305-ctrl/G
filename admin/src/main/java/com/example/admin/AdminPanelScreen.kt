@@ -349,6 +349,8 @@ fun AdminPanelScreen(
                         onCampaignAction = vm::adminCampaignAction,
                         onResolveReport = vm::resolveMarketplaceReport,
                         onReviewSubmission = vm::reviewMarketplaceSubmission,
+                        onOpenCampaignSubmissions = vm::loadAdminCampaignSubmissions,
+                        onCloseCampaignSubmissions = vm::clearAdminCampaignSubmissions,
                     )
                     AdminRoute.WITHDRAWS -> AdminWithdrawsScreen(
                         withdraws = state.withdraws,

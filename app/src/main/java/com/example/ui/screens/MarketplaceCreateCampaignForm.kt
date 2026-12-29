@@ -163,6 +163,9 @@ fun MarketplaceCreateCampaignForm(
     var textProofLabel by remember(relaunchCampaignId) {
         mutableStateOf(initialCampaign?.textProofLabel.orEmpty())
     }
+    var imageProofLabel by remember(relaunchCampaignId) {
+        mutableStateOf(initialCampaign?.imageProofLabel.orEmpty())
+    }
 
     var uploadingLogo by remember { mutableStateOf(false) }
     var submitting by remember { mutableStateOf(false) }
@@ -269,7 +272,7 @@ fun MarketplaceCreateCampaignForm(
                         SoftTextField(
                             value = taskUrl,
                             onValueChange = { taskUrl = it.trim().take(500) },
-                            label = if (isBn) "টাস্ক / রেফারেল লিংক" else "Task / Referral Link",
+                            label = if (isBn) "টাস্ক / রেফারেল লিংক *" else "Task / Referral Link *",
                             placeholder = "https://example.com/ref/yourcode",
                             singleLine = true,
                             testTag = "adv_cmp_task_url_input",
@@ -589,8 +592,8 @@ fun MarketplaceCreateCampaignForm(
                             SoftTextField(
                                 value = textProofLabel,
                                 onValueChange = { textProofLabel = it.take(120) },
-                                label = if (isBn) "কোন টেক্সট প্রুফ প্রয়োজন? *" else "What Text Proof Is Needed? *",
-                                placeholder = if (isBn) "যেমন: আপনার সাবমিট করা ইমেইল বা কোড" else "e.g., Submitted email or confirmation code",
+                                label = if (isBn) "টেক্সট প্রুফ লেবেল (কী তথ্য চাই?) *" else "Text Proof Label (What info?) *",
+                                placeholder = if (isBn) "যেমন: তুমি এই তথ্যটি দিবা (ইমেইল / কোড)" else "e.g., Provide your registered email or code",
                                 singleLine = true,
                                 testTag = "adv_text_proof_label_input",
                                 modifier = Modifier.fillMaxWidth(),
@@ -600,6 +603,27 @@ fun MarketplaceCreateCampaignForm(
                                     "এই লেখাটি ওয়ার্কারের টেক্সট প্রুফ বক্সের লেবেল হিসেবে দেখানো হবে।"
                                 } else {
                                     "This exact text will be shown as the label of the worker's Text Proof box."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
+                        if (selectedProofTypes.contains("SINGLE_IMAGE") || selectedProofTypes.contains("MULTI_IMAGE")) {
+                            SoftTextField(
+                                value = imageProofLabel,
+                                onValueChange = { imageProofLabel = it.take(120) },
+                                label = if (isBn) "ইমেজ প্রুফ লেবেল (কিসের স্ক্রিনশট চাই?) *" else "Image Proof Label (Which screenshot?) *",
+                                placeholder = if (isBn) "যেমন: তুমি ওই জিনিসটার স্ক্রিনশট দেও" else "e.g., Upload screenshot of completed step",
+                                singleLine = true,
+                                testTag = "adv_image_proof_label_input",
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Text(
+                                text = if (isBn) {
+                                    "এই লেখাটি ওয়ার্কারের স্ক্রিনশট আপলোড বক্সের লেবেল হিসেবে দেখানো হবে।"
+                                } else {
+                                    "This exact text will be shown as the label of the worker's Screenshot Proof box."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -739,6 +763,12 @@ fun MarketplaceCreateCampaignForm(
                                 Text("• Devices: $deviceSummary", style = MaterialTheme.typography.bodySmall)
                                 Text("• Countries: $countrySummary", style = MaterialTheme.typography.bodySmall)
                                 Text("• Proof: $proofSummary", style = MaterialTheme.typography.bodySmall)
+                                if (selectedProofTypes.contains("TEXT") && textProofLabel.isNotBlank()) {
+                                    Text("• Text Proof: ${textProofLabel.trim()}", style = MaterialTheme.typography.bodySmall)
+                                }
+                                if ((selectedProofTypes.contains("SINGLE_IMAGE") || selectedProofTypes.contains("MULTI_IMAGE")) && imageProofLabel.isNotBlank()) {
+                                    Text("• Image Proof: ${imageProofLabel.trim()}", style = MaterialTheme.typography.bodySmall)
+                                }
                             }
                         }
                     }
@@ -765,8 +795,16 @@ fun MarketplaceCreateCampaignForm(
                     errorMsg = null
                     when (step) {
                         1 -> {
+                            val cleanUrl = taskUrl.trim()
+                            val validTaskUrl = cleanUrl.startsWith("https://", ignoreCase = true) || cleanUrl.startsWith("http://", ignoreCase = true)
                             if (name.trim().length < 3 || instructions.trim().length < 5) {
                                 errorMsg = if (isBn) "টাস্কের নাম ও নির্দেশনা দিন।" else "Enter task name and instructions."
+                            } else if (!validTaskUrl) {
+                                errorMsg = if (isBn) {
+                                    "একটি বৈধ টাস্ক লিংক দেওয়া বাধ্যতামূলক (https://...)।"
+                                } else {
+                                    "A valid Task / Referral Link (https://...) is required."
+                                }
                             } else step = 2
                         }
                         2 -> {
@@ -780,11 +818,20 @@ fun MarketplaceCreateCampaignForm(
                         }
                         else -> {
                             val needsTextProof = selectedProofTypes.contains("TEXT")
+                            val needsImageProof = selectedProofTypes.contains("SINGLE_IMAGE") || selectedProofTypes.contains("MULTI_IMAGE")
                             if (needsTextProof && textProofLabel.trim().length < 3) {
                                 errorMsg = if (isBn) {
-                                    "টেক্সট প্রুফের জন্য কী দিতে হবে তা লিখুন (কমপক্ষে ৩ অক্ষর)।"
+                                    "টেক্সট প্রুফের জন্য কী তথ্য দিতে হবে তা লিখুন (কমপক্ষে ৩ অক্ষর)।"
                                 } else {
                                     "Please specify what text proof is required (min 3 characters)."
+                                }
+                                return@Button
+                            }
+                            if (needsImageProof && imageProofLabel.trim().length < 3) {
+                                errorMsg = if (isBn) {
+                                    "ইমেজ প্রুফের জন্য কিসের স্ক্রিনশট দিতে হবে তা লিখুন (কমপক্ষে ৩ অক্ষর)।"
+                                } else {
+                                    "Please specify what screenshot proof is required (min 3 characters)."
                                 }
                                 return@Button
                             }
@@ -827,6 +874,7 @@ fun MarketplaceCreateCampaignForm(
                                     .put("proofType", primaryProof)
                                     .put("proofTypes", JSONArray(selectedProofTypes.toList()))
                                     .put("textProofLabel", if (needsTextProof) textProofLabel.trim() else "")
+                                    .put("imageProofLabel", if (needsImageProof) imageProofLabel.trim() else "")
                                     .put("maxPerUser", effMaxPerUser)
                                     .put("allowRepeat", effMaxPerUser > 1)
                                     .put("minSubmitMinutes", effMinWait)

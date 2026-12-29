@@ -143,6 +143,14 @@ data class MarketplaceGateways(
     val binanceConfigured: Boolean = false,
     val epsEnabled: Boolean = true,
     val binanceEnabled: Boolean = true,
+    val cryptApiBep20Configured: Boolean = false,
+    val cryptApiPolygonConfigured: Boolean = false,
+    val cryptApiErc20Configured: Boolean = false,
+    val cryptApiBep20Enabled: Boolean = true,
+    val cryptApiPolygonEnabled: Boolean = true,
+    val cryptApiErc20Enabled: Boolean = true,
+    val cryptApiEnabled: Boolean = true,
+    val cryptApiConfigured: Boolean = false,
     val binanceMode: String = "PERSONAL_ID",
     val binancePayId: String = "886757149",
     val imgbbConfigured: Boolean = false,
@@ -152,6 +160,20 @@ data class MarketplaceGateways(
     val commissionPercent: Int = 10,
     val coinsPerUsd: Long = 1000L,
     val usdToBdtRate: Double = 120.0,
+)
+
+data class CryptApiNetworkInfo(
+    val network: String,
+    val ticker: String,
+    val provider: String,
+    val label: String,
+    val chainName: String,
+    val enabled: Boolean,
+    val configured: Boolean,
+    val minimumCoin: Double,
+    val estimatedFeeUsd: Double,
+    val serviceFeePercent: Double,
+    val live: Boolean = false,
 )
 
 data class MarketplaceWallet(
@@ -227,6 +249,7 @@ data class MarketplaceCampaign(
     val proofType: String,
     val proofTypes: List<String> = emptyList(),
     val textProofLabel: String = "",
+    val imageProofLabel: String = "",
     val taskUrl: String = "",
     val durationDays: Int,
     val expiresAtMs: Long,
@@ -296,6 +319,7 @@ data class MarketplaceSubmission(
     val proofType: String,
     val proofTypes: List<String> = emptyList(),
     val textProofLabel: String = "",
+    val imageProofLabel: String = "",
     val taskUrl: String = "",
     val description: String = "",
     val instructions: String = "",
@@ -369,7 +393,31 @@ data class MarketplaceDeposit(
     val gatewayTxId: String,
     val checkoutUrl: String,
     val createdAt: String,
-)
+    val network: String = "",
+    val addressIn: String = "",
+    val qrCodeBase64: String = "",
+    val requestedUsd: Double = 0.0,
+    val minimumCoin: Double = 0.0,
+    val estimatedFeeUsd: Double = 0.0,
+    val serviceFeePercent: Double = 1.0,
+    val receivedCoin: Double = 0.0,
+    val feeCoin: Double = 0.0,
+    val forwardedCoin: Double = 0.0,
+    val confirmations: Int = 0,
+    val txidIn: String = "",
+    val txidOut: String = "",
+) {
+    val isCryptApi: Boolean
+        get() = provider.uppercase().startsWith("CRYPTAPI_")
+
+    fun displayProvider(): String = when (provider.uppercase()) {
+        "EPS" -> "EPS Pay"
+        "CRYPTAPI_BEP20" -> "USDT BEP20"
+        "CRYPTAPI_POLYGON" -> "USDT Polygon"
+        "CRYPTAPI_ERC20" -> "USDT ERC20"
+        else -> "Binance Pay"
+    }
+}
 
 data class MarketplaceOverview(
     val gateways: MarketplaceGateways = MarketplaceGateways(),
@@ -436,6 +484,7 @@ fun parseMarketplaceOverview(json: JSONObject): MarketplaceOverview {
         proofType = c.optString("proofType", "SINGLE_IMAGE"),
         proofTypes = c.optJSONArray("proofTypes").toStringList(),
         textProofLabel = c.optString("textProofLabel"),
+        imageProofLabel = c.optString("imageProofLabel"),
         taskUrl = c.optString("taskUrl"),
         durationDays = c.optInt("durationDays", 0),
         expiresAtMs = c.optLong("expiresAtMs", 0L),
@@ -449,6 +498,14 @@ fun parseMarketplaceOverview(json: JSONObject): MarketplaceOverview {
             binanceConfigured = g.optBoolean("binanceConfigured", false),
             epsEnabled = g.optBoolean("epsEnabled", true),
             binanceEnabled = g.optBoolean("binanceEnabled", true),
+            cryptApiBep20Configured = g.optBoolean("cryptApiBep20Configured", false),
+            cryptApiPolygonConfigured = g.optBoolean("cryptApiPolygonConfigured", false),
+            cryptApiErc20Configured = g.optBoolean("cryptApiErc20Configured", false),
+            cryptApiBep20Enabled = g.optBoolean("cryptApiBep20Enabled", true),
+            cryptApiPolygonEnabled = g.optBoolean("cryptApiPolygonEnabled", true),
+            cryptApiErc20Enabled = g.optBoolean("cryptApiErc20Enabled", true),
+            cryptApiEnabled = g.optBoolean("cryptApiEnabled", true),
+            cryptApiConfigured = g.optBoolean("cryptApiConfigured", false),
             binanceMode = g.optString("binanceMode", "PERSONAL_ID"),
             binancePayId = g.optString("binancePayId", "886757149").ifBlank { "886757149" },
             imgbbConfigured = g.optBoolean("imgbbConfigured", false),
@@ -500,21 +557,34 @@ fun parseMarketplaceOverview(json: JSONObject): MarketplaceOverview {
                 createdAt = l.optString("createdAt"),
             )
         },
-        deposits = json.optJSONArray("deposits").mapObjects { d ->
-            MarketplaceDeposit(
-                id = d.optString("id"),
-                provider = d.optString("provider"),
-                currency = d.optString("currency", "USDT"),
-                amountUsd = d.optDouble("amountUsd", 0.0),
-                amountBdt = d.optDouble("amountBdt", 0.0),
-                status = d.optString("status"),
-                gatewayTxId = d.optString("gatewayTxId"),
-                checkoutUrl = d.optString("checkoutUrl"),
-                createdAt = d.optString("createdAt"),
-            )
-        },
+        deposits = json.optJSONArray("deposits").mapObjects(::parseMarketplaceDeposit),
     )
 }
+
+fun parseMarketplaceDeposit(d: JSONObject): MarketplaceDeposit = MarketplaceDeposit(
+    id = d.optString("id").ifBlank { d.optString("orderId") },
+    provider = d.optString("provider"),
+    currency = d.optString("currency", "USDT").ifBlank { "USDT" },
+    amountUsd = d.optDouble("amountUsd", d.optDouble("usdAmount", 0.0)),
+    amountBdt = d.optDouble("amountBdt", 0.0),
+    status = d.optString("status", "PENDING").uppercase(),
+    gatewayTxId = d.optString("gatewayTxId"),
+    checkoutUrl = d.optString("checkoutUrl"),
+    createdAt = d.optString("createdAt"),
+    network = d.optString("network"),
+    addressIn = d.optString("addressIn"),
+    qrCodeBase64 = d.optString("qrCodeBase64"),
+    requestedUsd = d.optDouble("requestedUsd", d.optDouble("amountUsd", 0.0)),
+    minimumCoin = d.optDouble("minimumCoin", 0.0),
+    estimatedFeeUsd = d.optDouble("estimatedFeeUsd", 0.0),
+    serviceFeePercent = d.optDouble("serviceFeePercent", 1.0),
+    receivedCoin = d.optDouble("receivedCoin", 0.0),
+    feeCoin = d.optDouble("feeCoin", 0.0),
+    forwardedCoin = d.optDouble("forwardedCoin", 0.0),
+    confirmations = d.optInt("confirmations", 0),
+    txidIn = d.optString("txidIn"),
+    txidOut = d.optString("txidOut"),
+)
 
 fun parseMarketplaceSubmission(s: JSONObject) = MarketplaceSubmission(
     id = s.optString("id"),
@@ -530,6 +600,7 @@ fun parseMarketplaceSubmission(s: JSONObject) = MarketplaceSubmission(
     proofType = s.optString("proofType", "SINGLE_IMAGE"),
     proofTypes = s.optJSONArray("proofTypes").toStringList(),
     textProofLabel = s.optString("textProofLabel"),
+    imageProofLabel = s.optString("imageProofLabel"),
     taskUrl = s.optString("taskUrl"),
     description = s.optString("description"),
     instructions = s.optString("instructions"),
@@ -631,7 +702,7 @@ fun formatRelativeIsoTime(rawIso: String, submittedAtMs: Long = 0L): String {
 fun marketplaceStatusColor(status: String): Color = when (status.uppercase()) {
     "ACTIVE", "APPROVED", "AUTO_APPROVED", "VERIFIED", "COMPLETED", "CHARGEBACK_REJECTED" -> MpDeepEmerald
     "PENDING", "RESERVED", "RECHECK_PENDING", "PAUSED", "CHARGEBACK_OPEN" -> AmberGold
-    "REJECTED_OPEN", "APPEALED" -> CyberCyan
+    "DETECTED", "REJECTED_OPEN", "APPEALED" -> CyberCyan
     "FINAL_REJECTED", "CANCELLED", "EXPIRED", "CHARGEBACK_APPROVED" -> RoseError
     else -> CyberCyan
 }
@@ -639,6 +710,7 @@ fun marketplaceStatusColor(status: String): Color = when (status.uppercase()) {
 fun marketplaceStatusLabel(status: String, isBn: Boolean): String = when (status.uppercase()) {
     "RESERVED" -> if (isBn) "সংরক্ষিত" else "Started"
     "PENDING" -> if (isBn) "পেন্ডিং" else "Pending"
+    "DETECTED" -> if (isBn) "শনাক্ত হয়েছে" else "Detected"
     "RECHECK_PENDING" -> if (isBn) "রিচেক" else "Recheck"
     "APPROVED" -> if (isBn) "অনুমোদিত" else "Approved"
     "AUTO_APPROVED" -> if (isBn) "অটো অনুমোদিত" else "Auto Approved"

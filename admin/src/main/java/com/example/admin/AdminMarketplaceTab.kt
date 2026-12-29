@@ -79,6 +79,8 @@ fun AdminMarketplaceTab(
     onCampaignAction: (campaignId: String, action: String, reason: String) -> Unit,
     onResolveReport: (reportId: String, status: String, note: String) -> Unit,
     onReviewSubmission: (submissionId: String, decision: String, rejectReason: String, rejectNote: String, allowRecheckOnReject: Boolean) -> Unit,
+    onOpenCampaignSubmissions: (campaignId: String) -> Unit = {},
+    onCloseCampaignSubmissions: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var section by remember { mutableIntStateOf(0) } // 0=Review, 1=Disputes, 2=Tasks, 3=Deposits, 4=Reports
@@ -94,6 +96,61 @@ fun AdminMarketplaceTab(
         }
     }
 
+    val activeCampaign = mp.activeCampaignDetailId?.let { cid -> mp.campaigns.firstOrNull { it.id == cid } }
+    if (activeCampaign != null) {
+        AdminCampaignDetailScreen(
+            campaign = activeCampaign,
+            submissions = mp.campaignSubmissions,
+            isLoading = mp.campaignSubmissionsLoading,
+            errorMsg = mp.campaignSubmissionsError,
+            isBusy = mp.isActionBusy,
+            onBack = onCloseCampaignSubmissions,
+            onRefresh = { onOpenCampaignSubmissions(activeCampaign.id) },
+            onOpenUrl = ::openUrl,
+            onToggleCampaign = { camp ->
+                val next = if (camp.status == "ACTIVE") "PAUSE" else "RESUME"
+                onCampaignAction(camp.id, next, "Admin quick toggle")
+            },
+            onCancelCampaign = { camp ->
+                pendingAction = AdminModalAction.CancelCampaign(camp)
+            },
+            onApproveSubmission = { sub ->
+                onReviewSubmission(sub.id, "APPROVE", "", "", false)
+            },
+            onRequestRejectSubmission = { sub ->
+                rejectSubTarget = AdminPendingSubmission(
+                    id = sub.id,
+                    campaignId = sub.campaignId,
+                    campaignName = sub.campaignName,
+                    workerId = sub.workerId,
+                    workerName = sub.workerName,
+                    advertiserId = activeCampaign.advertiserId,
+                    advertiserName = activeCampaign.advertiserName,
+                    status = sub.status,
+                    proofText = sub.proofText,
+                    proofImageUrls = sub.proofImageUrls,
+                    videoProofUrl = sub.videoProofUrl,
+                    textProofLabel = sub.textProofLabel,
+                    imageProofLabel = sub.imageProofLabel,
+                    recheckUsed = sub.recheckUsed,
+                    reviewDeadlineMs = sub.reviewDeadlineMs,
+                    rewardUsd = sub.rewardUsd,
+                    workerLeaves = sub.workerLeaves,
+                    submittedAt = sub.submittedAt,
+                )
+            },
+            onResolveDisputeAction = { disputeId, action, title, confirmLabel, isDestructive, campName ->
+                pendingAction = AdminModalAction.ResolveDisputeById(
+                    disputeId = disputeId,
+                    campaignName = campName,
+                    resolutionAction = action,
+                    title = title,
+                    confirmLabel = confirmLabel,
+                    isDestructive = isDestructive,
+                )
+            },
+        )
+    } else {
     Column(modifier = Modifier.fillMaxSize()) {
         // Header + Sub-tabs
         Row(
@@ -199,6 +256,7 @@ fun AdminMarketplaceTab(
             2 -> CampaignsSection(
                 campaigns = mp.campaigns,
                 isBusy = mp.isActionBusy,
+                onOpenCampaign = { camp -> onOpenCampaignSubmissions(camp.id) },
                 onQuickToggle = { camp ->
                     val next = if (camp.status == "ACTIVE") "PAUSE" else "RESUME"
                     onCampaignAction(camp.id, next, "Admin quick toggle")
@@ -216,6 +274,7 @@ fun AdminMarketplaceTab(
                 },
             )
         }
+    }
     }
 
     rejectSubTarget?.let { sub ->
@@ -238,6 +297,7 @@ fun AdminMarketplaceTab(
             onConfirm = { note ->
                 when (act) {
                     is AdminModalAction.ResolveDispute -> onResolveDispute(act.dispute.id, act.resolutionAction, note)
+                    is AdminModalAction.ResolveDisputeById -> onResolveDispute(act.disputeId, act.resolutionAction, note)
                     is AdminModalAction.CancelCampaign -> onCampaignAction(act.campaign.id, "CANCEL", note)
                     is AdminModalAction.ResolveReport -> onResolveReport(act.report.id, act.targetStatus, note)
                 }
@@ -249,6 +309,7 @@ fun AdminMarketplaceTab(
 
 private sealed class AdminModalAction {
     data class ResolveDispute(val dispute: AdminDisputeItem, val resolutionAction: String, val title: String, val confirmLabel: String, val isDestructive: Boolean) : AdminModalAction()
+    data class ResolveDisputeById(val disputeId: String, val campaignName: String, val resolutionAction: String, val title: String, val confirmLabel: String, val isDestructive: Boolean) : AdminModalAction()
     data class CancelCampaign(val campaign: AdminCampaignItem) : AdminModalAction()
     data class ResolveReport(val report: AdminReportItem, val targetStatus: String) : AdminModalAction()
 }
@@ -336,6 +397,14 @@ private fun PendingReviewsSection(
                     }
                     if (sub.proofText.isNotBlank()) {
                         Spacer(Modifier.height(6.dp))
+                        if (sub.textProofLabel.isNotBlank()) {
+                            Text(
+                                text = sub.textProofLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = CyberCyan,
+                            )
+                        }
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant,
@@ -364,6 +433,14 @@ private fun PendingReviewsSection(
                     }
                     if (sub.proofImageUrls.isNotEmpty()) {
                         Spacer(Modifier.height(6.dp))
+                        if (sub.imageProofLabel.isNotBlank()) {
+                            Text(
+                                text = sub.imageProofLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = CyberCyan,
+                            )
+                        }
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -732,6 +809,7 @@ private fun DisputesSection(
 private fun CampaignsSection(
     campaigns: List<AdminCampaignItem>,
     isBusy: Boolean,
+    onOpenCampaign: (AdminCampaignItem) -> Unit,
     onQuickToggle: (AdminCampaignItem) -> Unit,
     onTriggerCancel: (AdminCampaignItem) -> Unit,
 ) {
@@ -820,8 +898,22 @@ private fun CampaignsSection(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { onOpenCampaign(camp) },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("admin_camp_view_subs_${camp.id}"),
+                    ) {
+                        Icon(Icons.Filled.FactCheck, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (camp.submittedCount > 0) "View Submissions & History (${camp.submittedCount})" else "View Submissions & History",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     if (camp.status == "ACTIVE" || camp.status == "PAUSED") {
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             OutlinedButton(
                                 onClick = { onQuickToggle(camp) },
@@ -886,7 +978,7 @@ private fun DepositsSection(deposits: List<AdminDepositItem>) {
                                 fontWeight = FontWeight.Bold,
                             )
                             Text(
-                                text = "${dep.gateway}${if (dep.bdtAmount > 0.0) " • ৳${String.format(Locale.US, "%.0f", dep.bdtAmount)}" else ""}",
+                                text = "${dep.gateway.replace("CRYPTAPI_", "USDT ")}${if (dep.bdtAmount > 0.0) " • ৳${String.format(Locale.US, "%.0f", dep.bdtAmount)}" else ""}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -984,21 +1076,25 @@ private fun AdminActionNoteDialog(
     var note by remember { mutableStateOf("") }
     val title = when (action) {
         is AdminModalAction.ResolveDispute -> action.title
+        is AdminModalAction.ResolveDisputeById -> action.title
         is AdminModalAction.CancelCampaign -> "Cancel & Refund Task"
         is AdminModalAction.ResolveReport -> if (action.targetStatus == "RESOLVED") "Resolve Report" else "Dismiss Report"
     }
     val desc = when (action) {
         is AdminModalAction.ResolveDispute -> "Add an optional Admin note for ${action.dispute.campaignName}."
+        is AdminModalAction.ResolveDisputeById -> "Add an optional Admin note for ${action.campaignName}."
         is AdminModalAction.CancelCampaign -> "Unused escrow slots for \"${action.campaign.name}\" will be refunded to the Advertiser's Available wallet."
         is AdminModalAction.ResolveReport -> "Mark this ${action.report.targetType.lowercase()} report as ${action.targetStatus}."
     }
     val confirmLabel = when (action) {
         is AdminModalAction.ResolveDispute -> action.confirmLabel
+        is AdminModalAction.ResolveDisputeById -> action.confirmLabel
         is AdminModalAction.CancelCampaign -> "Cancel Task"
         is AdminModalAction.ResolveReport -> "Confirm"
     }
     val destructive = when (action) {
         is AdminModalAction.ResolveDispute -> action.isDestructive
+        is AdminModalAction.ResolveDisputeById -> action.isDestructive
         is AdminModalAction.CancelCampaign -> true
         is AdminModalAction.ResolveReport -> false
     }

@@ -533,6 +533,20 @@ fun AdminDashboardTab(
                         }
                     }
                 }
+                Spacer(Modifier.height(8.dp))
+                Surface(shape = RoundedCornerShape(12.dp), color = CyberCyan.copy(alpha = 0.12f), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("Crypto USDT (Auto)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("$${fmtUsd(depc.cryptApiUsd)}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = CyberCyan)
+                        }
+                        Text(
+                            text = "BEP20 $${fmtUsd(depc.cryptApiBep20Usd)} • Polygon $${fmtUsd(depc.cryptApiPolygonUsd)} • ERC20 $${fmtUsd(depc.cryptApiErc20Usd)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
         }
 

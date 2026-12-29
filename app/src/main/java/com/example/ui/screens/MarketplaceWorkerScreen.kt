@@ -441,6 +441,8 @@ fun MarketplaceWorkerScreen(
                                         videoUrl = s.videoUrl.ifBlank { curDetail.videoUrl },
                                         mediaUrls = s.mediaUrls.ifEmpty { curDetail.mediaUrls },
                                         proofTypes = s.proofTypes.ifEmpty { curDetail.effectiveProofTypes() },
+                                        textProofLabel = s.textProofLabel.ifBlank { curDetail.textProofLabel },
+                                        imageProofLabel = s.imageProofLabel.ifBlank { curDetail.imageProofLabel },
                                     )
                                 }
                                 banner = if (isBn) {

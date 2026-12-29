@@ -504,7 +504,21 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                             it.copy(marketplace = it.marketplace.copy(isLoading = false, error = json.optString("error")))
                         }
                     } else {
-                        _uiState.update { it.copy(marketplace = parseAdminMarketplaceOverview(json)) }
+                        _uiState.update { st ->
+                            val cur = st.marketplace
+                            st.copy(
+                                marketplace = parseAdminMarketplaceOverview(json).copy(
+                                    activeCampaignDetailId = cur.activeCampaignDetailId,
+                                    campaignSubmissions = cur.campaignSubmissions,
+                                    campaignSubmissionsLoading = cur.campaignSubmissionsLoading,
+                                    campaignSubmissionsError = cur.campaignSubmissionsError,
+                                )
+                            )
+                        }
+                        val activeCid = _uiState.value.marketplace.activeCampaignDetailId
+                        if (!activeCid.isNullOrBlank()) {
+                            loadAdminCampaignSubmissions(activeCid)
+                        }
                     }
                 }
                 .onFailure { err ->
@@ -674,6 +688,80 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                 }
+        }
+    }
+
+    fun loadAdminCampaignSubmissions(campaignId: String) {
+        if (!BackendApiClient.isConfigured()) {
+            _uiState.update {
+                it.copy(
+                    marketplace = it.marketplace.copy(
+                        activeCampaignDetailId = campaignId,
+                        campaignSubmissionsLoading = false,
+                        campaignSubmissionsError = "Worker URL not configured.",
+                    )
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    marketplace = it.marketplace.copy(
+                        activeCampaignDetailId = campaignId,
+                        campaignSubmissionsLoading = true,
+                        campaignSubmissionsError = null,
+                    )
+                )
+            }
+            BackendApiClient.post(
+                "/api/admin/marketplace/campaign/submissions",
+                JSONObject().put("campaignId", campaignId),
+            ).onSuccess { json ->
+                if (json.has("error") && !json.optBoolean("ok", false)) {
+                    _uiState.update {
+                        it.copy(
+                            marketplace = it.marketplace.copy(
+                                campaignSubmissionsLoading = false,
+                                campaignSubmissionsError = json.optString("error"),
+                            )
+                        )
+                    }
+                } else {
+                    val list = parseAdminCampaignSubmissions(json)
+                    _uiState.update {
+                        it.copy(
+                            marketplace = it.marketplace.copy(
+                                campaignSubmissionsLoading = false,
+                                campaignSubmissions = list,
+                                campaignSubmissionsError = null,
+                            )
+                        )
+                    }
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        marketplace = it.marketplace.copy(
+                            campaignSubmissionsLoading = false,
+                            campaignSubmissionsError = err.toUserFriendlyMessage(),
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearAdminCampaignSubmissions() {
+        _uiState.update {
+            it.copy(
+                marketplace = it.marketplace.copy(
+                    activeCampaignDetailId = null,
+                    campaignSubmissions = emptyList(),
+                    campaignSubmissionsLoading = false,
+                    campaignSubmissionsError = null,
+                )
+            )
         }
     }
 

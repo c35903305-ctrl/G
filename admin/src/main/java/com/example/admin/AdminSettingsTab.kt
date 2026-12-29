@@ -88,7 +88,7 @@ private enum class SettingsSection(
     EXCHANGE("Exchange Rate", "Leaves per $1 & fallback BDT rate", Icons.Filled.CurrencyExchange, "exchange"),
     REFERRAL("Referral Rewards", "Signup bonus & commission %", Icons.Filled.GroupAdd, "referral"),
     WITHDRAW_LIMITS("Withdraw Limits", "Mins, daily cap & payout networks", Icons.Filled.AccountBalanceWallet, "withdraw_limits"),
-    DEPOSIT_METHODS("Deposit Methods", "Enable or disable EPS & Binance Pay", Icons.Filled.AccountBalance, "deposit_methods"),
+    DEPOSIT_METHODS("Deposit Methods", "EPS, Binance & USDT (BEP20/Polygon/ERC20)", Icons.Filled.AccountBalance, "deposit_methods"),
     WATCH_ADS("Watch & Earn Video", "Daily limit, cooldown, reset & reward %", Icons.Filled.PlayCircle, "watch_ads"),
     AD_NETWORK("Ad Network", "Active rewarded ad SDK & unit IDs", Icons.Filled.Tv, "ad_network"),
     OFFERWALL("Offerwall.me", "Enable offerwall (1:1 exact points)", Icons.Filled.MonetizationOn, "offerwall"),
@@ -123,6 +123,9 @@ fun AdminSettingsTab(
 
     var depositEpsEnabled by remember(config.depositEpsEnabled) { mutableStateOf(config.depositEpsEnabled) }
     var depositBinanceEnabled by remember(config.depositBinanceEnabled) { mutableStateOf(config.depositBinanceEnabled) }
+    var depositBep20Enabled by remember(config.depositCryptApiBep20Enabled) { mutableStateOf(config.depositCryptApiBep20Enabled) }
+    var depositPolygonEnabled by remember(config.depositCryptApiPolygonEnabled) { mutableStateOf(config.depositCryptApiPolygonEnabled) }
+    var depositErc20Enabled by remember(config.depositCryptApiErc20Enabled) { mutableStateOf(config.depositCryptApiErc20Enabled) }
 
     var watchAdDailyLimit by remember(config.watchAdDailyLimit) { mutableStateOf(config.watchAdDailyLimit.toString()) }
     var watchAdCooldownSec by remember(config.watchAdCooldownSeconds) { mutableStateOf(config.watchAdCooldownSeconds.toString()) }
@@ -178,6 +181,9 @@ fun AdminSettingsTab(
                 withdrawOptions = withdrawList.toList().ifEmpty { WithdrawOption.defaults() },
                 depositEpsEnabled = depositEpsEnabled,
                 depositBinanceEnabled = depositBinanceEnabled,
+                depositCryptApiBep20Enabled = depositBep20Enabled,
+                depositCryptApiPolygonEnabled = depositPolygonEnabled,
+                depositCryptApiErc20Enabled = depositErc20Enabled,
                 watchAdDailyLimit = (watchAdDailyLimit.toLongOrNull() ?: 10L).coerceIn(1L, 50L),
                 watchAdCooldownSeconds = (watchAdCooldownSec.toLongOrNull() ?: 30L).coerceIn(0L, 600L),
                 watchAdResetHours = (watchAdResetHours.toLongOrNull() ?: 24L).coerceIn(1L, 168L),
@@ -230,8 +236,8 @@ fun AdminSettingsTab(
                     SettingsSection.REFERRAL -> "${refCommissionPct.roundToLong()}%"
                     SettingsSection.WITHDRAW_LIMITS -> "${withdrawList.count { it.enabled }} active"
                     SettingsSection.DEPOSIT_METHODS -> {
-                        val cnt = listOf(depositEpsEnabled, depositBinanceEnabled).count { it }
-                        "$cnt/2 on"
+                        val cnt = listOf(depositEpsEnabled, depositBinanceEnabled, depositBep20Enabled, depositPolygonEnabled, depositErc20Enabled).count { it }
+                        "$cnt/5 on"
                     }
                     SettingsSection.WATCH_ADS -> "${watchAdDailyLimit.ifBlank { "10" }}/day"
                     SettingsSection.OFFERWALL -> if (offerwallEnabled) "1:1 On" else "Off"
@@ -444,6 +450,19 @@ fun AdminSettingsTab(
                             ToggleRow("Enable EPS Pay (BDT / MFS / Cards)", depositEpsEnabled) { depositEpsEnabled = it }
                             Spacer(Modifier.height(4.dp))
                             ToggleRow("Enable Binance Pay (USDT)", depositBinanceEnabled) { depositBinanceEnabled = it }
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = "CryptAPI Auto USDT Networks",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = AmberGold,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            ToggleRow("USDT BEP20 (BNB Smart Chain)", depositBep20Enabled) { depositBep20Enabled = it }
+                            Spacer(Modifier.height(4.dp))
+                            ToggleRow("USDT Polygon (Polygon PoS)", depositPolygonEnabled) { depositPolygonEnabled = it }
+                            Spacer(Modifier.height(4.dp))
+                            ToggleRow("USDT ERC20 (Ethereum Mainnet)", depositErc20Enabled) { depositErc20Enabled = it }
                             Spacer(Modifier.height(8.dp))
                             Text(
                                 text = "When a method is turned off, users will see a friendly unavailable notice prompting them to contact support for manual deposit.",

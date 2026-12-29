@@ -72,6 +72,7 @@ private enum class DepositSubPage {
     NONE,
     EPS,
     BINANCE,
+    CRYPTAPI,
 }
 
 @Composable
@@ -95,6 +96,7 @@ fun AdvertiserWalletScreen(
     var idCopied by remember { mutableStateOf(false) }
 
     var depositPage by remember { mutableStateOf(DepositSubPage.NONE) }
+    var activeCryptApiDeposit by remember { mutableStateOf<MarketplaceDeposit?>(null) }
     var amountText by remember { mutableStateOf("1.00") }
     var binanceOrderId by remember { mutableStateOf("") }
 
@@ -121,6 +123,7 @@ fun AdvertiserWalletScreen(
 
     BackHandler(enabled = depositPage != DepositSubPage.NONE) {
         depositPage = DepositSubPage.NONE
+        activeCryptApiDeposit = null
         errorMsg = null
         feedbackMsg = null
     }
@@ -129,10 +132,37 @@ fun AdvertiserWalletScreen(
     val gw = overview?.gateways ?: MarketplaceGateways(usdToBdtRate = state.usdtToBdtRate)
     val epsEnabled = state.config.depositEpsEnabled && gw.epsEnabled
     val binanceEnabled = state.config.depositBinanceEnabled && gw.binanceEnabled
+    val bep20Enabled = state.config.depositCryptApiBep20Enabled && gw.cryptApiBep20Enabled
+    val polygonEnabled = state.config.depositCryptApiPolygonEnabled && gw.cryptApiPolygonEnabled
+    val erc20Enabled = state.config.depositCryptApiErc20Enabled && gw.cryptApiErc20Enabled
+    val cryptApiAnyEnabled = bep20Enabled || polygonEnabled || erc20Enabled
+    val cryptApiAnyConfigured = (bep20Enabled && gw.cryptApiBep20Configured) ||
+        (polygonEnabled && gw.cryptApiPolygonConfigured) ||
+        (erc20Enabled && gw.cryptApiErc20Configured)
     val usdRate = if (gw.usdToBdtRate > 1.0) gw.usdToBdtRate else state.usdtToBdtRate
     val parsedAmount = amountText.trim().toDoubleOrNull() ?: 0.0
     val previewBdt = parsedAmount * usdRate
     val cardColor = if (dark) Color(0xFF1D2824) else Color.White
+
+    // Dedicated CryptAPI USDT Auto Deposit Sub-Page
+    if (depositPage == DepositSubPage.CRYPTAPI) {
+        AdvertiserCryptApiPage(
+            gateways = gw,
+            bep20FlagEnabled = state.config.depositCryptApiBep20Enabled,
+            polygonFlagEnabled = state.config.depositCryptApiPolygonEnabled,
+            erc20FlagEnabled = state.config.depositCryptApiErc20Enabled,
+            initialDeposit = activeCryptApiDeposit,
+            isBn = isBn,
+            onBack = {
+                depositPage = DepositSubPage.NONE
+                activeCryptApiDeposit = null
+                loadOverview()
+            },
+            onVerified = { loadOverview() },
+            onOpenSupport = onOpenSupport,
+        )
+        return
+    }
 
     // Dedicated EPS Pay Deposit Sub-Page
     if (depositPage == DepositSubPage.EPS) {
@@ -698,7 +728,24 @@ fun AdvertiserWalletScreen(
             )
         }
 
-        if (!epsEnabled && !binanceEnabled) {
+        if (cryptApiAnyEnabled) {
+            DepositMethodCard(
+                title = if (isBn) "Crypto USDT (অটো)" else "Crypto USDT (Auto)",
+                subtitle = if (isBn) "BEP20 • Polygon • ERC20 • তাৎক্ষণিক অটো ভেরিফাই" else "BEP20 • Polygon • ERC20 • Auto Verify",
+                icon = Icons.Filled.CurrencyBitcoin,
+                configured = cryptApiAnyConfigured,
+                isBn = isBn,
+                onClick = {
+                    errorMsg = null
+                    feedbackMsg = null
+                    activeCryptApiDeposit = null
+                    depositPage = DepositSubPage.CRYPTAPI
+                },
+                testTag = "adv_open_cryptapi_page_card",
+            )
+        }
+
+        if (!epsEnabled && !binanceEnabled && !cryptApiAnyEnabled) {
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = cardColor,
@@ -749,12 +796,23 @@ fun AdvertiserWalletScreen(
         if (deposits.isNotEmpty()) {
             Text(if (isBn) "ডিপোজিট ইতিহাস" else "Deposit History", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             deposits.take(10).forEach { dep ->
+                val reopenable = dep.isCryptApi && dep.addressIn.isNotBlank() && dep.status != "VERIFIED"
                 Surface(
+                    onClick = {
+                        if (reopenable) {
+                            activeCryptApiDeposit = dep
+                            depositPage = DepositSubPage.CRYPTAPI
+                        }
+                    },
+                    enabled = reopenable,
                     shape = RoundedCornerShape(16.dp),
                     color = cardColor,
                     contentColor = cardContentColor,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                    modifier = Modifier.fillMaxWidth(),
+                    border = BorderStroke(
+                        1.dp,
+                        if (reopenable) MpDeepEmerald.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                    ),
+                    modifier = Modifier.fillMaxWidth().testTag("adv_deposit_item_${dep.id}"),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(14.dp),
@@ -763,15 +821,16 @@ fun AdvertiserWalletScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "${if (dep.provider == "EPS") "EPS Pay" else "Binance Pay"} • ${formatUsd(dep.amountUsd, 2)}",
+                                text = "${dep.displayProvider()} • ${formatUsd(dep.amountUsd, 2)}",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                             )
                             Text(
-                                text = if (dep.provider == "EPS") {
-                                    "৳${String.format(Locale.US, "%.2f", dep.amountBdt)} • ${dep.id.takeLast(10)}"
-                                } else {
-                                    "${dep.currency} • Order: ${dep.gatewayTxId.ifBlank { dep.id.takeLast(10) }}"
+                                text = when {
+                                    dep.provider == "EPS" -> "৳${String.format(Locale.US, "%.2f", dep.amountBdt)} • ${dep.id.takeLast(10)}"
+                                    dep.isCryptApi && reopenable -> if (isBn) "ট্যাপ করে QR দেখুন • ${dep.id.takeLast(8)}" else "Tap to view QR • ${dep.id.takeLast(8)}"
+                                    dep.isCryptApi -> "USDT • ${dep.gatewayTxId.ifBlank { dep.id }.take(12)}"
+                                    else -> "${dep.currency} • Order: ${dep.gatewayTxId.ifBlank { dep.id.takeLast(10) }}"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,

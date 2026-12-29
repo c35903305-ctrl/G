@@ -1,8 +1,10 @@
 package com.example.ui.screens
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Message
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -62,6 +64,42 @@ private sealed interface OfferwallLoadState {
     data object Loading : OfferwallLoadState
     data class Ready(val url: String) : OfferwallLoadState
     data class Error(val message: String) : OfferwallLoadState
+}
+
+private fun isOfferwallHost(uri: Uri): Boolean {
+    val scheme = uri.scheme?.lowercase().orEmpty()
+    val host = uri.host?.lowercase().orEmpty()
+    return scheme == "https" && (host == "offerwall.me" || host.endsWith(".offerwall.me"))
+}
+
+private fun openInExternalBrowser(context: Context, uri: Uri) {
+    val scheme = uri.scheme?.lowercase().orEmpty()
+    runCatching {
+        when (scheme) {
+            "intent" -> {
+                val intent = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                if (intent.resolveActivity(context.packageManager) != null) {
+                    context.startActivity(intent)
+                } else {
+                    val fallback = intent.getStringExtra("browser_fallback_url")
+                    if (!fallback.isNullOrBlank()) {
+                        val fbIntent = Intent(Intent.ACTION_VIEW, Uri.parse(fallback)).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(fbIntent)
+                    }
+                }
+            }
+            "http", "https", "market" -> {
+                val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+            }
+        }
+    }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -277,11 +315,39 @@ fun OfferwallScreen(
                                 settings.allowContentAccess = false
                                 settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                                 settings.setSupportZoom(false)
+                                settings.setSupportMultipleWindows(true)
+                                settings.javaScriptCanOpenWindowsAutomatically = true
                                 CookieManager.getInstance().setAcceptCookie(true)
                                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                                 webChromeClient = object : WebChromeClient() {
                                     override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                         pageProgress = newProgress
+                                    }
+
+                                    override fun onCreateWindow(
+                                        view: WebView?,
+                                        isDialog: Boolean,
+                                        isUserGesture: Boolean,
+                                        resultMsg: Message?,
+                                    ): Boolean {
+                                        val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                                        val hostCtx = view?.context ?: context
+                                        val tempWebView = WebView(hostCtx).apply {
+                                            webViewClient = object : WebViewClient() {
+                                                override fun shouldOverrideUrlLoading(
+                                                    v: WebView?,
+                                                    request: WebResourceRequest?,
+                                                ): Boolean {
+                                                    val targetUri = request?.url ?: return true
+                                                    openInExternalBrowser(hostCtx, targetUri)
+                                                    v?.destroy()
+                                                    return true
+                                                }
+                                            }
+                                        }
+                                        transport.webView = tempWebView
+                                        resultMsg.sendToTarget()
+                                        return true
                                     }
                                 }
                                 webViewClient = object : WebViewClient() {
@@ -290,21 +356,12 @@ fun OfferwallScreen(
                                         request: WebResourceRequest?,
                                     ): Boolean {
                                         val uri = request?.url ?: return false
-                                        val scheme = uri.scheme?.lowercase().orEmpty()
-                                        if (scheme == "https") {
-                                            return false
-                                        }
-                                        // Block unsafe schemes; open app/store links externally if supported
-                                        if (scheme == "market" || scheme == "intent" || scheme == "http") {
-                                            runCatching {
-                                                val intent = if (scheme == "intent") {
-                                                    Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME)
-                                                } else {
-                                                    Intent(Intent.ACTION_VIEW, uri)
-                                                }
-                                                context.startActivity(intent)
-                                            }
-                                        }
+                                        // Allow subframes (e.g. embedded captchas/widgets) inside Offerwall WebView
+                                        if (!request.isForMainFrame) return false
+                                        // Keep only offerwall.me itself inside the WebView
+                                        if (isOfferwallHost(uri)) return false
+                                        // Any external redirect/link opens in the user's external browser
+                                        openInExternalBrowser(context, uri)
                                         return true
                                     }
                                 }

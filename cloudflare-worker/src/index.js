@@ -1043,6 +1043,62 @@ function defaultAdvWallet(uid) {
   };
 }
 
+const CRYPTAPI_NETWORKS = {
+  BEP20: {
+    network: "BEP20",
+    ticker: "bep20/usdt",
+    provider: "CRYPTAPI_BEP20",
+    label: "USDT (BEP20)",
+    chainName: "BNB Smart Chain",
+    envKey: "CRYPTAPI_WALLET_BEP20",
+    appFlag: "depositCryptApiBep20Enabled",
+    fallbackMin: 1.0,
+    fallbackFeeUsd: 0.05,
+  },
+  POLYGON: {
+    network: "POLYGON",
+    ticker: "polygon/usdt",
+    provider: "CRYPTAPI_POLYGON",
+    label: "USDT (Polygon)",
+    chainName: "Polygon PoS",
+    envKey: "CRYPTAPI_WALLET_POLYGON",
+    appFlag: "depositCryptApiPolygonEnabled",
+    fallbackMin: 0.5,
+    fallbackFeeUsd: 0.03,
+  },
+  ERC20: {
+    network: "ERC20",
+    ticker: "erc20/usdt",
+    provider: "CRYPTAPI_ERC20",
+    label: "USDT (ERC20)",
+    chainName: "Ethereum Mainnet",
+    envKey: "CRYPTAPI_WALLET_ERC20",
+    appFlag: "depositCryptApiErc20Enabled",
+    fallbackMin: 2.0,
+    fallbackFeeUsd: 1.25,
+  },
+};
+
+const CRYPTAPI_SERVICE_FEE_PERCENT = 1.0;
+const CRYPTAPI_PUBKEY_CACHE = { key: null, pem: "", fetchedAtMs: 0 };
+const CRYPTAPI_INFO_CACHE = new Map();
+
+function normalizeCryptApiNetwork(raw) {
+  const k = String(raw || "").trim().toUpperCase();
+  if (k === "BEP20" || k === "BSC" || k === "BEP20/USDT" || k === "CRYPTAPI_BEP20") return CRYPTAPI_NETWORKS.BEP20;
+  if (k === "POLYGON" || k === "MATIC" || k === "POL" || k === "POLYGON/USDT" || k === "CRYPTAPI_POLYGON") return CRYPTAPI_NETWORKS.POLYGON;
+  if (k === "ERC20" || k === "ETH" || k === "ETHEREUM" || k === "ERC20/USDT" || k === "CRYPTAPI_ERC20") return CRYPTAPI_NETWORKS.ERC20;
+  return null;
+}
+
+function cryptApiWalletFor(env, net) {
+  return String(env[net.envKey] || "").trim();
+}
+
+function isCryptApiNetworkEnabled(appCfg, net) {
+  return appCfg?.[net.appFlag] !== false;
+}
+
 function mpGatewayStatus(env, appCfg = {}) {
   const epsConfigured = Boolean(
     String(env.EPS_STORE_ID || "").trim() &&
@@ -1052,6 +1108,12 @@ function mpGatewayStatus(env, appCfg = {}) {
     String(env.BINANCE_PAY_API_KEY || "").trim() &&
     String(env.BINANCE_PAY_SECRET_KEY || "").trim()
   );
+  const cryptApiBep20Configured = Boolean(cryptApiWalletFor(env, CRYPTAPI_NETWORKS.BEP20));
+  const cryptApiPolygonConfigured = Boolean(cryptApiWalletFor(env, CRYPTAPI_NETWORKS.POLYGON));
+  const cryptApiErc20Configured = Boolean(cryptApiWalletFor(env, CRYPTAPI_NETWORKS.ERC20));
+  const cryptApiBep20Enabled = isCryptApiNetworkEnabled(appCfg, CRYPTAPI_NETWORKS.BEP20);
+  const cryptApiPolygonEnabled = isCryptApiNetworkEnabled(appCfg, CRYPTAPI_NETWORKS.POLYGON);
+  const cryptApiErc20Enabled = isCryptApiNetworkEnabled(appCfg, CRYPTAPI_NETWORKS.ERC20);
   const imgbbConfigured = Boolean(String(env.IMGBB_API_KEY || "").trim());
   const binancePayId = String(env.BINANCE_PAY_ID || "886757149").trim();
   const coinsPerUsd = Math.max(10, Math.min(100000, Number(appCfg.coinsPerUsd ?? 1000) || 1000));
@@ -1061,6 +1123,14 @@ function mpGatewayStatus(env, appCfg = {}) {
     binanceConfigured,
     epsEnabled: appCfg.depositEpsEnabled !== false,
     binanceEnabled: appCfg.depositBinanceEnabled !== false,
+    cryptApiBep20Configured,
+    cryptApiPolygonConfigured,
+    cryptApiErc20Configured,
+    cryptApiBep20Enabled,
+    cryptApiPolygonEnabled,
+    cryptApiErc20Enabled,
+    cryptApiEnabled: cryptApiBep20Enabled || cryptApiPolygonEnabled || cryptApiErc20Enabled,
+    cryptApiConfigured: cryptApiBep20Configured || cryptApiPolygonConfigured || cryptApiErc20Configured,
     binanceMode: "PERSONAL_ID",
     binancePayId,
     imgbbConfigured,
@@ -1071,6 +1141,113 @@ function mpGatewayStatus(env, appCfg = {}) {
     coinsPerUsd,
     usdToBdtRate,
   };
+}
+
+function base64ToUint8Array(b64) {
+  const clean = String(b64 || "").replace(/\s+/g, "");
+  const bin = atob(clean);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+function pemToSpkiDer(pem) {
+  const body = String(pem || "")
+    .replace(/-----BEGIN [A-Z0-9 ]+-----/g, "")
+    .replace(/-----END [A-Z0-9 ]+-----/g, "")
+    .replace(/\s+/g, "");
+  return base64ToUint8Array(body);
+}
+
+async function getCryptApiCryptoKey(forceRefresh = false) {
+  const now = Date.now();
+  if (!forceRefresh && CRYPTAPI_PUBKEY_CACHE.key && now - CRYPTAPI_PUBKEY_CACHE.fetchedAtMs < 6 * 3600_000) {
+    return CRYPTAPI_PUBKEY_CACHE.key;
+  }
+  const res = await fetch("https://api.cryptapi.io/pubkey/", {
+    headers: { Accept: "text/plain, application/json" },
+  });
+  if (!res.ok) throw new Error(`Failed to fetch CryptAPI pubkey (${res.status})`);
+  const raw = (await res.text()).trim();
+  let pem = raw;
+  if (raw.startsWith("{")) {
+    const parsed = JSON.parse(raw);
+    pem = String(parsed.pubkey || parsed.key || "").trim();
+  }
+  if (!pem.includes("BEGIN")) {
+    throw new Error("Invalid CryptAPI public key format");
+  }
+  const der = pemToSpkiDer(pem);
+  const cryptoKey = await crypto.subtle.importKey(
+    "spki",
+    der,
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+    false,
+    ["verify"]
+  );
+  CRYPTAPI_PUBKEY_CACHE.key = cryptoKey;
+  CRYPTAPI_PUBKEY_CACHE.pem = pem;
+  CRYPTAPI_PUBKEY_CACHE.fetchedAtMs = now;
+  return cryptoKey;
+}
+
+async function verifyCryptApiRsaSignature(payloadStr, sigBase64) {
+  const cleanSig = String(sigBase64 || "").trim();
+  if (!cleanSig) return false;
+  const sigBytes = (() => {
+    try { return base64ToUint8Array(cleanSig); } catch { return null; }
+  })();
+  if (!sigBytes || sigBytes.length === 0) return false;
+  const dataBytes = new TextEncoder().encode(String(payloadStr || ""));
+  for (const force of [false, true]) {
+    try {
+      const key = await getCryptApiCryptoKey(force);
+      const ok = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, sigBytes, dataBytes);
+      if (ok) return true;
+    } catch (err) {
+      console.error("[cryptapi-sig]", err?.message || err);
+    }
+  }
+  return false;
+}
+
+async function fetchCryptApiInfo(net) {
+  const now = Date.now();
+  const cached = CRYPTAPI_INFO_CACHE.get(net.ticker);
+  if (cached && now - cached.fetchedAtMs < 5 * 60_000) return cached.data;
+  try {
+    const res = await fetch(`https://api.cryptapi.io/${net.ticker}/info/`, {
+      headers: { Accept: "application/json" },
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const j = await res.json();
+    const minCoin = Number(j?.minimum_transaction_coin || net.fallbackMin);
+    const estCostObj = j?.estimated_cost_currency || {};
+    const estUsdRaw = Number(estCostObj?.USD ?? j?.estimated_cost_usd ?? net.fallbackFeeUsd);
+    const data = {
+      minimumCoin: Number.isFinite(minCoin) && minCoin > 0 ? Math.round(minCoin * 10000) / 10000 : net.fallbackMin,
+      estimatedFeeUsd: Number.isFinite(estUsdRaw) && estUsdRaw >= 0 ? Math.round(estUsdRaw * 10000) / 10000 : net.fallbackFeeUsd,
+      serviceFeePercent: CRYPTAPI_SERVICE_FEE_PERCENT,
+      live: true,
+    };
+    CRYPTAPI_INFO_CACHE.set(net.ticker, { data, fetchedAtMs: now });
+    return data;
+  } catch {
+    return {
+      minimumCoin: net.fallbackMin,
+      estimatedFeeUsd: net.fallbackFeeUsd,
+      serviceFeePercent: CRYPTAPI_SERVICE_FEE_PERCENT,
+      live: false,
+    };
+  }
+}
+
+function cryptApiProviderLabel(provider) {
+  const p = String(provider || "").toUpperCase();
+  if (p === "CRYPTAPI_BEP20") return "USDT BEP20";
+  if (p === "CRYPTAPI_POLYGON") return "USDT Polygon";
+  if (p === "CRYPTAPI_ERC20") return "USDT ERC20";
+  return "USDT Auto";
 }
 
 async function fsQuery(cfg, token, collectionId, whereFilters = [], limit = 60) {
@@ -1600,6 +1777,76 @@ async function creditVerifiedDeposit(cfg, accessToken, depDoc, gatewayTxId) {
   return { ok: true, amountUsd, availableUsd: nextAvail };
 }
 
+async function creditVerifiedCryptApiDeposit(cfg, accessToken, depDoc, cbMeta = {}) {
+  const dep = depDoc.data;
+  if (dep.status === "VERIFIED") return { ok: true, alreadyVerified: true };
+  const cleanTx = String(cbMeta.txidIn || "").trim();
+  if (!cleanTx) return { ok: false, error: "Missing blockchain transaction ID" };
+
+  // Strict anti-duplicate check on txid_in across all deposits
+  const dupes = await fsQuery(cfg, accessToken, "marketplaceDeposits", [fieldFilterEq("gatewayTxId", cleanTx)], 2);
+  if (dupes.some((d) => d.id !== depDoc.id && d.data.status === "VERIFIED")) {
+    return { ok: false, error: "Duplicate transaction ID rejected" };
+  }
+
+  const receivedCoin = Math.max(0, Number(cbMeta.receivedCoin || 0));
+  const feeCoin = Math.max(0, Number(cbMeta.feeCoin || 0));
+  const forwardedRaw = Number(cbMeta.forwardedCoin || 0);
+  const netCoin = forwardedRaw > 0 ? forwardedRaw : Math.max(0, receivedCoin - feeCoin);
+  const amountUsd = usdRound(netCoin);
+  if (!Number.isFinite(amountUsd) || amountUsd <= 0) {
+    return { ok: false, error: "Invalid forwarded amount" };
+  }
+
+  const now = new Date();
+  const wDoc = await fsGet(cfg, accessToken, `advertiserWallets/${dep.userId}`);
+  const w = wDoc?.data || defaultAdvWallet(dep.userId);
+  const nextAvail = usdRound(Number(w.availableUsd || 0) + amountUsd);
+  const nextTotalDep = usdRound(Number(w.totalDepositedUsd || 0) + amountUsd);
+  const label = cryptApiProviderLabel(dep.provider);
+
+  await fsCommit(cfg, accessToken, [
+    fsUpdateWrite(cfg, depDoc.path, {
+      status: "VERIFIED",
+      gatewayTxId: cleanTx,
+      txidIn: cleanTx,
+      txidOut: String(cbMeta.txidOut || "").trim(),
+      receivedCoin: Math.round(receivedCoin * 1_000_000) / 1_000_000,
+      feeCoin: Math.round(feeCoin * 1_000_000) / 1_000_000,
+      forwardedCoin: Math.round(netCoin * 1_000_000) / 1_000_000,
+      confirmations: Math.max(1, Math.floor(Number(cbMeta.confirmations || 1))),
+      amountUsd,
+      usdAmount: amountUsd,
+      verifiedAt: now,
+      paidAt: now,
+      updatedAt: now,
+    }, depDoc.updateTime),
+    fsSetWrite(cfg, `advertiserWallets/${dep.userId}`, {
+      ...w,
+      userId: dep.userId,
+      availableUsd: nextAvail,
+      totalDepositedUsd: nextTotalDep,
+      updatedAt: now,
+    }),
+    ledgerWrite(cfg, dep.userId, "DEPOSIT", amountUsd, {
+      depositOrderId: depDoc.id,
+      note: `Auto ${label} deposit (net after network fee • ${cleanTx.slice(0, 12)})`,
+      balanceAfterUsd: nextAvail,
+    }, now),
+  ]);
+
+  await notifyMarketplaceUser(cfg, accessToken, {
+    uid: dep.userId,
+    notifId: `n_mp_dep_${Date.now()}`,
+    title: "USDT Deposit Verified",
+    body: `$${amountUsd.toFixed(2)} net added to your Advertiser Wallet via ${label}.`,
+    targetScreen: "ADVERTISER_WALLET",
+    targetId: depDoc.id,
+    now,
+  });
+  return { ok: true, amountUsd, availableUsd: nextAvail };
+}
+
 export default {
   async scheduled(_event, env, ctx) {
     ctx.waitUntil((async () => {
@@ -1620,6 +1867,19 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
     const cfg = getEnvConfig(env);
+
+    // CryptAPI HTTPS domain ownership verification file route (exact secret-configured match)
+    const verifyPathRaw = String(env.CRYPTAPI_VERIFY_PATH || "").trim();
+    const verifyContent = String(env.CRYPTAPI_VERIFY_CONTENT || "").trim();
+    if (request.method === "GET" && verifyPathRaw && verifyContent) {
+      const normalizedVerifyPath = ("/" + verifyPathRaw.replace(/^\/+/, "")).replace(/\/+$/, "");
+      if (path === normalizedVerifyPath) {
+        return new Response(verifyContent, {
+          status: 200,
+          headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" },
+        });
+      }
+    }
 
     if (request.method === "GET" && path === "/health") {
       return jsonResponse({ ok: true, service: "coinmint-backend", time: new Date().toISOString() });
@@ -1920,6 +2180,100 @@ export default {
         return jsonResponse({ ok: true });
       } catch (err) {
         return jsonResponse({ error: err?.message || "EPS verify failed" }, 500);
+      }
+    }
+
+    // Public Webhook: CryptAPI Custom Payment Flow (RSA-SHA256 x-ca-signature verified)
+    if (path === "/api/marketplace/webhook/cryptapi" && (request.method === "POST" || request.method === "GET")) {
+      try {
+        const sigHeader = request.headers.get("x-ca-signature") || request.headers.get("X-CA-Signature") || "";
+        const rawBody = request.method === "POST" ? await request.text() : "";
+        const signedPayload = request.method === "POST" ? rawBody : request.url;
+        const validSig = await verifyCryptApiRsaSignature(signedPayload, sigHeader);
+        if (!validSig) {
+          console.error("[cryptapi-webhook] Invalid or missing x-ca-signature");
+          return textResponse("invalid signature", 403);
+        }
+
+        let data = {};
+        if (request.method === "POST") {
+          const ct = (request.headers.get("content-type") || "").toLowerCase();
+          if (ct.includes("application/json") || rawBody.trim().startsWith("{")) {
+            data = JSON.parse(rawBody || "{}");
+          } else {
+            const formParams = new URLSearchParams(rawBody);
+            for (const [k, v] of formParams.entries()) data[k] = v;
+          }
+        } else {
+          for (const [k, v] of url.searchParams.entries()) data[k] = v;
+        }
+
+        const orderId = String(url.searchParams.get("orderId") || data.orderId || "").trim();
+        if (!/^[a-zA-Z0-9_-]{8,80}$/.test(orderId)) {
+          return textResponse("invalid orderId", 400);
+        }
+
+        const accessToken = await getGoogleAccessToken(env);
+        const depDoc = await fsGet(cfg, accessToken, `marketplaceDeposits/${orderId}`);
+        if (!depDoc) return textResponse("order not found", 404);
+        const dep = depDoc.data || {};
+        if (!String(dep.provider || "").toUpperCase().startsWith("CRYPTAPI_")) {
+          return textResponse("provider mismatch", 400);
+        }
+        if (dep.status === "VERIFIED") {
+          return textResponse("*ok*", 200);
+        }
+
+        const cbAddressIn = String(data.address_in || "").trim().toLowerCase();
+        const storedAddressIn = String(dep.addressIn || "").trim().toLowerCase();
+        if (!cbAddressIn || !storedAddressIn || cbAddressIn !== storedAddressIn) {
+          console.error("[cryptapi-webhook] address_in mismatch", orderId);
+          return textResponse("address mismatch", 400);
+        }
+
+        const pendingFlag = Number(data.pending ?? 0);
+        const txidIn = String(data.txid_in || "").trim();
+        const txidOut = String(data.txid_out || "").trim();
+        const receivedCoin = Number(data.value_coin || 0);
+        const feeCoin = Number(data.fee_coin || 0);
+        const forwardedCoin = Number(data.value_forwarded_coin || 0);
+        const confirmations = Math.max(0, Math.floor(Number(data.confirmations || 0)));
+
+        // Unconfirmed / mempool callback — update UI state only, NEVER credit yet
+        if (pendingFlag === 1) {
+          await fsCommit(cfg, accessToken, [
+            fsUpdateWrite(cfg, depDoc.path, {
+              status: "DETECTED",
+              txidIn: txidIn || String(dep.txidIn || ""),
+              receivedCoin: Number.isFinite(receivedCoin) && receivedCoin > 0 ? Math.round(receivedCoin * 1_000_000) / 1_000_000 : Number(dep.receivedCoin || 0),
+              confirmations,
+              updatedAt: new Date(),
+            }, depDoc.updateTime),
+          ]);
+          return textResponse("*ok*", 200);
+        }
+
+        // Confirmed callback — credit exact net forwarded USDT atomically
+        const creditRes = await creditVerifiedCryptApiDeposit(cfg, accessToken, depDoc, {
+          txidIn,
+          txidOut,
+          receivedCoin,
+          feeCoin,
+          forwardedCoin,
+          confirmations,
+        });
+        if (!creditRes.ok) {
+          console.error("[cryptapi-webhook] credit rejected:", creditRes.error, orderId);
+          // Return *ok* on duplicate txid to stop retry storm
+          if (String(creditRes.error || "").toLowerCase().includes("duplicate")) {
+            return textResponse("*ok*", 200);
+          }
+          return textResponse(creditRes.error || "credit failed", 400);
+        }
+        return textResponse("*ok*", 200);
+      } catch (err) {
+        console.error("[cryptapi-webhook]", err?.message || err);
+        return textResponse("webhook error", 500);
       }
     }
 
@@ -3664,6 +4018,171 @@ export default {
         return jsonResponse({ ok: true, configured: true, orderId, checkoutUrl, amountUsd, amountBdt, exchangeRate: gw.usdToBdtRate });
       }
 
+      if (path === "/api/marketplace/deposit/cryptapi-info") {
+        const appCfgDoc = await fsGet(cfg, accessToken, "appConfig/public");
+        const appCfg = appCfgDoc?.data || {};
+        const reqList = [CRYPTAPI_NETWORKS.BEP20, CRYPTAPI_NETWORKS.POLYGON, CRYPTAPI_NETWORKS.ERC20];
+        const infos = await Promise.all(
+          reqList.map(async (net) => {
+            const live = await fetchCryptApiInfo(net);
+            const enabled = isCryptApiNetworkEnabled(appCfg, net);
+            const configured = Boolean(cryptApiWalletFor(env, net));
+            return {
+              network: net.network,
+              ticker: net.ticker,
+              provider: net.provider,
+              label: net.label,
+              chainName: net.chainName,
+              enabled,
+              configured,
+              minimumCoin: live.minimumCoin,
+              estimatedFeeUsd: live.estimatedFeeUsd,
+              serviceFeePercent: live.serviceFeePercent,
+              live: live.live,
+            };
+          })
+        );
+        return jsonResponse({ ok: true, networks: infos });
+      }
+
+      if (path === "/api/marketplace/deposit/cryptapi-init") {
+        const appCfgDoc = await fsGet(cfg, accessToken, "appConfig/public");
+        const appCfg = appCfgDoc?.data || {};
+        const net = normalizeCryptApiNetwork(body.network);
+        if (!net) return jsonResponse({ error: "Please select a valid USDT network." }, 400);
+        if (!isCryptApiNetworkEnabled(appCfg, net)) {
+          return jsonResponse({
+            ok: false,
+            error: `${net.label} deposit is currently unavailable. Contact support for manual deposit.`,
+          }, 403);
+        }
+        const destWallet = cryptApiWalletFor(env, net);
+        if (!destWallet) {
+          console.error(`[cryptapi-init] Missing destination wallet secret for ${net.network}`);
+          return jsonResponse({
+            ok: false,
+            configured: false,
+            error: `${net.label} deposit is currently unavailable. Contact support for manual deposit.`,
+          }, 200);
+        }
+
+        const liveInfo = await fetchCryptApiInfo(net);
+        const requestedUsd = usdRound(Number(body.amountUsd));
+        if (!Number.isFinite(requestedUsd) || requestedUsd < liveInfo.minimumCoin || requestedUsd > 5000) {
+          return jsonResponse({
+            error: `Minimum deposit for ${net.label} is $${liveInfo.minimumCoin.toFixed(2)} USDT (max $5000).`,
+          }, 400);
+        }
+
+        const orderId = `mpd_ca_${net.network.toLowerCase()}_${Date.now()}_${Math.floor(Math.random() * 9999)}`;
+        const callbackUrl = `${url.origin}/api/marketplace/webhook/cryptapi?orderId=${encodeURIComponent(orderId)}`;
+        const createUrl =
+          `https://api.cryptapi.io/${net.ticker}/create/` +
+          `?address=${encodeURIComponent(destWallet)}` +
+          `&callback=${encodeURIComponent(callbackUrl)}` +
+          `&pending=1&confirmations=1&post=1&json=1`;
+
+        const createRes = await fetch(createUrl, { headers: { Accept: "application/json" } });
+        const createJson = await createRes.json().catch(() => ({}));
+        const addressIn = String(createJson?.address_in || "").trim();
+        if (!createRes.ok || createJson?.status !== "success" || !addressIn) {
+          console.error("[cryptapi-init] create failed:", createRes.status, createJson?.error || "");
+          return jsonResponse({
+            ok: false,
+            error: "Could not create a deposit address right now. Please try again or contact support.",
+          }, 502);
+        }
+
+        // Fetch QR code WITHOUT value= parameter for maximum wallet & exchange compatibility
+        let qrCodeBase64 = "";
+        try {
+          const qrRes = await fetch(
+            `https://api.cryptapi.io/${net.ticker}/qrcode/?address=${encodeURIComponent(addressIn)}&size=380`,
+            { headers: { Accept: "application/json" } }
+          );
+          const qrJson = await qrRes.json().catch(() => ({}));
+          if (qrRes.ok && qrJson?.status === "success" && qrJson?.qr_code) {
+            qrCodeBase64 = String(qrJson.qr_code).trim();
+          }
+        } catch (err) {
+          console.error("[cryptapi-init] qr failed:", err?.message || err);
+        }
+
+        const now = new Date();
+        const depositRecord = {
+          orderId,
+          userId: auth.uid,
+          provider: net.provider,
+          network: net.network,
+          ticker: net.ticker,
+          currency: "USDT",
+          addressIn,
+          qrCodeBase64,
+          requestedUsd,
+          amountUsd: requestedUsd,
+          usdAmount: requestedUsd,
+          amountBdt: 0,
+          minimumCoin: liveInfo.minimumCoin,
+          estimatedFeeUsd: liveInfo.estimatedFeeUsd,
+          serviceFeePercent: liveInfo.serviceFeePercent,
+          receivedCoin: 0,
+          feeCoin: 0,
+          forwardedCoin: 0,
+          confirmations: 0,
+          txidIn: "",
+          txidOut: "",
+          gatewayTxId: "",
+          status: "PENDING",
+          createdAt: now,
+          updatedAt: now,
+        };
+        await fsCommit(cfg, accessToken, [
+          fsSetWrite(cfg, `marketplaceDeposits/${orderId}`, depositRecord),
+        ]);
+        return jsonResponse({
+          ok: true,
+          deposit: { id: orderId, ...depositRecord, createdAt: now.toISOString(), updatedAt: now.toISOString() },
+        });
+      }
+
+      if (path === "/api/marketplace/deposit/cryptapi-status") {
+        const orderId = String(body.orderId || "").trim();
+        if (!/^[a-zA-Z0-9_-]{8,80}$/.test(orderId)) {
+          return jsonResponse({ error: "Invalid order ID" }, 400);
+        }
+        const depDoc = await fsGet(cfg, accessToken, `marketplaceDeposits/${orderId}`);
+        if (!depDoc) return jsonResponse({ error: "Deposit not found" }, 404);
+        const d = depDoc.data || {};
+        if (d.userId !== auth.uid && !isOwner) {
+          return jsonResponse({ error: "Forbidden" }, 403);
+        }
+        return jsonResponse({
+          ok: true,
+          deposit: {
+            id: depDoc.id,
+            provider: String(d.provider || ""),
+            network: String(d.network || ""),
+            currency: String(d.currency || "USDT"),
+            status: String(d.status || "PENDING"),
+            addressIn: String(d.addressIn || ""),
+            qrCodeBase64: String(d.qrCodeBase64 || ""),
+            requestedUsd: Number(d.requestedUsd || d.amountUsd || 0),
+            amountUsd: Number(d.amountUsd || 0),
+            minimumCoin: Number(d.minimumCoin || 0),
+            estimatedFeeUsd: Number(d.estimatedFeeUsd || 0),
+            serviceFeePercent: Number(d.serviceFeePercent || CRYPTAPI_SERVICE_FEE_PERCENT),
+            receivedCoin: Number(d.receivedCoin || 0),
+            feeCoin: Number(d.feeCoin || 0),
+            forwardedCoin: Number(d.forwardedCoin || 0),
+            confirmations: Number(d.confirmations || 0),
+            txidIn: String(d.txidIn || d.gatewayTxId || ""),
+            txidOut: String(d.txidOut || ""),
+            gatewayTxId: String(d.gatewayTxId || ""),
+            createdAt: String(d.createdAt || ""),
+          },
+        });
+      }
+
       if (path === "/api/marketplace/overview") {
         const appCfgDoc = await fsGet(cfg, accessToken, "appConfig/public");
         const appCfg = appCfgDoc?.data || {};
@@ -3828,6 +4347,7 @@ export default {
             proofType: pt.proofType,
             proofTypes: pt.proofTypes,
             textProofLabel: String(s.textProofLabel || cData.textProofLabel || ""),
+            imageProofLabel: String(s.imageProofLabel || cData.imageProofLabel || ""),
             allowRecheckOnReject: s.allowRecheckOnReject === true,
             finalizedByAdmin: s.finalizedByAdmin === true,
           };
@@ -3839,6 +4359,7 @@ export default {
             proofType: pt.proofType,
             proofTypes: pt.proofTypes,
             textProofLabel: String(c.textProofLabel || ""),
+            imageProofLabel: String(c.imageProofLabel || ""),
             taskUrl: String(c.taskUrl || ""),
             maxPerUser: effectiveMaxPerUser(c),
             minSubmitMinutes: effectiveMinSubmitMinutes(c),
@@ -3852,6 +4373,7 @@ export default {
             proofType: pt.proofType,
             proofTypes: pt.proofTypes,
             textProofLabel: String(c.textProofLabel || ""),
+            imageProofLabel: String(c.imageProofLabel || ""),
             taskUrl: String(c.taskUrl || ""),
             maxPerUser: effectiveMaxPerUser(c),
             minSubmitMinutes: effectiveMinSubmitMinutes(c),
@@ -3926,13 +4448,19 @@ export default {
           ? Math.min(120, Math.floor(minSubmitMinutesRaw))
           : 0;
         const { proofTypes, proofType } = normalizeProofTypes(body.proofTypes, body.proofType || "SINGLE_IMAGE");
+        const needsImageProof = proofTypes.includes("SINGLE_IMAGE") || proofTypes.includes("MULTI_IMAGE");
         const textProofLabel = proofTypes.includes("TEXT") ? String(body.textProofLabel || "").trim().slice(0, 120) : "";
+        const imageProofLabel = needsImageProof ? String(body.imageProofLabel || "").trim().slice(0, 120) : "";
         const allowRecheck = false; // Controlled per submission on rejection dialog
 
         if (name.length < 3) return jsonResponse({ error: "Task name must be at least 3 characters." }, 400);
         if (instructions.length < 5) return jsonResponse({ error: "Task instructions are required." }, 400);
+        if (!taskUrl) return jsonResponse({ error: "A valid Task / Referral Link (https://...) is required." }, 400);
         if (proofTypes.includes("TEXT") && textProofLabel.length < 3) {
           return jsonResponse({ error: "Please specify what text proof is required." }, 400);
+        }
+        if (needsImageProof && imageProofLabel.length < 3) {
+          return jsonResponse({ error: "Please specify what screenshot/image proof is required." }, 400);
         }
         if (!Number.isFinite(rewardUsd) || rewardUsd < MP_MIN_REWARD_USD) {
           return jsonResponse({ error: `Minimum reward per task is $${MP_MIN_REWARD_USD.toFixed(2)}.` }, 400);
@@ -4001,6 +4529,7 @@ export default {
             proofType,
             proofTypes,
             textProofLabel,
+            imageProofLabel,
             durationDays,
             expiresAtMs: durationDays > 0 ? nowMs + durationDays * 86_400_000 : 0,
             status: "ACTIVE",
@@ -4092,14 +4621,22 @@ export default {
           body.proofTypes !== undefined ? body.proofTypes : src.proofTypes,
           body.proofType !== undefined ? body.proofType : (src.proofType || "SINGLE_IMAGE")
         );
+        const needsImageProof = pt.proofTypes.includes("SINGLE_IMAGE") || pt.proofTypes.includes("MULTI_IMAGE");
         const textProofLabel = pt.proofTypes.includes("TEXT")
           ? String(body.textProofLabel !== undefined ? body.textProofLabel : (src.textProofLabel || "")).trim().slice(0, 120)
+          : "";
+        const imageProofLabel = needsImageProof
+          ? String(body.imageProofLabel !== undefined ? body.imageProofLabel : (src.imageProofLabel || "")).trim().slice(0, 120)
           : "";
 
         if (name.length < 3) return jsonResponse({ error: "Task name must be at least 3 characters." }, 400);
         if (instructions.length < 5) return jsonResponse({ error: "Task instructions are required." }, 400);
+        if (!taskUrl) return jsonResponse({ error: "A valid Task / Referral Link (https://...) is required." }, 400);
         if (pt.proofTypes.includes("TEXT") && textProofLabel.length < 3) {
           return jsonResponse({ error: "Please specify what text proof is required." }, 400);
+        }
+        if (needsImageProof && imageProofLabel.length < 3) {
+          return jsonResponse({ error: "Please specify what screenshot/image proof is required." }, 400);
         }
         if (!Number.isFinite(rewardUsd) || rewardUsd < MP_MIN_REWARD_USD) {
           return jsonResponse({ error: `Minimum reward per task is $${MP_MIN_REWARD_USD.toFixed(2)}.` }, 400);
@@ -4167,6 +4704,7 @@ export default {
             proofType: pt.proofType,
             proofTypes: pt.proofTypes,
             textProofLabel,
+            imageProofLabel,
             durationDays: durDays,
             expiresAtMs: durDays > 0 ? nowMs + durDays * 86_400_000 : 0,
             relaunchedFromId: srcId,
@@ -4312,6 +4850,7 @@ export default {
           proofType: pt.proofType,
           proofTypes: pt.proofTypes,
           textProofLabel: String(c.textProofLabel || ""),
+          imageProofLabel: String(c.imageProofLabel || ""),
           allowRecheck: false,
           allowRecheckOnReject: false,
           proofText: "",
@@ -4851,6 +5390,7 @@ export default {
         };
         const subById = new Map();
         const pendingByCamp = new Map();
+        const submittedByCamp = new Map();
 
         // Build 7-day UTC bucket series
         const nowDate = new Date();
@@ -4871,6 +5411,8 @@ export default {
           const st = String(d.status || "").toUpperCase();
           if (!MP_SUBMITTED_STATUSES.has(st) && st !== "CHARGEBACK_APPROVED") continue;
           submissionCounts.total++;
+          const campKey = String(d.campaignId || "");
+          submittedByCamp.set(campKey, (submittedByCamp.get(campKey) || 0) + 1);
           const createdKey = String(d.submittedAt || d.createdAt || "").slice(0, 10);
           if (bucketMap.has(createdKey)) bucketMap.get(createdKey).submissions++;
           if (st === "APPROVED") {
@@ -4902,7 +5444,17 @@ export default {
           }
         }
 
-        const depositCounts = { paidCount: 0, paidUsd: 0, epsUsd: 0, binanceUsd: 0, pendingCount: 0 };
+        const depositCounts = {
+          paidCount: 0,
+          paidUsd: 0,
+          epsUsd: 0,
+          binanceUsd: 0,
+          cryptApiUsd: 0,
+          cryptApiBep20Usd: 0,
+          cryptApiPolygonUsd: 0,
+          cryptApiErc20Usd: 0,
+          pendingCount: 0,
+        };
         for (const dep of deposits) {
           const d = dep.data || {};
           const st = String(d.status || "").toUpperCase();
@@ -4911,11 +5463,19 @@ export default {
             depositCounts.paidCount++;
             depositCounts.paidUsd = usdRound(depositCounts.paidUsd + amt);
             const gw = String(d.provider || d.gateway || d.method || "").toUpperCase();
-            if (gw.includes("BINANCE")) depositCounts.binanceUsd = usdRound(depositCounts.binanceUsd + amt);
-            else depositCounts.epsUsd = usdRound(depositCounts.epsUsd + amt);
-            const dk = String(d.paidAt || d.createdAt || "").slice(0, 10);
+            if (gw.includes("CRYPTAPI")) {
+              depositCounts.cryptApiUsd = usdRound(depositCounts.cryptApiUsd + amt);
+              if (gw.includes("BEP20")) depositCounts.cryptApiBep20Usd = usdRound(depositCounts.cryptApiBep20Usd + amt);
+              else if (gw.includes("POLYGON")) depositCounts.cryptApiPolygonUsd = usdRound(depositCounts.cryptApiPolygonUsd + amt);
+              else if (gw.includes("ERC20")) depositCounts.cryptApiErc20Usd = usdRound(depositCounts.cryptApiErc20Usd + amt);
+            } else if (gw.includes("BINANCE")) {
+              depositCounts.binanceUsd = usdRound(depositCounts.binanceUsd + amt);
+            } else {
+              depositCounts.epsUsd = usdRound(depositCounts.epsUsd + amt);
+            }
+            const dk = String(d.paidAt || d.verifiedAt || d.createdAt || "").slice(0, 10);
             if (bucketMap.has(dk)) bucketMap.get(dk).depositsUsd = usdRound(bucketMap.get(dk).depositsUsd + amt);
-          } else if (st === "PENDING") {
+          } else if (st === "PENDING" || st === "DETECTED") {
             depositCounts.pendingCount++;
           }
         }
@@ -4986,8 +5546,12 @@ export default {
           return {
             id: c.id,
             ...d,
+            taskUrl: String(d.taskUrl || ""),
+            textProofLabel: String(d.textProofLabel || ""),
+            imageProofLabel: String(d.imageProofLabel || ""),
             remainingSlots: Math.max(0, totalSlots - usedSlots),
             pendingReviewCount: pendingByCamp.get(c.id) || 0,
+            submittedCount: submittedByCamp.get(c.id) || 0,
           };
         }).sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
 
@@ -5017,6 +5581,8 @@ export default {
               proofText: String(d.proofText || ""),
               proofImageUrls: Array.isArray(d.proofImageUrls) ? d.proofImageUrls : [],
               videoProofUrl: String(d.videoProofUrl || ""),
+              textProofLabel: String(d.textProofLabel || camp.textProofLabel || ""),
+              imageProofLabel: String(d.imageProofLabel || camp.imageProofLabel || ""),
               recheckUsed: Boolean(d.recheckUsed),
               reviewDeadlineMs: Number(d.reviewDeadlineMs || 0),
               rewardUsd: usdRound(d.rewardUsd || camp.rewardUsd || 0),
@@ -5441,6 +6007,88 @@ export default {
         return jsonResponse({ ok: true, status });
       }
 
+      // Admin fetch full submission history for a specific campaign (respects timing reconciliation)
+      if (path === "/api/admin/marketplace/campaign/submissions") {
+        if (!isOwner) return jsonResponse({ error: "Owner only" }, 403);
+        const cid = String(body.campaignId || "").trim();
+        if (!cid) return jsonResponse({ error: "campaignId required" }, 400);
+        const appCfgDoc = await fsGet(cfg, accessToken, "appConfig/public");
+        const appCfg = appCfgDoc?.data || {};
+        await reconcileMarketplace(cfg, accessToken, appCfg).catch(() => {});
+
+        const [cDoc, subs, disputes] = await Promise.all([
+          fsGet(cfg, accessToken, `marketplaceCampaigns/${cid}`),
+          fsQuery(cfg, accessToken, "marketplaceSubmissions", [fieldFilterEq("campaignId", cid)], 400),
+          fsQuery(cfg, accessToken, "marketplaceDisputes", [fieldFilterEq("campaignId", cid)], 200),
+        ]);
+        if (!cDoc) return jsonResponse({ error: "Campaign not found." }, 404);
+        const camp = cDoc.data || {};
+        const openDisputeBySub = new Map();
+        for (const dsp of disputes) {
+          const dd = dsp.data || {};
+          if (String(dd.status || "").toUpperCase() === "OPEN") {
+            const tp = String(dd.type || "").toUpperCase();
+            if (tp === "APPEAL" || tp === "CHARGEBACK") {
+              openDisputeBySub.set(String(dd.submissionId || ""), { id: dsp.id, type: tp, reason: String(dd.advertiserReason || dd.workerNote || "") });
+            }
+          }
+        }
+        const items = subs
+          .map((s) => {
+            const d = s.data || {};
+            const st = String(d.status || "").toUpperCase();
+            if (!MP_SUBMITTED_STATUSES.has(st) && st !== "CHARGEBACK_APPROVED") return null;
+            const openDsp = openDisputeBySub.get(s.id) || null;
+            const decidedAtMs = Number(d.decidedAtMs || 0);
+            const cbDeadlineMs = d.finalizedByAdmin
+              ? 0
+              : (Number(d.chargebackDeadlineMs || 0) || (decidedAtMs > 0 ? decidedAtMs + MP_DISPUTE_WINDOW_MS : 0));
+            return {
+              id: s.id,
+              campaignId: cid,
+              campaignName: String(d.campaignName || camp.name || "Task"),
+              workerId: String(d.workerId || ""),
+              workerName: String(d.workerName || "Worker"),
+              workerEmail: String(d.workerEmail || ""),
+              status: st,
+              proofText: String(d.proofText || ""),
+              proofImageUrls: Array.isArray(d.proofImageUrls) ? d.proofImageUrls : [],
+              videoProofUrl: String(d.videoProofUrl || ""),
+              textProofLabel: String(d.textProofLabel || camp.textProofLabel || ""),
+              imageProofLabel: String(d.imageProofLabel || camp.imageProofLabel || ""),
+              recheckUsed: Boolean(d.recheckUsed),
+              allowRecheckOnReject: d.allowRecheckOnReject === true,
+              finalizedByAdmin: d.finalizedByAdmin === true,
+              rejectReason: String(d.rejectReason || ""),
+              rejectNote: String(d.rejectNote || ""),
+              adminNote: String(d.adminNote || ""),
+              chargebackRequested: Boolean(d.chargebackRequested),
+              chargebackStatus: String(d.chargebackStatus || ""),
+              chargebackReason: String(d.chargebackReason || ""),
+              openDisputeId: openDsp ? openDsp.id : "",
+              openDisputeType: openDsp ? openDsp.type : "",
+              openDisputeReason: openDsp ? openDsp.reason : "",
+              rewardUsd: usdRound(d.rewardUsd || camp.rewardUsd || 0),
+              workerLeaves: Number(d.workerLeaves || 0),
+              submittedAtMs: Number(d.submittedAtMs || 0),
+              decidedAtMs,
+              reviewDeadlineMs: Number(d.reviewDeadlineMs || 0),
+              disputeDeadlineMs: Number(d.disputeDeadlineMs || 0),
+              chargebackDeadlineMs: cbDeadlineMs,
+              submittedAt: String(d.submittedAt || d.createdAt || ""),
+            };
+          })
+          .filter(Boolean)
+          .sort((a, b) => Number(b.submittedAtMs || 0) - Number(a.submittedAtMs || 0) || String(b.submittedAt || "").localeCompare(String(a.submittedAt || "")));
+
+        return jsonResponse({
+          ok: true,
+          campaignId: cid,
+          serverTimeMs: Date.now(),
+          submissions: items,
+        });
+      }
+
       // Admin review active marketplace submission (PENDING / RECHECK_PENDING) just like Advertiser
       if (path === "/api/admin/marketplace/submission/review") {
         if (!isOwner) return jsonResponse({ error: "Owner only" }, 403);
@@ -5458,9 +6106,14 @@ export default {
         if (s.status !== "PENDING" && s.status !== "RECHECK_PENDING") {
           return jsonResponse({ error: "Submission is not awaiting review." }, 409);
         }
+        const nowMs = Date.now();
         if (decision === "APPROVE") {
           const out = await approveSubmissionAtomic(cfg, accessToken, sDoc, appCfgDoc?.data || {}, false, false);
           return jsonResponse(out);
+        }
+        // Enforce 48-hour review window: expired pending submissions auto-approve instead of being rejected
+        if (Number(s.reviewDeadlineMs || 0) > 0 && nowMs > Number(s.reviewDeadlineMs)) {
+          return jsonResponse({ error: "The 48-hour review window has expired. This submission is auto-approving." }, 409);
         }
         const reason = String(body.rejectReason || "Proof invalid").trim().slice(0, 100);
         const note = String(body.rejectNote || "").trim().slice(0, 400);
@@ -5468,7 +6121,6 @@ export default {
           return jsonResponse({ error: "Please provide a full rejection reason (minimum 10 characters)." }, 400);
         }
         const allowRecheckOnReject = !s.recheckUsed && Boolean(body.allowRecheckOnReject);
-        const nowMs = Date.now();
         const now = new Date(nowMs);
         const rewardUsd = usdRound(s.rewardUsd || 0);
         const wDoc = await fsGet(cfg, accessToken, `advertiserWallets/${s.advertiserId}`);

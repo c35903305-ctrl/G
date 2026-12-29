@@ -49,6 +49,10 @@ data class AdminDepositCounts(
     val paidUsd: Double = 0.0,
     val epsUsd: Double = 0.0,
     val binanceUsd: Double = 0.0,
+    val cryptApiUsd: Double = 0.0,
+    val cryptApiBep20Usd: Double = 0.0,
+    val cryptApiPolygonUsd: Double = 0.0,
+    val cryptApiErc20Usd: Double = 0.0,
     val pendingCount: Int = 0,
 )
 
@@ -104,6 +108,12 @@ data class AdminCampaignItem(
     val pendingReviewCount: Int,
     val maxPerUser: Int,
     val minSubmitMinutes: Int,
+    val taskUrl: String = "",
+    val textProofLabel: String = "",
+    val imageProofLabel: String = "",
+    val description: String = "",
+    val instructions: String = "",
+    val submittedCount: Int = 0,
     val createdAt: String,
 )
 
@@ -141,10 +151,47 @@ data class AdminPendingSubmission(
     val proofText: String,
     val proofImageUrls: List<String>,
     val videoProofUrl: String = "",
+    val textProofLabel: String = "",
+    val imageProofLabel: String = "",
     val recheckUsed: Boolean = false,
     val reviewDeadlineMs: Long = 0L,
     val rewardUsd: Double = 0.0,
     val workerLeaves: Long = 0L,
+    val submittedAt: String = "",
+)
+
+data class AdminCampaignSubmissionItem(
+    val id: String,
+    val campaignId: String,
+    val campaignName: String,
+    val workerId: String,
+    val workerName: String,
+    val workerEmail: String,
+    val status: String,
+    val proofText: String,
+    val proofImageUrls: List<String>,
+    val videoProofUrl: String = "",
+    val textProofLabel: String = "",
+    val imageProofLabel: String = "",
+    val recheckUsed: Boolean = false,
+    val allowRecheckOnReject: Boolean = false,
+    val finalizedByAdmin: Boolean = false,
+    val rejectReason: String = "",
+    val rejectNote: String = "",
+    val adminNote: String = "",
+    val chargebackRequested: Boolean = false,
+    val chargebackStatus: String = "",
+    val chargebackReason: String = "",
+    val openDisputeId: String = "",
+    val openDisputeType: String = "",
+    val openDisputeReason: String = "",
+    val rewardUsd: Double = 0.0,
+    val workerLeaves: Long = 0L,
+    val submittedAtMs: Long = 0L,
+    val decidedAtMs: Long = 0L,
+    val reviewDeadlineMs: Long = 0L,
+    val disputeDeadlineMs: Long = 0L,
+    val chargebackDeadlineMs: Long = 0L,
     val submittedAt: String = "",
 )
 
@@ -175,6 +222,10 @@ data class AdminMarketplaceState(
     val campaigns: List<AdminCampaignItem> = emptyList(),
     val deposits: List<AdminDepositItem> = emptyList(),
     val reports: List<AdminReportItem> = emptyList(),
+    val activeCampaignDetailId: String? = null,
+    val campaignSubmissions: List<AdminCampaignSubmissionItem> = emptyList(),
+    val campaignSubmissionsLoading: Boolean = false,
+    val campaignSubmissionsError: String? = null,
 )
 
 fun parseAdminMarketplaceOverview(json: JSONObject): AdminMarketplaceState {
@@ -274,6 +325,12 @@ fun parseAdminMarketplaceOverview(json: JSONObject): AdminMarketplaceState {
                 pendingReviewCount = o.optInt("pendingReviewCount", 0),
                 maxPerUser = o.optInt("maxPerUser", 1),
                 minSubmitMinutes = o.optInt("minSubmitMinutes", 0),
+                taskUrl = o.optString("taskUrl"),
+                textProofLabel = o.optString("textProofLabel"),
+                imageProofLabel = o.optString("imageProofLabel"),
+                description = o.optString("description"),
+                instructions = o.optString("instructions"),
+                submittedCount = o.optInt("submittedCount", 0),
                 createdAt = o.optString("createdAt"),
             )
         }
@@ -340,6 +397,8 @@ fun parseAdminMarketplaceOverview(json: JSONObject): AdminMarketplaceState {
                 proofText = o.optString("proofText"),
                 proofImageUrls = urls,
                 videoProofUrl = o.optString("videoProofUrl"),
+                textProofLabel = o.optString("textProofLabel"),
+                imageProofLabel = o.optString("imageProofLabel"),
                 recheckUsed = o.optBoolean("recheckUsed", false),
                 reviewDeadlineMs = o.optLong("reviewDeadlineMs", 0L),
                 rewardUsd = o.optDouble("rewardUsd", 0.0),
@@ -394,6 +453,10 @@ fun parseAdminMarketplaceOverview(json: JSONObject): AdminMarketplaceState {
             paidUsd = depc.optDouble("paidUsd", 0.0),
             epsUsd = depc.optDouble("epsUsd", 0.0),
             binanceUsd = depc.optDouble("binanceUsd", 0.0),
+            cryptApiUsd = depc.optDouble("cryptApiUsd", 0.0),
+            cryptApiBep20Usd = depc.optDouble("cryptApiBep20Usd", 0.0),
+            cryptApiPolygonUsd = depc.optDouble("cryptApiPolygonUsd", 0.0),
+            cryptApiErc20Usd = depc.optDouble("cryptApiErc20Usd", 0.0),
             pendingCount = depc.optInt("pendingCount", 0),
         ),
         reportCounts = AdminReportCounts(
@@ -407,4 +470,55 @@ fun parseAdminMarketplaceOverview(json: JSONObject): AdminMarketplaceState {
         deposits = depList,
         reports = repList,
     )
+}
+
+fun parseAdminCampaignSubmissions(json: JSONObject): List<AdminCampaignSubmissionItem> {
+    val out = mutableListOf<AdminCampaignSubmissionItem>()
+    val arr = json.optJSONArray("submissions") ?: return out
+    for (i in 0 until arr.length()) {
+        val o = arr.optJSONObject(i) ?: continue
+        val urls = mutableListOf<String>()
+        val uArr = o.optJSONArray("proofImageUrls")
+        if (uArr != null) {
+            for (j in 0 until uArr.length()) {
+                val s = uArr.optString(j).trim()
+                if (s.startsWith("http")) urls += s
+            }
+        }
+        out += AdminCampaignSubmissionItem(
+            id = o.optString("id"),
+            campaignId = o.optString("campaignId"),
+            campaignName = o.optString("campaignName", "Task"),
+            workerId = o.optString("workerId"),
+            workerName = o.optString("workerName", "Worker"),
+            workerEmail = o.optString("workerEmail"),
+            status = o.optString("status", "PENDING").uppercase(),
+            proofText = o.optString("proofText"),
+            proofImageUrls = urls,
+            videoProofUrl = o.optString("videoProofUrl"),
+            textProofLabel = o.optString("textProofLabel"),
+            imageProofLabel = o.optString("imageProofLabel"),
+            recheckUsed = o.optBoolean("recheckUsed", false),
+            allowRecheckOnReject = o.optBoolean("allowRecheckOnReject", false),
+            finalizedByAdmin = o.optBoolean("finalizedByAdmin", false),
+            rejectReason = o.optString("rejectReason"),
+            rejectNote = o.optString("rejectNote"),
+            adminNote = o.optString("adminNote"),
+            chargebackRequested = o.optBoolean("chargebackRequested", false),
+            chargebackStatus = o.optString("chargebackStatus"),
+            chargebackReason = o.optString("chargebackReason"),
+            openDisputeId = o.optString("openDisputeId"),
+            openDisputeType = o.optString("openDisputeType").uppercase(),
+            openDisputeReason = o.optString("openDisputeReason"),
+            rewardUsd = o.optDouble("rewardUsd", 0.0),
+            workerLeaves = o.optLong("workerLeaves", 0L),
+            submittedAtMs = o.optLong("submittedAtMs", 0L),
+            decidedAtMs = o.optLong("decidedAtMs", 0L),
+            reviewDeadlineMs = o.optLong("reviewDeadlineMs", 0L),
+            disputeDeadlineMs = o.optLong("disputeDeadlineMs", 0L),
+            chargebackDeadlineMs = o.optLong("chargebackDeadlineMs", 0L),
+            submittedAt = o.optString("submittedAt"),
+        )
+    }
+    return out
 }
