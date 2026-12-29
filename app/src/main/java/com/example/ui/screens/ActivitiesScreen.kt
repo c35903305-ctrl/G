@@ -71,6 +71,7 @@ import java.util.Locale
 private enum class ActivityFilter(val labelEn: String, val labelBn: String) {
     ALL("All", "সব"),
     EARNINGS("Earnings", "আয়"),
+    CHARGEBACK("Chargeback", "চার্জব্যাক"),
     ADJUSTMENTS("Adjustments", "অ্যাডজাস্টমেন্ট"),
     WITHDRAWALS("Withdrawals", "উইথড্র"),
     REFERRALS("Referrals", "রেফারেল"),
@@ -117,6 +118,7 @@ fun ActivitiesScreen(state: MainUiState) {
                 "MARKETPLACE" -> Triple(if (isBn) "টাস্ক মার্কেটপ্লেস" else "Task Marketplace", Icons.Filled.TaskAlt, Color(0xFF0D5C43))
                 "OFFERWALL" -> Triple(if (isBn) "অফারওয়াল" else "Offerwall", Icons.Filled.TrendingUp, CyberCyan)
                 "SOCIAL" -> Triple(if (isBn) "সোশ্যাল টাস্ক" else "Social Task", Icons.Filled.TrendingUp, Color(0xFFE0569C))
+                "WATCH_AD" -> Triple(if (isBn) "অ্যাড দেখে আয়" else "Watch & Earn", Icons.Filled.TrendingUp, ElectricEmerald)
                 TaskType.SPIN.name, "SPIN" -> Triple(strings.taskSpinLegacy, Icons.Filled.TrendingUp, ElectricEmerald)
                 else -> Triple(if (isBn) "বোনাস টাস্ক" else "Reward Task", Icons.Filled.TaskAlt, ElectricEmerald)
             }
@@ -135,30 +137,42 @@ fun ActivitiesScreen(state: MainUiState) {
             )
         }
 
-        // 2. Balance Adjustments (Admin + / -)
+        // 2. Balance Logs (Chargebacks separated from Admin Adjustments)
         state.balanceLogs.forEach { adj ->
-            val isAdd = adj.type.equals("ADD", ignoreCase = true)
+            val isChargeback = adj.type.equals("CHARGEBACK", ignoreCase = true) ||
+                adj.reason.contains("chargeback", ignoreCase = true)
+            val isAdd = !isChargeback && adj.type.equals("ADD", ignoreCase = true)
+            val absAmount = kotlin.math.abs(adj.amount)
             val dt = adj.createdAt?.toDate()
-            val title = if (isAdd) {
-                if (isBn) "অ্যাডমিন পাতা যোগ করেছেন" else "Admin Added Leaves"
-            } else {
-                if (isBn) "অ্যাডমিন পাতা কেটেছেন" else "Admin Deducted Leaves"
+            val title = when {
+                isChargeback -> if (isBn) "টাস্ক চার্জব্যাক" else "Task Chargeback"
+                isAdd -> if (isBn) "অ্যাডমিন পাতা যোগ করেছেন" else "Admin Added Leaves"
+                else -> if (isBn) "অ্যাডমিন পাতা কেটেছেন" else "Admin Deducted Leaves"
             }
             val reasonPart = adj.reason.takeIf { it.isNotBlank() }?.let { "$it • " }.orEmpty()
             val sub = "${reasonPart}${AppConstants.formatCoins(adj.balanceBefore)} → ${AppConstants.formatCoins(adj.balanceAfter)}"
+            val badgeText = when {
+                isChargeback -> if (isBn) "চার্জব্যাক" else "Chargeback"
+                else -> if (isBn) "অ্যাডজাস্ট" else "Adjustment"
+            }
+            val rowTint = when {
+                isChargeback -> AmberGold
+                isAdd -> ElectricEmerald
+                else -> RoseError
+            }
             out += UnifiedActivityRow(
                 id = "adj_${adj.id}",
-                filterType = ActivityFilter.ADJUSTMENTS,
+                filterType = if (isChargeback) ActivityFilter.CHARGEBACK else ActivityFilter.ADJUSTMENTS,
                 title = title,
                 subtitle = sub,
                 dateMs = dt?.time ?: 0L,
                 dateText = AppConstants.formatDateTime(dt),
-                amountText = "${if (isAdd) "+" else "-"}${AppConstants.formatCoins(adj.amount)}",
+                amountText = "${if (isAdd) "+" else "-"}${AppConstants.formatCoins(absAmount)}",
                 positive = isAdd,
-                badgeText = if (isBn) "অ্যাডজাস্ট" else "Adjustment",
-                badgeColor = if (isAdd) ElectricEmerald else RoseError,
+                badgeText = badgeText,
+                badgeColor = rowTint,
                 icon = if (isAdd) Icons.Filled.AddCircleOutline else Icons.Filled.RemoveCircleOutline,
-                tint = if (isAdd) ElectricEmerald else RoseError,
+                tint = rowTint,
             )
         }
 
@@ -242,7 +256,7 @@ fun ActivitiesScreen(state: MainUiState) {
         item {
             SectionHeader(
                 title = if (isBn) "সব কার্যক্রম" else "Activities",
-                subtitle = if (isBn) "আয়, অ্যাডজাস্টমেন্ট, উইথড্র ও রেফারেল ইতিহাস" else "Earnings, adjustments, withdrawals & referrals",
+                subtitle = if (isBn) "আয়, চার্জব্যাক, অ্যাডজাস্টমেন্ট, উইথড্র ও রেফারেল ইতিহাস" else "Earnings, chargebacks, adjustments, withdrawals & referrals",
             )
         }
 

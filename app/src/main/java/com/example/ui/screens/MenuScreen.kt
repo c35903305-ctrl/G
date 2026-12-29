@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Security
@@ -77,6 +78,7 @@ fun MenuScreen(
     onOpenLeaderboard: () -> Unit,
     onOpenWallet: () -> Unit,
     onOpenNotifications: () -> Unit,
+    onOpenRoadmap: () -> Unit = {},
     onSetTheme: (ThemeMode) -> Unit,
     onSetLanguage: (AppLanguage) -> Unit,
     onSetDashboardMode: (DashboardMode) -> Unit = {},
@@ -303,12 +305,21 @@ fun MenuScreen(
             tint = AmberGold,
             title = strings.referralProgram,
             subtitle = if (strings.isBengali) {
-                "আয়: ${AppConstants.formatCoins(user?.referralIncome ?: 0L)} ${strings.coinsLabel} • কমিশন ${state.config.referralCommissionPercent}%"
+                "আয়: ${AppConstants.formatCoins(user?.referralIncome ?: 0L)} ${strings.coinsLabel} • রেফারেল বোনাস"
             } else {
-                "Earned: ${AppConstants.formatCoins(user?.referralIncome ?: 0L)} ${strings.coinsLabel} • ${state.config.referralCommissionPercent}% commission"
+                "Earned: ${AppConstants.formatCoins(user?.referralIncome ?: 0L)} ${strings.coinsLabel} • Referral bonus"
             },
             onClick = onOpenProfile,
             testTag = "menu_item_referral",
+        )
+
+        MenuLinkCard(
+            icon = Icons.Filled.LocationOn,
+            tint = ElectricEmerald,
+            title = if (strings.isBengali) "রোডম্যাপ (Roadmap)" else "Roadmap",
+            subtitle = if (strings.isBengali) "সামনে কী নতুন আসছে দেখুন" else "Discover what's coming next",
+            onClick = onOpenRoadmap,
+            testTag = "menu_item_roadmap",
         )
 
         MenuLinkCard(

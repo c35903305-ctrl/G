@@ -84,8 +84,12 @@ fun AdminPanelScreen(
         selectedUserDetailId?.let { id -> state.users.firstOrNull { it.id == id } }
     }
 
-    val mpAlertCount = remember(state.marketplace.disputeCounts.totalOpen, state.marketplace.reportCounts.open) {
-        state.marketplace.disputeCounts.totalOpen + state.marketplace.reportCounts.open
+    val mpAlertCount = remember(
+        state.marketplace.disputeCounts.totalOpen,
+        state.marketplace.reportCounts.open,
+        state.marketplace.pendingSubmissions.size,
+    ) {
+        state.marketplace.disputeCounts.totalOpen + state.marketplace.reportCounts.open + state.marketplace.pendingSubmissions.size
     }
     val pendingWdCount = remember(state.withdraws) {
         state.withdraws.count { it.status == WithdrawStatus.PENDING.name }
@@ -342,6 +346,7 @@ fun AdminPanelScreen(
                         onResolveDispute = vm::resolveMarketplaceDispute,
                         onCampaignAction = vm::adminCampaignAction,
                         onResolveReport = vm::resolveMarketplaceReport,
+                        onReviewSubmission = vm::reviewMarketplaceSubmission,
                     )
                     AdminRoute.WITHDRAWS -> AdminWithdrawsScreen(
                         withdraws = state.withdraws,
@@ -358,6 +363,7 @@ fun AdminPanelScreen(
                         openTickets = openTicketCount,
                         pendingContests = pendingContestCount,
                         newsCount = state.newsItems.size,
+                        roadmapCount = state.roadmapItems.size,
                         maintenance = state.config.maintenance,
                         onNavigate = { route -> activeRoute = route },
                     )
@@ -397,6 +403,14 @@ fun AdminPanelScreen(
                         },
                         onTogglePin = vm::toggleNewsPin,
                         onDeleteNews = vm::deleteNewsItem,
+                    )
+                    AdminRoute.ROADMAP -> AdminRoadmapScreen(
+                        items = state.roadmapItems,
+                        isLoading = state.isLoadingRoadmap,
+                        isBusy = state.isBusy,
+                        onRefresh = vm::loadRoadmap,
+                        onSave = vm::saveRoadmapItem,
+                        onDelete = vm::deleteRoadmapItem,
                     )
                     AdminRoute.BROADCAST -> AdminBroadcastScreen(
                         isBusy = state.isBusy,

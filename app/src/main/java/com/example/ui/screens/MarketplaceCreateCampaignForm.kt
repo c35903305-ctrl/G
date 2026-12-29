@@ -405,9 +405,9 @@ fun MarketplaceCreateCampaignForm(
                                 if (rewardUsd > 0) {
                                     Text(
                                         text = if (isBn) {
-                                            "ওয়ার্কার পাবে: ~$netWorkerLeaves Leaves (${gateways.commissionPercent}% ফি বাদে)"
+                                            "ওয়ার্কার পাবে: ~$netWorkerLeaves Leaves"
                                         } else {
-                                            "Worker earns ~$netWorkerLeaves Leaves (${gateways.commissionPercent}% fee deducted)"
+                                            "Worker earns ~$netWorkerLeaves Leaves"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -67,6 +67,8 @@ data class AdminUiState(
     val isLoadingTickets: Boolean = false,
     val isLoadingMessages: Boolean = false,
     val marketplace: AdminMarketplaceState = AdminMarketplaceState(),
+    val roadmapItems: List<AdminRoadmapItem> = emptyList(),
+    val isLoadingRoadmap: Boolean = false,
     val bannerMessage: String? = null,
     val errorMessage: String? = null,
 )
@@ -142,6 +144,7 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(config = cfg) }
                 if (!_uiState.value.marketplace.loadedOnce && BackendApiClient.isConfigured()) {
                     loadAdminMarketplace()
+                    loadRoadmap()
                 }
             }
         }
@@ -625,6 +628,126 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                             errorMessage = err.toUserFriendlyMessage(),
                         )
                     }
+                }
+        }
+    }
+
+    fun reviewMarketplaceSubmission(
+        submissionId: String,
+        decision: String,
+        rejectReason: String = "",
+        rejectNote: String = "",
+        allowRecheckOnReject: Boolean = false,
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(marketplace = it.marketplace.copy(isActionBusy = true), errorMessage = null, bannerMessage = null) }
+            val body = JSONObject()
+                .put("submissionId", submissionId)
+                .put("decision", decision)
+                .put("rejectReason", rejectReason)
+                .put("rejectNote", rejectNote)
+                .put("allowRecheckOnReject", allowRecheckOnReject)
+            BackendApiClient.post("/api/admin/marketplace/submission/review", body)
+                .onSuccess { json ->
+                    if (json.has("error") && !json.optBoolean("ok", false)) {
+                        _uiState.update {
+                            it.copy(
+                                marketplace = it.marketplace.copy(isActionBusy = false),
+                                errorMessage = json.optString("error"),
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                marketplace = it.marketplace.copy(isActionBusy = false),
+                                bannerMessage = if (decision == "APPROVE") "Submission approved!" else "Submission rejected!",
+                            )
+                        }
+                        loadAdminMarketplace()
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            marketplace = it.marketplace.copy(isActionBusy = false),
+                            errorMessage = err.toUserFriendlyMessage(),
+                        )
+                    }
+                }
+        }
+    }
+
+    fun loadRoadmap() {
+        if (!BackendApiClient.isConfigured()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingRoadmap = true) }
+            BackendApiClient.post("/api/roadmap", JSONObject())
+                .onSuccess { json ->
+                    val arr = json.optJSONArray("items")
+                    val list = mutableListOf<AdminRoadmapItem>()
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            list += AdminRoadmapItem(
+                                id = o.optString("id"),
+                                title = o.optString("title"),
+                                description = o.optString("description"),
+                                status = o.optString("status", "UPCOMING").uppercase(),
+                                launchDate = o.optString("launchDate"),
+                                imageUrl = o.optString("imageUrl"),
+                                order = o.optInt("order", i),
+                            )
+                        }
+                    }
+                    _uiState.update { it.copy(roadmapItems = list.sortedBy { r -> r.order }, isLoadingRoadmap = false) }
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(isLoadingRoadmap = false, errorMessage = err.toUserFriendlyMessage()) }
+                }
+        }
+    }
+
+    fun saveRoadmapItem(item: AdminRoadmapItem, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val body = JSONObject()
+                .put("id", item.id)
+                .put("title", item.title.trim())
+                .put("description", item.description.trim())
+                .put("status", item.status.uppercase())
+                .put("launchDate", item.launchDate.trim())
+                .put("imageUrl", item.imageUrl.trim())
+                .put("order", item.order)
+            BackendApiClient.post("/api/admin/roadmap/save", body)
+                .onSuccess { json ->
+                    if (json.has("error") && !json.optBoolean("ok", false)) {
+                        _uiState.update { it.copy(isBusy = false, errorMessage = json.optString("error")) }
+                    } else {
+                        _uiState.update { it.copy(isBusy = false, bannerMessage = "Roadmap item saved!") }
+                        onDone()
+                        loadRoadmap()
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(isBusy = false, errorMessage = err.toUserFriendlyMessage()) }
+                }
+        }
+    }
+
+    fun deleteRoadmapItem(id: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            BackendApiClient.post("/api/admin/roadmap/delete", JSONObject().put("id", id))
+                .onSuccess { json ->
+                    if (json.has("error") && !json.optBoolean("ok", false)) {
+                        _uiState.update { it.copy(isBusy = false, errorMessage = json.optString("error")) }
+                    } else {
+                        _uiState.update { it.copy(isBusy = false, bannerMessage = "Roadmap item deleted.") }
+                        loadRoadmap()
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(isBusy = false, errorMessage = err.toUserFriendlyMessage()) }
                 }
         }
     }

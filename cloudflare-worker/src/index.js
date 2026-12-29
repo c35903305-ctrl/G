@@ -2369,6 +2369,67 @@ export default {
         });
       }
 
+      // 8b) Fetch live Offerwall.me offers sorted highest payout first (no mocks)
+      if (path === "/api/offerwall/offers") {
+        const apiKey = String(env.OFFERWALL_ME_API_KEY || "").trim();
+        const secretKey = String(env.OFFERWALL_ME_SECRET_KEY || "").trim();
+        const apiToken = String(env.OFFERWALL_ME_TOKEN || env.OFFERWALL_ME_API_TOKEN || "").trim();
+        if (!apiKey || !secretKey) {
+          return jsonResponse({ ok: true, offers: [], unavailableReason: "not_configured" });
+        }
+        const [appCfgDoc, userDoc] = await Promise.all([
+          fsGet(cfg, accessToken, "appConfig/public"),
+          fsGet(cfg, accessToken, `users/${auth.uid}`),
+        ]);
+        const appCfg = appCfgDoc?.data || {};
+        if (appCfg.offerwallEnabled === false || userDoc?.data?.banned) {
+          return jsonResponse({ ok: true, offers: [], unavailableReason: "disabled" });
+        }
+        if (!apiToken) {
+          return jsonResponse({ ok: true, offers: [], unavailableReason: "token_missing" });
+        }
+        const userIp = String(request.headers.get("CF-Connecting-IP") || request.headers.get("x-forwarded-for") || "1.1.1.1").split(",")[0].trim();
+        const country = String(request.headers.get("CF-IPCountry") || "BD").trim().toUpperCase().slice(0, 2) || "BD";
+        const expires = String(Math.floor(Date.now() / 1000) + 3600);
+        const message = `offerwall-user-v1\n${apiKey}\n${auth.uid}\n${expires}`;
+        const signature = await hmacSha256Hex(message, secretKey);
+        const multiplier = Math.max(0.01, Math.min(100000, Number(appCfg.offerwallCoinsMultiplier ?? 1) || 1));
+        const coinsPerUsd = Math.max(100, Number(appCfg.coinsPerUsd || 1000));
+
+        const feedUrl = `https://offerwall.me/offerapi.php?api=${encodeURIComponent(apiKey)}&id=${encodeURIComponent(auth.uid)}&ip=${encodeURIComponent(userIp)}&token=${encodeURIComponent(apiToken)}&country=${encodeURIComponent(country)}&identityExpires=${encodeURIComponent(expires)}&identitySignature=${encodeURIComponent(signature)}`;
+        const upstream = await fetch(feedUrl, {
+          method: "GET",
+          headers: { Accept: "application/json" },
+        }).catch(() => null);
+        if (!upstream || !upstream.ok) {
+          return jsonResponse({ ok: true, offers: [], unavailableReason: upstream ? `http_${upstream.status}` : "network" });
+        }
+        const payload = await upstream.json().catch(() => null);
+        const rawList = Array.isArray(payload)
+          ? payload
+          : (Array.isArray(payload?.offers) ? payload.offers : (Array.isArray(payload?.data) ? payload.data : []));
+        const offers = rawList
+          .map((item, idx) => {
+            if (!item || typeof item !== "object") return null;
+            const id = String(item.id ?? item.offer_id ?? item.campaign_id ?? idx);
+            const title = String(item.name ?? item.title ?? item.anchor ?? "Offer").trim().slice(0, 100);
+            const description = String(item.description ?? item.requirements ?? "").trim().slice(0, 160);
+            const imageUrl = safeHttpUrl(String(item.image ?? item.icon ?? item.logo ?? item.creatives?.icon ?? ""));
+            const clickUrl = safeHttpUrl(String(item.url ?? item.link ?? item.click_url ?? item.tracking_url ?? ""));
+            const payoutUsd = Number(item.payout ?? item.payout_usd ?? item.reward_usd ?? 0) || 0;
+            const rawCoins = Number(item.currency ?? item.coins ?? item.reward ?? 0) || 0;
+            const rewardLeaves = rawCoins > 0
+              ? Math.max(1, Math.round(rawCoins * multiplier))
+              : Math.max(0, Math.round(payoutUsd * coinsPerUsd * multiplier));
+            const category = String(item.category ?? item.type ?? "Offer").trim().slice(0, 30);
+            return { id, title, description, imageUrl, clickUrl, payoutUsd, rewardLeaves, category };
+          })
+          .filter((o) => o && o.title && (o.rewardLeaves > 0 || o.payoutUsd > 0))
+          .sort((a, b) => (b.payoutUsd - a.payoutUsd) || (b.rewardLeaves - a.rewardLeaves))
+          .slice(0, 12);
+        return jsonResponse({ ok: true, offers });
+      }
+
       // 9) PR.Social (Instagram-only) Status
       if (path === "/api/social/status") {
         const [appCfgDoc, acctDoc] = await Promise.all([
@@ -4891,6 +4952,34 @@ export default {
           .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")))
           .slice(0, 80);
 
+        const pendingSubmissions = subs
+          .map((s) => {
+            const d = s.data || {};
+            const st = String(d.status || "").toUpperCase();
+            if (st !== "PENDING" && st !== "RECHECK_PENDING") return null;
+            const camp = campById.get(String(d.campaignId || "")) || {};
+            return {
+              id: s.id,
+              campaignId: String(d.campaignId || ""),
+              campaignName: String(d.campaignName || camp.name || "Task"),
+              workerId: String(d.workerId || ""),
+              workerName: String(d.workerName || "Worker"),
+              advertiserId: String(d.advertiserId || ""),
+              advertiserName: String(camp.advertiserName || ""),
+              status: st,
+              proofText: String(d.proofText || ""),
+              proofImageUrls: Array.isArray(d.proofImageUrls) ? d.proofImageUrls : [],
+              videoProofUrl: String(d.videoProofUrl || ""),
+              recheckUsed: Boolean(d.recheckUsed),
+              reviewDeadlineMs: Number(d.reviewDeadlineMs || 0),
+              rewardUsd: usdRound(d.rewardUsd || camp.rewardUsd || 0),
+              workerLeaves: Number(d.workerLeaves || 0),
+              submittedAt: String(d.submittedAt || d.createdAt || ""),
+            };
+          })
+          .filter(Boolean)
+          .sort((a, b) => String(a.submittedAt || "").localeCompare(String(b.submittedAt || "")));
+
         return jsonResponse({
           ok: true,
           walletTotals,
@@ -4901,6 +4990,7 @@ export default {
           depositCounts,
           dailySeries: dayBuckets,
           disputes: enrichedDisputes,
+          pendingSubmissions,
           campaigns: enrichedCampaigns,
           deposits: sortedDeposits,
           reports: sortedReports,
@@ -5131,7 +5221,8 @@ export default {
             }, workerDoc.updateTime));
             writes.push(fsSetWrite(cfg, `users/${s.workerId}/balanceLogs/cb_${nowMs}`, {
               userId: s.workerId,
-              amount: -actualDeducted,
+              type: "CHARGEBACK",
+              amount: actualDeducted,
               reason: `Chargeback approved: ${s.campaignName || "Task"}${adminNote ? ` (${adminNote})` : ""}`,
               balanceBefore: prevCoins,
               balanceAfter: nextCoins,
@@ -5296,6 +5387,274 @@ export default {
           fsUpdateWrite(cfg, rDoc.path, { status, adminNote, resolvedAt: new Date(), updatedAt: new Date() }, rDoc.updateTime),
         ]);
         return jsonResponse({ ok: true, status });
+      }
+
+      // Admin review active marketplace submission (PENDING / RECHECK_PENDING) just like Advertiser
+      if (path === "/api/admin/marketplace/submission/review") {
+        if (!isOwner) return jsonResponse({ error: "Owner only" }, 403);
+        const sid = String(body.submissionId || "").trim();
+        const decision = String(body.decision || "").toUpperCase(); // APPROVE | REJECT
+        if (!sid || !["APPROVE", "REJECT"].includes(decision)) {
+          return jsonResponse({ error: "Invalid review request." }, 400);
+        }
+        const [appCfgDoc, sDoc] = await Promise.all([
+          fsGet(cfg, accessToken, "appConfig/public"),
+          fsGet(cfg, accessToken, `marketplaceSubmissions/${sid}`),
+        ]);
+        if (!sDoc) return jsonResponse({ error: "Submission not found." }, 404);
+        const s = sDoc.data || {};
+        if (s.status !== "PENDING" && s.status !== "RECHECK_PENDING") {
+          return jsonResponse({ error: "Submission is not awaiting review." }, 409);
+        }
+        if (decision === "APPROVE") {
+          const out = await approveSubmissionAtomic(cfg, accessToken, sDoc, appCfgDoc?.data || {}, false, false);
+          return jsonResponse(out);
+        }
+        const reason = String(body.rejectReason || "Proof invalid").trim().slice(0, 100);
+        const note = String(body.rejectNote || "").trim().slice(0, 400);
+        const allowRecheckOnReject = !s.recheckUsed && Boolean(body.allowRecheckOnReject);
+        const nowMs = Date.now();
+        const now = new Date(nowMs);
+        const rewardUsd = usdRound(s.rewardUsd || 0);
+        const wDoc = await fsGet(cfg, accessToken, `advertiserWallets/${s.advertiserId}`);
+        const w = wDoc?.data || defaultAdvWallet(s.advertiserId);
+        const nextRes = usdRound(Math.max(0, Number(w.reservedUsd || 0) - rewardUsd));
+        const nextFrozen = usdRound(Number(w.frozenUsd || 0) + rewardUsd);
+        const disputeDeadlineMs = nowMs + MP_DISPUTE_WINDOW_MS;
+
+        await fsCommit(cfg, accessToken, [
+          fsUpdateWrite(cfg, sDoc.path, {
+            status: "REJECTED_OPEN",
+            rejectReason: reason,
+            rejectNote: note,
+            allowRecheckOnReject,
+            reviewedByAdmin: true,
+            disputeDeadlineMs,
+            decidedAtMs: nowMs,
+            updatedAt: now,
+          }, sDoc.updateTime),
+          fsSetWrite(cfg, `advertiserWallets/${s.advertiserId}`, {
+            ...w,
+            userId: s.advertiserId,
+            reservedUsd: nextRes,
+            frozenUsd: nextFrozen,
+            updatedAt: now,
+          }),
+          ledgerWrite(cfg, s.advertiserId, "FREEZE_HOLD", rewardUsd, {
+            campaignId: s.campaignId,
+            submissionId: sid,
+            note: `Admin rejection 24h freeze (${reason})`,
+            balanceAfterUsd: Number(w.availableUsd || 0),
+          }, now),
+        ]);
+        await closeOpenRecheckDisputes(cfg, accessToken, sid, "ADMIN_REJECTED", now);
+        await Promise.allSettled([
+          notifyMarketplaceUser(cfg, accessToken, {
+            uid: s.workerId,
+            notifId: `n_mp_adm_rej_w_${nowMs}`,
+            title: "Submission Rejected",
+            body: allowRecheckOnReject
+              ? `"${s.campaignName || "Task"}" rejected (${reason}). You have 24h to request a 1x Recheck.`
+              : `"${s.campaignName || "Task"}" rejected (${reason}). You have 24h to Appeal to Admin.`,
+            targetId: sid,
+            now,
+          }),
+          notifyMarketplaceUser(cfg, accessToken, {
+            uid: s.advertiserId,
+            notifId: `n_mp_adm_rej_a_${nowMs}`,
+            title: "Submission Reviewed by Admin",
+            body: `Admin rejected a submission for "${s.campaignName || "your task"}" (${reason}).`,
+            targetId: sid,
+            now,
+          }),
+        ]);
+        return jsonResponse({ ok: true, status: "REJECTED_OPEN", disputeDeadlineMs, allowRecheckOnReject });
+      }
+
+      // ================================================================
+      // WATCH & EARN (Config-driven Rewarded Video Ads)
+      // ================================================================
+      if (path === "/api/ads/watch-status") {
+        const [appCfgDoc, stDoc] = await Promise.all([
+          fsGet(cfg, accessToken, "appConfig/public"),
+          fsGet(cfg, accessToken, `watchAdStates/${auth.uid}`),
+        ]);
+        const appCfg = appCfgDoc?.data || {};
+        const dailyLimit = Math.max(1, Math.min(50, Math.round(Number(appCfg.watchAdDailyLimit ?? 10))));
+        const cooldownSeconds = Math.max(0, Math.min(600, Math.round(Number(appCfg.watchAdCooldownSeconds ?? 30))));
+        const resetHours = Math.max(1, Math.min(168, Math.round(Number(appCfg.watchAdResetHours ?? 24))));
+        const baseCoins = Math.max(1, Math.round(Number(appCfg.watchAdBaseCoins ?? 15)));
+        const rewardPct = Math.max(1, Math.min(200, Number(appCfg.watchAdRewardPercent ?? 100)));
+        const rewardLeaves = Math.max(1, Math.round((baseCoins * rewardPct) / 100));
+        const resetWindowMs = resetHours * 3600 * 1000;
+        const nowMs = Date.now();
+        const raw = stDoc?.data || {};
+        let cycleStartMs = Number(raw.cycleStartMs || 0);
+        let watchedCount = Math.max(0, Math.round(Number(raw.watchedCount || 0)));
+        const lastWatchMs = Number(raw.lastWatchMs || 0);
+        if (!cycleStartMs || (nowMs - cycleStartMs) >= resetWindowMs) {
+          cycleStartMs = nowMs;
+          watchedCount = 0;
+        }
+        const cooldownRemainingSec = lastWatchMs > 0
+          ? Math.max(0, Math.ceil((lastWatchMs + cooldownSeconds * 1000 - nowMs) / 1000))
+          : 0;
+        const resetRemainingSec = Math.max(0, Math.ceil((cycleStartMs + resetWindowMs - nowMs) / 1000));
+        return jsonResponse({
+          ok: true,
+          watchedCount,
+          dailyLimit,
+          cooldownSeconds,
+          cooldownRemainingSec,
+          resetHours,
+          resetRemainingSec,
+          rewardLeaves,
+          adNetwork: String(appCfg.adNetwork || "TEST"),
+          adRewardedUnitId: String(appCfg.adRewardedUnitId || ""),
+        });
+      }
+
+      if (path === "/api/ads/watch-reward") {
+        const adCompleted = body.adCompleted === true;
+        const watchDurationSec = Number(body.watchDurationSec || 0);
+        if (!adCompleted || watchDurationSec < 5) {
+          return jsonResponse({ error: "Please finish watching the full video ad to earn Leaves." }, 400);
+        }
+        const [appCfgDoc, userDoc, stDoc] = await Promise.all([
+          fsGet(cfg, accessToken, "appConfig/public"),
+          fsGet(cfg, accessToken, `users/${auth.uid}`),
+          fsGet(cfg, accessToken, `watchAdStates/${auth.uid}`),
+        ]);
+        if (!userDoc) return jsonResponse({ error: "User not found." }, 404);
+        const u = userDoc.data || {};
+        if (u.banned) return jsonResponse({ error: "Account is suspended." }, 403);
+
+        const appCfg = appCfgDoc?.data || {};
+        const dailyLimit = Math.max(1, Math.min(50, Math.round(Number(appCfg.watchAdDailyLimit ?? 10))));
+        const cooldownSeconds = Math.max(0, Math.min(600, Math.round(Number(appCfg.watchAdCooldownSeconds ?? 30))));
+        const resetHours = Math.max(1, Math.min(168, Math.round(Number(appCfg.watchAdResetHours ?? 24))));
+        const baseCoins = Math.max(1, Math.round(Number(appCfg.watchAdBaseCoins ?? 15)));
+        const rewardPct = Math.max(1, Math.min(200, Number(appCfg.watchAdRewardPercent ?? 100)));
+        const rewardLeaves = Math.max(1, Math.round((baseCoins * rewardPct) / 100));
+        const resetWindowMs = resetHours * 3600 * 1000;
+        const nowMs = Date.now();
+        const now = new Date(nowMs);
+        const raw = stDoc?.data || {};
+        let cycleStartMs = Number(raw.cycleStartMs || 0);
+        let watchedCount = Math.max(0, Math.round(Number(raw.watchedCount || 0)));
+        const lastWatchMs = Number(raw.lastWatchMs || 0);
+        if (!cycleStartMs || (nowMs - cycleStartMs) >= resetWindowMs) {
+          cycleStartMs = nowMs;
+          watchedCount = 0;
+        }
+        if (lastWatchMs > 0 && (nowMs - lastWatchMs) < cooldownSeconds * 1000) {
+          const rem = Math.ceil((lastWatchMs + cooldownSeconds * 1000 - nowMs) / 1000);
+          return jsonResponse({ error: `Please wait ${rem}s before watching another video.`, cooldownRemainingSec: rem }, 429);
+        }
+        if (watchedCount >= dailyLimit) {
+          return jsonResponse({ error: "Daily video limit reached. Please come back after reset." }, 429);
+        }
+        const nextCount = watchedCount + 1;
+        const nextCoins = Number(u.coins || 0) + rewardLeaves;
+        const nextEarned = Number(u.totalEarned || 0) + rewardLeaves;
+        await fsCommit(cfg, accessToken, [
+          fsUpdateWrite(cfg, `users/${auth.uid}`, {
+            coins: nextCoins,
+            totalEarned: nextEarned,
+            updatedAt: now,
+          }, userDoc.updateTime),
+          fsSetWrite(cfg, `watchAdStates/${auth.uid}`, {
+            userId: auth.uid,
+            cycleStartMs,
+            watchedCount: nextCount,
+            lastWatchMs: nowMs,
+            updatedAt: now,
+          }),
+          fsSetWrite(cfg, `users/${auth.uid}/taskLogs/ad_${nowMs}`, {
+            userId: auth.uid,
+            taskType: "WATCH_AD",
+            referenceId: `ad_${nextCount}_${nowMs}`,
+            grossCoins: rewardLeaves,
+            ownerMarginPercent: 0,
+            ownerProfitCoins: 0,
+            userCoins: rewardLeaves,
+            adVerified: true,
+            createdAt: now,
+          }),
+        ]);
+        return jsonResponse({
+          ok: true,
+          rewardLeaves,
+          watchedCount: nextCount,
+          dailyLimit,
+          cooldownRemainingSec: cooldownSeconds,
+          resetRemainingSec: Math.max(0, Math.ceil((cycleStartMs + resetWindowMs - nowMs) / 1000)),
+          newBalance: nextCoins,
+        });
+      }
+
+      // ================================================================
+      // PRODUCT ROADMAP (User Read + Owner CRUD)
+      // ================================================================
+      if (path === "/api/roadmap") {
+        const docs = await fsQuery(cfg, accessToken, "roadmapItems", [], 100);
+        const items = docs
+          .map((d) => ({
+            id: d.id,
+            title: String(d.data?.title || ""),
+            description: String(d.data?.description || ""),
+            status: String(d.data?.status || "UPCOMING").toUpperCase(),
+            launchDate: String(d.data?.launchDate || ""),
+            imageUrl: safeHttpUrl(String(d.data?.imageUrl || "")),
+            order: Number(d.data?.order || 0),
+            createdAt: String(d.data?.createdAt || ""),
+          }))
+          .sort((a, b) => (a.order - b.order) || String(a.createdAt).localeCompare(String(b.createdAt)));
+        return jsonResponse({ ok: true, items });
+      }
+
+      if (path === "/api/admin/roadmap/save") {
+        if (!isOwner) return jsonResponse({ error: "Owner only" }, 403);
+        const idRaw = String(body.id || "").trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
+        const title = String(body.title || "").trim().slice(0, 80);
+        const description = String(body.description || "").trim().slice(0, 1200);
+        const allowedStatuses = new Set(["LIVE", "UPCOMING", "PLANNED", "UNDER_DEVELOPMENT"]);
+        const status = String(body.status || "UPCOMING").trim().toUpperCase();
+        const launchDate = String(body.launchDate || "").trim().slice(0, 40);
+        const imageUrlRaw = String(body.imageUrl || "").trim();
+        const imageUrl = imageUrlRaw ? safeHttpUrl(imageUrlRaw) : "";
+        const order = Math.max(-999, Math.min(9999, Math.round(Number(body.order ?? 0))));
+        if (!title) return jsonResponse({ error: "Title is required." }, 400);
+        if (!allowedStatuses.has(status)) return jsonResponse({ error: "Invalid roadmap status." }, 400);
+        if (imageUrlRaw && !imageUrl) return jsonResponse({ error: "Image URL must be a valid http/https URL." }, 400);
+
+        const now = new Date();
+        const docId = idRaw || `rm_${Date.now()}`;
+        const existing = idRaw ? await fsGet(cfg, accessToken, `roadmapItems/${docId}`) : null;
+        const payload = {
+          title,
+          description,
+          status,
+          launchDate,
+          imageUrl,
+          order,
+          createdAt: existing?.data?.createdAt || now,
+          updatedAt: now,
+        };
+        await fsCommit(cfg, accessToken, [
+          fsSetWrite(cfg, `roadmapItems/${docId}`, payload),
+        ]);
+        return jsonResponse({ ok: true, item: { id: docId, ...payload, createdAt: String(payload.createdAt) } });
+      }
+
+      if (path === "/api/admin/roadmap/delete") {
+        if (!isOwner) return jsonResponse({ error: "Owner only" }, 403);
+        const docId = String(body.id || "").trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
+        if (!docId) return jsonResponse({ error: "Missing roadmap item id." }, 400);
+        await fsCommit(cfg, accessToken, [
+          fsDeleteWrite(cfg, `roadmapItems/${docId}`),
+        ]);
+        return jsonResponse({ ok: true, id: docId });
       }
 
       return jsonResponse({ error: "Not found" }, 404);

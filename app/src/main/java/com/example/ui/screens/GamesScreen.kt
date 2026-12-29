@@ -137,6 +137,7 @@ fun GamesScreen(
     onOpenSocialLikes: () -> Unit = {},
     onOpenSocialFollows: () -> Unit = {},
     onOpenReferMarketplace: () -> Unit = {},
+    onOpenWatchAds: () -> Unit = {},
 ) {
     val strings = LocalStrings.current
     val cfg = state.config
@@ -307,53 +308,20 @@ fun GamesScreen(
             }
 
             if (cfg.socialEnabled) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    EarnSectionGraphicCard(
-                        title = if (strings.isBengali) "সোশ্যাল (Instagram)" else "Social (Instagram)",
-                        description = if (strings.isBengali) "লাইক ও ফলো আলাদা পেজে — স্পট ও রিওয়ার্ড দেখে নিন" else "Separate Like & Follow task pages with live spots",
-                        badgeText = if (strings.isBengali) "শুধু Instagram" else "Instagram Only",
-                        actionText = if (strings.isBengali) "লাইক খুলুন" else "Likes",
-                        icon = Icons.Filled.Favorite,
-                        drawableRes = R.drawable.img_earn_social_bg,
-                        baseColor = Color(0xFF281227),
-                        scrimColors = listOf(Color(0xF01D0F1E), Color(0xCD1D1723), Color(0x321D0F1E)),
-                        accentColor = Color(0xFFFFCEE6),
-                        accentPillBg = Color(0xD9491B3D),
-                        onClick = onOpenSocialLikes,
-                        testTag = "earn_card_social",
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Button(
-                            onClick = onOpenSocialLikes,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = SocialRoseColor),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("earn_social_likes_btn"),
-                        ) {
-                            Icon(Icons.Filled.Favorite, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (strings.isBengali) "লাইক টাস্ক" else "Like Tasks", fontWeight = FontWeight.Bold)
-                        }
-                        Button(
-                            onClick = onOpenSocialFollows,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = ElectricEmerald),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("earn_social_follows_btn"),
-                        ) {
-                            Icon(Icons.Filled.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (strings.isBengali) "ফলো টাস্ক" else "Follow Tasks", fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
+                EarnSectionGraphicCard(
+                    title = if (strings.isBengali) "সোশ্যাল (Instagram)" else "Social (Instagram)",
+                    description = if (strings.isBengali) "লাইক ও ফলো আলাদা পেজে — স্পট ও রিওয়ার্ড দেখে নিন" else "Separate Like & Follow task pages with live spots",
+                    badgeText = if (strings.isBengali) "শুধু Instagram" else "Instagram Only",
+                    actionText = if (strings.isBengali) "খুলুন" else "Open",
+                    icon = Icons.Filled.Favorite,
+                    drawableRes = R.drawable.img_earn_social_bg,
+                    baseColor = Color(0xFF281227),
+                    scrimColors = listOf(Color(0xF01D0F1E), Color(0xCD1D1723), Color(0x321D0F1E)),
+                    accentColor = Color(0xFFFFCEE6),
+                    accentPillBg = Color(0xD9491B3D),
+                    onClick = onOpenSocialLikes,
+                    testTag = "earn_card_social",
+                )
             }
 
             if (cfg.offerwallEnabled) {
@@ -388,48 +356,19 @@ fun GamesScreen(
                 testTag = "earn_card_refer_marketplace",
             )
 
-            val captchaNet = cfg.captchaCoins.coerceAtLeast(1L)
-            val quizNet = cfg.quizCoins.coerceAtLeast(1L)
-            val scratchMinNet = cfg.scratchMinCoins.coerceAtLeast(1L)
-            val scratchMaxNet = cfg.scratchMaxCoins.coerceAtLeast(scratchMinNet)
-
-            GameSelectionCard(
-                title = strings.gameCaptcha,
-                description = strings.gameCaptchaDesc,
-                icon = Icons.Filled.Keyboard,
-                drawableRes = R.drawable.game_captcha_bg_1798142516586,
-                rewardText = "+$captchaNet",
-                used = captchaUsed,
-                limit = cfg.captchaDailyLimit,
-                cooldownSec = captchaCd,
-                onClick = { activeGame = TaskType.CAPTCHA },
-                testTag = "game_card_captcha",
-            )
-
-            GameSelectionCard(
-                title = strings.gameQuiz,
-                description = strings.gameQuizDesc,
-                icon = Icons.Filled.Calculate,
-                drawableRes = R.drawable.game_quiz_bg_1798142518194,
-                rewardText = "+$quizNet",
-                used = quizUsed,
-                limit = cfg.quizDailyLimit,
-                cooldownSec = quizCd,
-                onClick = { activeGame = TaskType.QUIZ },
-                testTag = "game_card_quiz",
-            )
-
-            GameSelectionCard(
-                title = strings.gameScratch,
-                description = strings.gameScratchDesc,
-                icon = Icons.Filled.CardGiftcard,
-                drawableRes = R.drawable.game_scratch_bg_1798142533660,
-                rewardText = "+$scratchMinNet–$scratchMaxNet",
-                used = scratchUsed,
-                limit = cfg.scratchDailyLimit,
-                cooldownSec = scratchCd,
-                onClick = { activeGame = TaskType.SCRATCH },
-                testTag = "game_card_scratch",
+            EarnSectionGraphicCard(
+                title = if (strings.isBengali) "অ্যাড দেখে আয়" else "Watch & Earn",
+                description = if (strings.isBengali) "ভিডিও অ্যাড সম্পূর্ণ দেখুন এবং সাথে সাথে পাতা আয় করুন" else "Finish short video ads to earn Leaves instantly",
+                badgeText = if (strings.isBengali) "ভিডিও রিওয়ার্ড" else "Video Ads",
+                actionText = if (strings.isBengali) "দেখুন" else "Watch",
+                icon = Icons.Filled.AutoAwesome,
+                drawableRes = R.drawable.img_earn_offerwall_bg,
+                baseColor = Color(0xFF1E293B),
+                scrimColors = listOf(Color(0xF00F172A), Color(0xCC1E3A5F), Color(0x360F172A)),
+                accentColor = Color(0xFFFDE68A),
+                accentPillBg = Color(0xD945330A),
+                onClick = onOpenWatchAds,
+                testTag = "earn_card_watch_ads",
             )
         } else {
             val (gameTitle, gameArtwork, used, limit, gameCd) = when (currentGame) {

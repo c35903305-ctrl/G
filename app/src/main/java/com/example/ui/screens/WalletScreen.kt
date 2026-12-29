@@ -96,6 +96,7 @@ fun WalletScreen(
     getSavedAccount: (String) -> String,
     onRefreshRate: () -> Unit,
     onSubmitWithdraw: (WithdrawOption, String, Long) -> Unit,
+    onOpenSupport: () -> Unit = {},
 ) {
     val strings = LocalStrings.current
     if (state.isLoadingProfile && state.user == null) {
@@ -350,6 +351,25 @@ fun WalletScreen(
                     Icon(Icons.Filled.AccountBalanceWallet, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(strings.submitWithdraw)
+                }
+                Spacer(Modifier.height(8.dp))
+                TextButton(
+                    onClick = onOpenSupport,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("withdraw_manual_support_btn"),
+                ) {
+                    Text(
+                        text = if (strings.isBengali) {
+                            "উইথড্র মেথড পাওয়া যাচ্ছে না? ম্যানুয়াল উইথড্রর জন্য সাপোর্টে যোগাযোগ করুন।"
+                        } else {
+                            "Withdraw method unavailable? Contact support for manual."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
                 }
             }
         }

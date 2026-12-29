@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Newspaper
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SupportAgent
@@ -52,6 +53,7 @@ internal enum class AdminRoute(val label: String) {
     TICKETS("Support Tickets"),
     CONTESTS("Contests"),
     NEWS("News & Updates"),
+    ROADMAP("Roadmap"),
     BROADCAST("Broadcast Push"),
     SETTINGS("System Settings"),
 }
@@ -62,6 +64,7 @@ internal fun AdminMoreScreen(
     openTickets: Int,
     pendingContests: Int,
     newsCount: Int,
+    roadmapCount: Int = 0,
     maintenance: Boolean,
     onNavigate: (AdminRoute) -> Unit,
 ) {
@@ -128,6 +131,17 @@ internal fun AdminMoreScreen(
                 badgeText = null,
                 testTag = "admin_menu_news",
                 onClick = { onNavigate(AdminRoute.NEWS) },
+            )
+        }
+        item {
+            AdminMenuTile(
+                icon = Icons.Filled.LocationOn,
+                accent = AmberGold,
+                title = "Product Roadmap",
+                subtitle = "$roadmapCount milestones • Add, edit or reorder",
+                badgeText = null,
+                testTag = "admin_menu_roadmap",
+                onClick = { onNavigate(AdminRoute.ROADMAP) },
             )
         }
         item {

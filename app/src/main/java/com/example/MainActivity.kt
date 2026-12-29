@@ -104,10 +104,12 @@ import com.example.ui.screens.MenuScreen
 import com.example.ui.screens.NewsScreen
 import com.example.ui.screens.OfferwallScreen
 import com.example.ui.screens.ProfileScreen
+import com.example.ui.screens.RoadmapScreen
 import com.example.ui.screens.SocialScreen
 import com.example.ui.screens.SocialTaskPage
 import com.example.ui.screens.SupportScreen
 import com.example.ui.screens.WalletScreen
+import com.example.ui.screens.WatchAdsScreen
 import com.example.ui.theme.CoinMintTheme
 import com.example.ui.viewmodel.MainViewModel
 import com.example.ui.viewmodel.NotificationDeepLink
@@ -323,7 +325,7 @@ private fun CoinMintRoot(
 }
 
 private enum class MenuSubScreen { NONE, PROFILE, SUPPORT, ACTIVITIES }
-private enum class OverlayPage { NONE, NEWS, LEAFBOARD, CONTENT_CONTEST, OFFERWALL, SOCIAL_LIKE, SOCIAL_FOLLOW, MARKETPLACE_WORKER }
+private enum class OverlayPage { NONE, NEWS, LEAFBOARD, CONTENT_CONTEST, OFFERWALL, SOCIAL_LIKE, SOCIAL_FOLLOW, MARKETPLACE_WORKER, WATCH_ADS, ROADMAP }
 
 private fun resolveNotificationRoute(
     targetScreen: String,
@@ -564,6 +566,7 @@ private fun UserAppShell(
                     currentTab = walletTabIdx
                 },
                 onOpenNotifications = { showNotifs = true },
+                onOpenRoadmap = { overlayPage = OverlayPage.ROADMAP },
                 onSetTheme = vm::setThemeMode,
                 onSetLanguage = vm::setLanguage,
                 onSetDashboardMode = { mode ->
@@ -714,6 +717,12 @@ private fun UserAppShell(
                         OverlayPage.MARKETPLACE_WORKER -> MarketplaceWorkerScreen(
                             onBack = { overlayPage = OverlayPage.NONE },
                         )
+                        OverlayPage.WATCH_ADS -> WatchAdsScreen(
+                            onBack = { overlayPage = OverlayPage.NONE },
+                        )
+                        OverlayPage.ROADMAP -> RoadmapScreen(
+                            onBack = { overlayPage = OverlayPage.NONE },
+                        )
                         OverlayPage.NONE -> if (isAdvMode) {
                             when (currentTab) {
                                 0 -> MarketplaceAdvertiserScreen(
@@ -722,6 +731,11 @@ private fun UserAppShell(
                                 1 -> AdvertiserWalletScreen(
                                     state = state,
                                     onRefreshRate = vm::refreshRateNow,
+                                    onOpenSupport = {
+                                        currentTab = menuTabIdx
+                                        menuSubScreen = MenuSubScreen.SUPPORT
+                                        vm.refreshTickets()
+                                    },
                                 )
                                 else -> menuContent()
                             }
@@ -742,6 +756,8 @@ private fun UserAppShell(
                                     },
                                     onNavigateToEarn = { currentTab = 2 },
                                     onNavigateToWithdraw = { currentTab = 3 },
+                                    onOpenOfferwall = { overlayPage = OverlayPage.OFFERWALL },
+                                    onOpenMarketplace = { overlayPage = OverlayPage.MARKETPLACE_WORKER },
                                 )
                                 1 -> ContestsScreen(
                                     state = state,
@@ -765,12 +781,18 @@ private fun UserAppShell(
                                         overlayPage = OverlayPage.SOCIAL_FOLLOW
                                     },
                                     onOpenReferMarketplace = { overlayPage = OverlayPage.MARKETPLACE_WORKER },
+                                    onOpenWatchAds = { overlayPage = OverlayPage.WATCH_ADS },
                                 )
                                 3 -> WalletScreen(
                                     state = state,
                                     getSavedAccount = vm::getSavedAccount,
                                     onRefreshRate = vm::refreshRateNow,
                                     onSubmitWithdraw = vm::submitWithdraw,
+                                    onOpenSupport = {
+                                        currentTab = menuTabIdx
+                                        menuSubScreen = MenuSubScreen.SUPPORT
+                                        vm.refreshTickets()
+                                    },
                                 )
                                 else -> menuContent()
                             }

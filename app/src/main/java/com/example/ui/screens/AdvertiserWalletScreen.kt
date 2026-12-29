@@ -78,6 +78,7 @@ private enum class DepositSubPage {
 fun AdvertiserWalletScreen(
     state: MainUiState,
     onRefreshRate: () -> Unit,
+    onOpenSupport: () -> Unit = {},
 ) {
     val strings = LocalStrings.current
     val isBn = strings.isBengali
@@ -675,6 +676,25 @@ fun AdvertiserWalletScreen(
             },
             testTag = "adv_open_binance_page_card",
         )
+
+        androidx.compose.material3.TextButton(
+            onClick = onOpenSupport,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("deposit_manual_support_btn"),
+        ) {
+            Text(
+                text = if (isBn) {
+                    "ডিপোজিট মেথড পাওয়া যাচ্ছে না? ম্যানুয়াল ডিপোজিটের জন্য সাপোর্টে যোগাযোগ করুন।"
+                } else {
+                    "Deposit method unavailable? Contact support for manual."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
 
         if (loading && overview == null) {
             Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {

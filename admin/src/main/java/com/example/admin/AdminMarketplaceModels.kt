@@ -129,6 +129,35 @@ data class AdminReportItem(
     val createdAt: String,
 )
 
+data class AdminPendingSubmission(
+    val id: String,
+    val campaignId: String,
+    val campaignName: String,
+    val workerId: String,
+    val workerName: String,
+    val advertiserId: String,
+    val advertiserName: String,
+    val status: String,
+    val proofText: String,
+    val proofImageUrls: List<String>,
+    val videoProofUrl: String = "",
+    val recheckUsed: Boolean = false,
+    val reviewDeadlineMs: Long = 0L,
+    val rewardUsd: Double = 0.0,
+    val workerLeaves: Long = 0L,
+    val submittedAt: String = "",
+)
+
+data class AdminRoadmapItem(
+    val id: String = "",
+    val title: String = "",
+    val description: String = "",
+    val status: String = "UPCOMING", // LIVE | UPCOMING | PLANNED | UNDER_DEVELOPMENT
+    val launchDate: String = "",
+    val imageUrl: String = "",
+    val order: Int = 0,
+)
+
 data class AdminMarketplaceState(
     val isLoading: Boolean = false,
     val isActionBusy: Boolean = false,
@@ -142,6 +171,7 @@ data class AdminMarketplaceState(
     val reportCounts: AdminReportCounts = AdminReportCounts(),
     val dailySeries: List<AdminDailyPoint> = emptyList(),
     val disputes: List<AdminDisputeItem> = emptyList(),
+    val pendingSubmissions: List<AdminPendingSubmission> = emptyList(),
     val campaigns: List<AdminCampaignItem> = emptyList(),
     val deposits: List<AdminDepositItem> = emptyList(),
     val reports: List<AdminReportItem> = emptyList(),
@@ -285,6 +315,40 @@ fun parseAdminMarketplaceOverview(json: JSONObject): AdminMarketplaceState {
         }
     }
 
+    val pendingList = mutableListOf<AdminPendingSubmission>()
+    val pendingArr = json.optJSONArray("pendingSubmissions")
+    if (pendingArr != null) {
+        for (i in 0 until pendingArr.length()) {
+            val o = pendingArr.optJSONObject(i) ?: continue
+            val urls = mutableListOf<String>()
+            val uArr = o.optJSONArray("proofImageUrls")
+            if (uArr != null) {
+                for (j in 0 until uArr.length()) {
+                    val s = uArr.optString(j).trim()
+                    if (s.startsWith("http")) urls += s
+                }
+            }
+            pendingList += AdminPendingSubmission(
+                id = o.optString("id"),
+                campaignId = o.optString("campaignId"),
+                campaignName = o.optString("campaignName", "Task"),
+                workerId = o.optString("workerId"),
+                workerName = o.optString("workerName", "Worker"),
+                advertiserId = o.optString("advertiserId"),
+                advertiserName = o.optString("advertiserName"),
+                status = o.optString("status", "PENDING").uppercase(),
+                proofText = o.optString("proofText"),
+                proofImageUrls = urls,
+                videoProofUrl = o.optString("videoProofUrl"),
+                recheckUsed = o.optBoolean("recheckUsed", false),
+                reviewDeadlineMs = o.optLong("reviewDeadlineMs", 0L),
+                rewardUsd = o.optDouble("rewardUsd", 0.0),
+                workerLeaves = o.optLong("workerLeaves", 0L),
+                submittedAt = o.optString("submittedAt"),
+            )
+        }
+    }
+
     return AdminMarketplaceState(
         isLoading = false,
         isActionBusy = false,
@@ -338,6 +402,7 @@ fun parseAdminMarketplaceOverview(json: JSONObject): AdminMarketplaceState {
         ),
         dailySeries = dailyList,
         disputes = disputeList,
+        pendingSubmissions = pendingList,
         campaigns = campList,
         deposits = depList,
         reports = repList,

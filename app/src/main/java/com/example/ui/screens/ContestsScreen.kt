@@ -159,7 +159,7 @@ private fun LeafboardContestTab(
             "এই কনটেস্ট কার্যকর হতে কমপক্ষে $minParticipants জন পার্টিসিপেন্ট থাকতে হবে।",
             "যোগ্যতা: মোট আয় (Total Earned) থেকে লেভেল গণনা করে Lv $minLevel (${reqLevelDef.displayName(true)}) পৌঁছাতে হবে।",
             "মাসিক লিফবোর্ডে শীর্ষ ৩ জন যথাক্রমে $${cfg.contestLbPrize1Usd}, $${cfg.contestLbPrize2Usd}, $${cfg.contestLbPrize3Usd} প্রাইজ পাবেন।",
-            "রেফারেল বোনাস ও কমিশনও মোট আয় এবং লিফবোর্ডে যুক্ত হয়।",
+            "রেফারেল বোনাস ও রিওয়ার্ডও মোট আয় এবং লিফবোর্ডে যুক্ত হয়।",
             "কোনো প্রতারণা বা মাল্টিপল অ্যাকাউন্ট ব্যবহার করলে অযোগ্য ঘোষণা করা হবে।",
         )
     } else {
@@ -167,7 +167,7 @@ private fun LeafboardContestTab(
             "At least $minParticipants participants are required for this contest to be active.",
             "Requirement: Reach Lv $minLevel (${reqLevelDef.displayName(false)}) based on Total Earned leaves.",
             "Top 3 on the monthly Leafboard win $${cfg.contestLbPrize1Usd}, $${cfg.contestLbPrize2Usd}, and $${cfg.contestLbPrize3Usd}.",
-            "Referral bonuses and commissions count toward Total Earned and Leafboard.",
+            "Referral bonuses and rewards count toward Total Earned and Leafboard.",
             "Fraud or multiple accounts result in immediate disqualification.",
         )
     }

@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Pause
@@ -41,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -76,10 +78,12 @@ fun AdminMarketplaceTab(
     onResolveDispute: (disputeId: String, action: String, note: String) -> Unit,
     onCampaignAction: (campaignId: String, action: String, reason: String) -> Unit,
     onResolveReport: (reportId: String, status: String, note: String) -> Unit,
+    onReviewSubmission: (submissionId: String, decision: String, rejectReason: String, rejectNote: String, allowRecheckOnReject: Boolean) -> Unit,
 ) {
     val context = LocalContext.current
-    var section by remember { mutableIntStateOf(0) } // 0=Disputes, 1=Tasks, 2=Deposits, 3=Reports
+    var section by remember { mutableIntStateOf(0) } // 0=Review, 1=Disputes, 2=Tasks, 3=Deposits, 4=Reports
     var pendingAction by remember { mutableStateOf<AdminModalAction?>(null) }
+    var rejectSubTarget by remember { mutableStateOf<AdminPendingSubmission?>(null) }
 
     fun openUrl(url: String) {
         runCatching {
@@ -102,7 +106,7 @@ fun AdminMarketplaceTab(
             Column(modifier = Modifier.weight(1f)) {
                 Text("Marketplace Controls", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Text(
-                    text = "${mp.disputeCounts.totalOpen} open disputes • ${mp.campaignCounts.active} active tasks",
+                    text = "${mp.pendingSubmissions.size} pending reviews • ${mp.disputeCounts.totalOpen} open disputes • ${mp.campaignCounts.active} active",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -127,10 +131,11 @@ fun AdminMarketplaceTab(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             val items = listOf(
-                Triple(0, "Disputes", mp.disputeCounts.totalOpen),
-                Triple(1, "Tasks", mp.campaignCounts.active),
-                Triple(2, "Deposits", mp.depositCounts.pendingCount),
-                Triple(3, "Reports", mp.reportCounts.open),
+                Triple(0, "Review", mp.pendingSubmissions.size),
+                Triple(1, "Disputes", mp.disputeCounts.totalOpen),
+                Triple(2, "Tasks", mp.campaignCounts.active),
+                Triple(3, "Deposits", mp.depositCounts.pendingCount),
+                Triple(4, "Reports", mp.reportCounts.open),
             )
             items.forEach { (idx, label, count) ->
                 val active = section == idx
@@ -155,7 +160,7 @@ fun AdminMarketplaceTab(
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(if (idx == 0 || idx == 3) RoseError else (if (active) Color.White.copy(alpha = 0.25f) else AmberGold))
+                                    .background(if (idx == 0 || idx == 1 || idx == 4) RoseError else (if (active) Color.White.copy(alpha = 0.25f) else AmberGold))
                                     .padding(horizontal = 6.dp, vertical = 1.dp),
                             ) {
                                 Text(
@@ -174,13 +179,24 @@ fun AdminMarketplaceTab(
         Spacer(Modifier.height(6.dp))
 
         when (section) {
-            0 -> DisputesSection(
+            0 -> PendingReviewsSection(
+                submissions = mp.pendingSubmissions,
+                isBusy = mp.isActionBusy,
+                onOpenUrl = ::openUrl,
+                onApprove = { sub ->
+                    onReviewSubmission(sub.id, "APPROVE", "", "", false)
+                },
+                onRequestReject = { sub ->
+                    rejectSubTarget = sub
+                },
+            )
+            1 -> DisputesSection(
                 disputes = mp.disputes,
                 isBusy = mp.isActionBusy,
                 onOpenUrl = ::openUrl,
                 onTriggerAction = { pendingAction = it },
             )
-            1 -> CampaignsSection(
+            2 -> CampaignsSection(
                 campaigns = mp.campaigns,
                 isBusy = mp.isActionBusy,
                 onQuickToggle = { camp ->
@@ -191,7 +207,7 @@ fun AdminMarketplaceTab(
                     pendingAction = AdminModalAction.CancelCampaign(camp)
                 },
             )
-            2 -> DepositsSection(deposits = mp.deposits)
+            3 -> DepositsSection(deposits = mp.deposits)
             else -> ReportsSection(
                 reports = mp.reports,
                 isBusy = mp.isActionBusy,
@@ -200,6 +216,18 @@ fun AdminMarketplaceTab(
                 },
             )
         }
+    }
+
+    rejectSubTarget?.let { sub ->
+        AdminRejectSubmissionDialog(
+            submission = sub,
+            isBusy = mp.isActionBusy,
+            onDismiss = { rejectSubTarget = null },
+            onConfirm = { reason, note, allowRecheck ->
+                onReviewSubmission(sub.id, "REJECT", reason, note, allowRecheck)
+                rejectSubTarget = null
+            },
+        )
     }
 
     pendingAction?.let { act ->
@@ -223,6 +251,237 @@ private sealed class AdminModalAction {
     data class ResolveDispute(val dispute: AdminDisputeItem, val resolutionAction: String, val title: String, val confirmLabel: String, val isDestructive: Boolean) : AdminModalAction()
     data class CancelCampaign(val campaign: AdminCampaignItem) : AdminModalAction()
     data class ResolveReport(val report: AdminReportItem, val targetStatus: String) : AdminModalAction()
+}
+
+@Composable
+private fun PendingReviewsSection(
+    submissions: List<AdminPendingSubmission>,
+    isBusy: Boolean,
+    onOpenUrl: (String) -> Unit,
+    onApprove: (AdminPendingSubmission) -> Unit,
+    onRequestReject: (AdminPendingSubmission) -> Unit,
+) {
+    var filter by remember { mutableStateOf("ALL") }
+    val filtered = remember(submissions, filter) {
+        when (filter) {
+            "PENDING" -> submissions.filter { it.status == "PENDING" }
+            "RECHECK_PENDING" -> submissions.filter { it.status == "RECHECK_PENDING" }
+            else -> submissions
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf("ALL" to "All (${submissions.size})", "PENDING" to "New", "RECHECK_PENDING" to "Recheck")
+                    .forEach { (key, label) ->
+                        FilterChip(
+                            selected = filter == key,
+                            onClick = { filter = key },
+                            label = { Text(label) },
+                        )
+                    }
+            }
+        }
+        if (filtered.isEmpty()) {
+            item {
+                EmptyStateCard(
+                    icon = Icons.Filled.FactCheck,
+                    message = "No pending task submissions awaiting review.",
+                )
+            }
+        } else {
+            items(filtered, key = { it.id }) { sub ->
+                val isRecheck = sub.status == "RECHECK_PENDING"
+                val accent = if (isRecheck) AmberGold else CyberCyan
+                GlassCard(accentBorder = accent.copy(alpha = 0.65f), elevation = 5.dp) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StatusChip(text = if (isRecheck) "RECHECK" else "PENDING", color = accent)
+                            if (sub.recheckUsed) {
+                                StatusChip(text = "RECHECK USED", color = AdminViolet)
+                            }
+                        }
+                        Text(
+                            text = "$${String.format(Locale.US, "%.2f", sub.rewardUsd)}",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = ElectricEmerald,
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(sub.campaignName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "Worker: ${sub.workerName} (${sub.workerLeaves} Leaves)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (sub.advertiserName.isNotBlank()) {
+                        Text(
+                            text = "Advertiser: ${sub.advertiserName}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (sub.proofText.isNotBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = sub.proofText,
+                                modifier = Modifier.padding(10.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                    if (sub.videoProofUrl.isNotBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = { onOpenUrl(sub.videoProofUrl) },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.height(48.dp),
+                        ) {
+                            Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Open Video Proof", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    if (sub.proofImageUrls.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            sub.proofImageUrls.forEachIndexed { idx, url ->
+                                OutlinedButton(
+                                    onClick = { onOpenUrl(url) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier.height(48.dp),
+                                ) {
+                                    Icon(Icons.Filled.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Proof ${idx + 1}", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = { onApprove(sub) },
+                            enabled = !isBusy,
+                            colors = ButtonDefaults.buttonColors(containerColor = ElectricEmerald),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("admin_sub_approve_${sub.id}"),
+                        ) {
+                            Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Approve", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { onRequestReject(sub) },
+                            enabled = !isBusy,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("admin_sub_reject_${sub.id}"),
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = null, tint = RoseError, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Reject", color = RoseError, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+        item { Spacer(Modifier.height(16.dp)) }
+    }
+}
+
+@Composable
+private fun AdminRejectSubmissionDialog(
+    submission: AdminPendingSubmission,
+    isBusy: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (reason: String, note: String, allowRecheck: Boolean) -> Unit,
+) {
+    var reason by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+    var allowRecheck by remember { mutableStateOf(!submission.recheckUsed) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Reject Submission", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Rejecting ${submission.workerName}'s proof for \"${submission.campaignName}\" will move funds from Reserved to Frozen while dispute window is open.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = reason,
+                    onValueChange = { reason = it.take(180) },
+                    label = { Text("Reject reason *") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("admin_sub_reject_reason_input"),
+                )
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it.take(300) },
+                    label = { Text("Additional note (optional)") },
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth().testTag("admin_sub_reject_note_input"),
+                )
+                if (!submission.recheckUsed) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Allow 1x Recheck by Worker?", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                            Text("Worker can fix proof once before appeal.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = allowRecheck,
+                            onCheckedChange = { allowRecheck = it },
+                            modifier = Modifier.testTag("admin_sub_reject_recheck_switch"),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(reason.trim().ifBlank { "Rejected by Admin" }, note.trim(), allowRecheck && !submission.recheckUsed) },
+                enabled = !isBusy,
+                colors = ButtonDefaults.buttonColors(containerColor = RoseError),
+                modifier = Modifier.testTag("admin_sub_reject_confirm_btn"),
+            ) {
+                Text("Confirm Reject")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
 }
 
 @Composable

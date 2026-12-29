@@ -120,7 +120,7 @@ service cloud.firestore {
           'ownerProfitCoins', 'userCoins', 'adVerified', 'createdAt'
         ])
         && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
-        && data.taskType in ['CAPTCHA', 'QUIZ', 'SCRATCH', 'SPIN', 'CHECK_IN']
+        && data.taskType in ['CAPTCHA', 'QUIZ', 'SCRATCH', 'SPIN', 'CHECK_IN', 'WATCH_AD']
         && data.referenceId is string && data.referenceId.size() >= 1 && data.referenceId.size() <= 128
         && data.grossCoins is number && data.grossCoins >= 1 && data.grossCoins <= 5000
         && data.ownerMarginPercent is number && data.ownerMarginPercent >= 0 && data.ownerMarginPercent <= 90
@@ -176,7 +176,7 @@ service cloud.firestore {
       return data.keys().hasAll(['userId', 'type', 'amount', 'balanceBefore', 'balanceAfter', 'reason', 'createdAt'])
         && data.keys().hasOnly(['userId', 'type', 'amount', 'balanceBefore', 'balanceAfter', 'reason', 'createdAt'])
         && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
-        && data.type in ['ADD', 'DEDUCT']
+        && data.type in ['ADD', 'DEDUCT', 'CHARGEBACK']
         && data.amount is number && data.amount >= 1 && data.amount <= 100000000
         && data.balanceBefore is number && data.balanceBefore >= 0 && data.balanceBefore <= 100000000
         && data.balanceAfter is number && data.balanceAfter >= 0 && data.balanceAfter <= 100000000
@@ -746,6 +746,17 @@ service cloud.firestore {
     match /marketplaceReports/{reportId} {
       allow get, list: if isSignedIn() && (resource.data.reporterId == request.auth.uid || isOwner());
       allow create, update, delete: if false;
+    }
+
+    match /watchAdStates/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isOwner());
+      allow list: if isOwner();
+      allow create, update, delete: if false;
+    }
+
+    match /roadmapItems/{itemId} {
+      allow get, list: if true;
+      allow create, update, delete: if isOwner();
     }
   }
 }
