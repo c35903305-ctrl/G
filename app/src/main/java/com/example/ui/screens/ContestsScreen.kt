@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -35,11 +36,15 @@ import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
+import com.example.core.ServerTimeProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -432,6 +437,8 @@ private fun ContentContestPreviewTab(
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color.White.copy(alpha = 0.88f),
                     )
+                    val contentNow = rememberContestClockMs()
+                    val contentPhase = resolveContestPhase(cfg.contestContentStartMs, cfg.contestContentEndMs, contentNow)
                     Spacer(Modifier.height(4.dp))
                     Button(
                         onClick = onOpenContentContest,
@@ -442,7 +449,12 @@ private fun ContentContestPreviewTab(
                             .testTag("contest_open_content_page_btn"),
                     ) {
                         Text(
-                            text = if (strings.isBengali) "সাবমিট পেজ খুলুন ($used/$maxSubs)" else "Open Submit Page ($used/$maxSubs)",
+                            text = when (contentPhase) {
+                                ContestPhase.LIVE -> if (strings.isBengali) "সাবমিট পেজ খুলুন ($used/$maxSubs)" else "Open Submit Page ($used/$maxSubs)"
+                                ContestPhase.UPCOMING -> if (strings.isBengali) "বিস্তারিত দেখুন (আসছে)" else "View Details (Upcoming)"
+                                ContestPhase.ENDED -> if (strings.isBengali) "ফলাফল / সাবমিশন দেখুন (শেষ)" else "View Submissions (Ended)"
+                                ContestPhase.STARTS_SOON -> if (strings.isBengali) "শীঘ্রই শুরু হবে" else "Starts Soon"
+                            },
                             fontWeight = FontWeight.Bold,
                         )
                     }
@@ -844,55 +856,138 @@ private fun PrizeBadge(place: String, amount: String, color: Color, modifier: Mo
     }
 }
 
+internal enum class ContestPhase {
+    STARTS_SOON,
+    UPCOMING,
+    LIVE,
+    ENDED,
+}
+
+internal fun resolveContestPhase(startMs: Long, endMs: Long, nowMs: Long): ContestPhase {
+    return when {
+        startMs <= 0L && endMs <= 0L -> ContestPhase.STARTS_SOON
+        endMs > 0L && nowMs >= endMs -> ContestPhase.ENDED
+        startMs > 0L && nowMs < startMs -> ContestPhase.UPCOMING
+        else -> ContestPhase.LIVE
+    }
+}
+
 @Composable
-private fun ContestScheduleBanner(
+internal fun rememberContestClockMs(): Long {
+    var nowMs by remember { mutableLongStateOf(ServerTimeProvider.nowUtcMs()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(1000L)
+            nowMs = ServerTimeProvider.nowUtcMs()
+        }
+    }
+    return nowMs
+}
+
+internal fun formatContestDuration(remainingMs: Long): String {
+    val totalSec = (remainingMs / 1000L).coerceAtLeast(0L)
+    val days = totalSec / 86_400L
+    val hours = (totalSec % 86_400L) / 3_600L
+    val mins = (totalSec % 3_600L) / 60L
+    val secs = totalSec % 60L
+    return if (days > 0L) {
+        String.format(java.util.Locale.US, "%dd %02dh %02dm %02ds", days, hours, mins, secs)
+    } else {
+        String.format(java.util.Locale.US, "%02dh %02dm %02ds", hours, mins, secs)
+    }
+}
+
+@Composable
+internal fun ContestScheduleBanner(
     startMs: Long,
     endMs: Long,
     isBn: Boolean,
 ) {
-    if (startMs <= 0L && endMs <= 0L) return
-    val fmt = remember { java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.US) }
+    val nowMs = rememberContestClockMs()
+    val phase = resolveContestPhase(startMs, endMs, nowMs)
+    val fmt = remember {
+        java.text.SimpleDateFormat("dd MMM yyyy, HH:mm 'UTC'", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }
+    }
     val startStr = if (startMs > 0L) fmt.format(java.util.Date(startMs)) else null
     val endStr = if (endMs > 0L) fmt.format(java.util.Date(endMs)) else null
-    val nowMs = System.currentTimeMillis()
-    val ended = endMs > 0L && nowMs > endMs
-    val statusColor = if (ended) MaterialTheme.colorScheme.error else ElectricEmerald
-    val statusText = when {
-        ended -> if (isBn) "স্ন্যাপশট সম্পন্ন / শেষ" else "Ended (Snapshot Final)"
-        startMs > 0L && nowMs < startMs -> if (isBn) "শীঘ্রই শুরু" else "Starts Soon"
-        else -> if (isBn) "চলমান" else "Live"
+
+    val (statusText, statusColor) = when (phase) {
+        ContestPhase.STARTS_SOON -> (if (isBn) "শীঘ্রই শুরু" else "Starts Soon") to CyberCyan
+        ContestPhase.UPCOMING -> (if (isBn) "আসছে" else "Upcoming") to AmberGold
+        ContestPhase.LIVE -> (if (isBn) "চলমান" else "Live") to ElectricEmerald
+        ContestPhase.ENDED -> (if (isBn) "শেষ হয়েছে" else "Ended") to MaterialTheme.colorScheme.error
     }
+
+    val timerLabel = when (phase) {
+        ContestPhase.UPCOMING -> if (isBn) "শুরু হতে বাকি: ${formatContestDuration(startMs - nowMs)}" else "Starts in: ${formatContestDuration(startMs - nowMs)}"
+        ContestPhase.LIVE -> if (endMs > 0L) {
+            if (isBn) "শেষ হতে বাকি: ${formatContestDuration(endMs - nowMs)}" else "Ends in: ${formatContestDuration(endMs - nowMs)}"
+        } else {
+            if (isBn) "এখন চলছে" else "Live now"
+        }
+        ContestPhase.ENDED -> if (isBn) "ফাইনাল স্ন্যাপশট সম্পন্ন" else "Final snapshot reached"
+        ContestPhase.STARTS_SOON -> if (isBn) "সময়সূচি শীঘ্রই ঘোষণা হবে" else "Schedule will be announced soon"
+    }
+
     Spacer(Modifier.height(8.dp))
     GlassCard(
         cornerRadius = 16.dp,
-        elevation = 3.dp,
-        accentBorder = statusColor.copy(alpha = 0.45f),
+        elevation = 4.dp,
+        accentBorder = statusColor.copy(alpha = 0.55f),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                if (startStr != null) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Schedule,
+                        contentDescription = null,
+                        tint = statusColor,
+                        modifier = Modifier.size(18.dp),
+                    )
                     Text(
-                        text = if (isBn) "শুরু: $startStr" else "Start: $startStr",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = timerLabel,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = statusColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (endStr != null) {
-                    Text(
-                        text = if (isBn) "ফাইনাল স্ন্যাপশট: $endStr" else "Final Snapshot: $endStr",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
+                Spacer(Modifier.width(8.dp))
+                StatusChip(text = statusText, color = statusColor)
+            }
+            if (startStr != null || endStr != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (startStr != null) {
+                        Text(
+                            text = if (isBn) "শুরু: $startStr" else "Start: $startStr",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (endStr != null) {
+                        Text(
+                            text = if (isBn) "ফাইনাল স্ন্যাপশট / শেষ: $endStr" else "Final Snapshot / End: $endStr",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                 }
             }
-            StatusChip(text = statusText, color = statusColor)
         }
     }
 }
+
 

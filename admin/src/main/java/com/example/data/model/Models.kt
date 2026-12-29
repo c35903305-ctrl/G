@@ -60,6 +60,9 @@ data class WithdrawOption(
     val currency: String = "BDT",
     val minCoins: Long = 1000L,
     val enabled: Boolean = true,
+    val logoUrl: String = "",
+    val description: String = "",
+    val policy: String = "",
 ) {
     fun toMap(): Map<String, Any> = mapOf(
         "id" to id,
@@ -68,6 +71,9 @@ data class WithdrawOption(
         "currency" to currency,
         "minCoins" to minCoins,
         "enabled" to enabled,
+        "logoUrl" to logoUrl.trim().take(600),
+        "description" to description.trim().take(300),
+        "policy" to policy.trim().take(2000),
     )
 
     companion object {
@@ -88,6 +94,9 @@ data class WithdrawOption(
                 currency = map["currency"] as? String ?: "BDT",
                 minCoins = (map["minCoins"] as? Number)?.toLong() ?: 1000L,
                 enabled = map["enabled"] as? Boolean ?: true,
+                logoUrl = (map["logoUrl"] as? String).orEmpty().trim(),
+                description = (map["description"] as? String).orEmpty().trim(),
+                policy = (map["policy"] as? String).orEmpty().trim(),
             )
         }
     }

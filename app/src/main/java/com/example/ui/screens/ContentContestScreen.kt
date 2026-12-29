@@ -87,7 +87,10 @@ fun ContentContestScreen(
 
     val profileValid = profileUrl.trim().startsWith("http://") || profileUrl.trim().startsWith("https://")
     val videoValid = videoUrl.trim().startsWith("http://") || videoUrl.trim().startsWith("https://")
-    val canSubmit = !reachedLimit && !state.isBusy && profileValid && videoValid
+    val nowMs = rememberContestClockMs()
+    val phase = resolveContestPhase(cfg.contestContentStartMs, cfg.contestContentEndMs, nowMs)
+    val isLive = phase == ContestPhase.LIVE
+    val canSubmit = isLive && !reachedLimit && !state.isBusy && profileValid && videoValid
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Top Header
@@ -173,6 +176,11 @@ fun ContentContestScreen(
                         )
                     }
                 }
+                ContestScheduleBanner(
+                    startMs = cfg.contestContentStartMs,
+                    endMs = cfg.contestContentEndMs,
+                    isBn = strings.isBengali,
+                )
             }
 
             // Submission Form Card
@@ -261,10 +269,12 @@ fun ContentContestScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = if (reachedLimit) {
-                                if (strings.isBengali) "সর্বোচ্চ লিমিট ($maxSubs/$maxSubs) পূর্ণ" else "Limit Reached ($maxSubs/$maxSubs)"
-                            } else {
-                                if (strings.isBengali) "সাবমিট করুন ($usedSubs/$maxSubs)" else "Submit Entry ($usedSubs/$maxSubs)"
+                            text = when {
+                                phase == ContestPhase.STARTS_SOON -> if (strings.isBengali) "শীঘ্রই শুরু হবে" else "Starts Soon"
+                                phase == ContestPhase.UPCOMING -> if (strings.isBengali) "কনটেস্ট এখনও শুরু হয়নি" else "Contest Not Started Yet"
+                                phase == ContestPhase.ENDED -> if (strings.isBengali) "কনটেস্ট শেষ হয়েছে" else "Contest Ended"
+                                reachedLimit -> if (strings.isBengali) "সর্বোচ্চ লিমিট ($maxSubs/$maxSubs) পূর্ণ" else "Limit Reached ($maxSubs/$maxSubs)"
+                                else -> if (strings.isBengali) "সাবমিট করুন ($usedSubs/$maxSubs)" else "Submit Entry ($usedSubs/$maxSubs)"
                             },
                             fontWeight = FontWeight.Bold,
                         )

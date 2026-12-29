@@ -2,7 +2,6 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,13 +15,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.BookmarkAdded
-import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,13 +41,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.core.AppConstants
 import com.example.core.LocalStrings
 import com.example.core.ProfitCalculator
@@ -56,6 +59,7 @@ import com.example.ui.components.LeafTokenIcon
 import com.example.ui.components.SoftTextField
 import com.example.ui.components.StatusChip
 import com.example.ui.components.isAppDarkTheme
+import com.example.ui.theme.AmberGold
 import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.ElectricEmerald
 import com.example.ui.viewmodel.MainUiState
@@ -101,39 +105,41 @@ fun WithdrawScreen(
     val enabledOptions = remember(cfg.withdrawOptions) {
         cfg.withdrawOptions.filter { it.enabled }.ifEmpty { WithdrawOption.defaults() }
     }
-    var selectedOptionId by remember(enabledOptions) {
-        mutableStateOf(enabledOptions.first().id)
-    }
-    val selectedOption = enabledOptions.firstOrNull { it.id == selectedOptionId } ?: enabledOptions.first()
-
-    var accountInput by remember(selectedOption.id) { mutableStateOf(getSavedAccount(selectedOption.id)) }
-    var coinsInput by remember(selectedOption.id, ruleMinLeaves) { mutableStateOf(ruleMinLeaves.toString()) }
-
-    LaunchedEffect(selectedOption.id, state.user?.savedAccounts) {
-        val saved = getSavedAccount(selectedOption.id)
-        if (saved.isNotBlank() && accountInput.isBlank()) {
-            accountInput = saved
-        }
+    var selectedOptionId by remember { mutableStateOf<String?>(null) }
+    val selectedOption = remember(selectedOptionId, enabledOptions) {
+        selectedOptionId?.let { id -> enabledOptions.firstOrNull { it.id == id } }
     }
 
-    BackHandler { onBack() }
-
-    val coinsLong = coinsInput.toLongOrNull() ?: 0L
-    val isBdt = selectedOption.currency.equals("BDT", ignoreCase = true)
-    val estReceive = if (isBdt) {
-        "৳${ProfitCalculator.round2(ProfitCalculator.coinsToBdt(coinsLong, cfg.coinsPerUsd, state.usdtToBdtRate))}"
-    } else {
-        "${ProfitCalculator.round4(ProfitCalculator.coinsToUsd(coinsLong, cfg.coinsPerUsd))} ${selectedOption.currency}"
-    }
-    val isValidAcc = AppConstants.isValidWithdrawAddress(selectedOption.currency, selectedOption.network, accountInput)
-    val hasSaved = getSavedAccount(selectedOption.id).isNotBlank()
     val maxPerDay = cfg.maxWithdrawPerDay.coerceIn(1L, 20L)
     val usedToday = state.user?.withdrawsUsedToday(ServerTimeProvider.todayUtcIso()) ?: 0L
     val dailyLimitReached = usedToday >= maxPerDay
-    val canSubmit = !state.isBusy && !dailyLimitReached && isValidAcc && coinsLong >= ruleMinLeaves && coinsLong <= balance
+
+    if (selectedOption != null) {
+        // Step 2: Dedicated Withdraw Form Page for the selected method
+        WithdrawFormPage(
+            option = selectedOption,
+            state = state,
+            balance = balance,
+            ruleMinLeaves = ruleMinLeaves,
+            isFirstWithdraw = isFirstWithdraw,
+            usedToday = usedToday,
+            maxPerDay = maxPerDay,
+            dailyLimitReached = dailyLimitReached,
+            savedAccount = getSavedAccount(selectedOption.id),
+            onSubmit = { account, amount ->
+                onSubmitWithdraw(selectedOption, account, amount)
+                onBack()
+            },
+            onOpenSupport = onOpenSupport,
+            onBack = { selectedOptionId = null },
+        )
+        return
+    }
+
+    // Step 1: Withdrawal Methods List Page (NOT a grid)
+    BackHandler { onBack() }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Dedicated Withdraw Top Bar
         Surface(
             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
             shadowElevation = 3.dp,
@@ -155,22 +161,27 @@ fun WithdrawScreen(
                     )
                 }
                 Spacer(Modifier.width(4.dp))
-                Text(
-                    text = if (isBn) "উইথড্র করুন" else "Withdraw Funds",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isBn) "উইথড্র মেথড" else "Withdraw Methods",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = if (isBn) "যেকোনো একটি মেথড বেছে নিন" else "Select a method to continue",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Compact Available Balance Header
             item {
                 GlassCard(accentBorder = ElectricEmerald, elevation = 5.dp, contentPadding = PaddingValues(14.dp)) {
                     Row(
@@ -204,7 +215,7 @@ fun WithdrawScreen(
                                 text = if (isFirstWithdraw) {
                                     if (isBn) "১ম মিনিমাম: $ruleMinLeaves" else "1st Min: $ruleMinLeaves"
                                 } else {
-                                    if (isBn) "পরবর্তী মিনিমাম: $ruleMinLeaves" else "Min: $ruleMinLeaves"
+                                    if (isBn) "মিনিমাম: $ruleMinLeaves" else "Min: $ruleMinLeaves"
                                 },
                                 color = CyberCyan,
                             )
@@ -213,85 +224,373 @@ fun WithdrawScreen(
                 }
             }
 
-            // Payout Methods Grid
-            item {
-                Text(
-                    text = strings.selectMethod,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.padding(start = 2.dp),
+            items(enabledOptions, key = { it.id }) { opt ->
+                WithdrawMethodListCard(
+                    option = opt,
+                    effectiveMin = ruleMinLeaves,
+                    hasSavedAccount = getSavedAccount(opt.id).isNotBlank(),
+                    isBn = isBn,
+                    minLabel = strings.minWithdrawLabel,
+                    savedLabel = strings.savedBadge,
+                    onClick = { selectedOptionId = opt.id },
                 )
-                Spacer(Modifier.height(10.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    enabledOptions.chunked(2).forEach { rowOptions ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            }
+
+            item {
+                TextButton(
+                    onClick = onOpenSupport,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("withdraw_manual_support_btn"),
+                ) {
+                    Text(
+                        text = if (isBn) {
+                            "উইথড্র মেথড পাওয়া যাচ্ছে না? ম্যানুয়াল উইথড্রর জন্য সাপোর্টে যোগাযোগ করুন।"
+                        } else {
+                            "Withdraw method unavailable? Contact support for manual."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun WithdrawMethodListCard(
+    option: WithdrawOption,
+    effectiveMin: Long,
+    hasSavedAccount: Boolean,
+    isBn: Boolean,
+    minLabel: String,
+    savedLabel: String,
+    onClick: () -> Unit,
+) {
+    val dark = isAppDarkTheme()
+    val brand = withdrawBrandStyleFor(option)
+    val detailText = option.description.ifBlank {
+        "${option.network} • $minLabel ${AppConstants.formatCoins(effectiveMin)} ${if (isBn) "পাতা" else "leaves"}"
+    }
+
+    GlassCard(
+        cornerRadius = 18.dp,
+        elevation = 4.dp,
+        accentBorder = brand.color.copy(alpha = 0.28f),
+        onClick = onClick,
+        contentPadding = PaddingValues(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("withdraw_method_card_${option.id}"),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Left Logo (Admin-uploaded image or brand monogram fallback)
+            WithdrawMethodLogo(
+                option = option,
+                brand = brand,
+                size = 56.dp,
+            )
+
+            // Right Details beside logo
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = option.label,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = brand.color.copy(alpha = if (dark) 0.24f else 0.14f),
+                    ) {
+                        Text(
+                            text = option.currency,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (dark) Color.White else brand.color,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                    if (hasSavedAccount) {
+                        Surface(
+                            shape = CircleShape,
+                            color = ElectricEmerald.copy(alpha = 0.16f),
                         ) {
-                            rowOptions.forEach { opt ->
-                                WithdrawMethodCard(
-                                    option = opt,
-                                    effectiveMin = ruleMinLeaves,
-                                    selected = opt.id == selectedOption.id,
-                                    minLabel = strings.minWithdrawLabel,
-                                    onClick = {
-                                        selectedOptionId = opt.id
-                                        accountInput = getSavedAccount(opt.id)
-                                        coinsInput = ruleMinLeaves.toString()
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                            if (rowOptions.size == 1) Spacer(Modifier.weight(1f))
+                            Text(
+                                text = savedLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = ElectricEmerald,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = detailText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "${option.network} • $minLabel ${AppConstants.formatCoins(effectiveMin)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (option.policy.isNotBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.VerifiedUser,
+                                contentDescription = null,
+                                tint = AmberGold,
+                                modifier = Modifier.size(12.dp),
+                            )
+                            Text(
+                                text = if (isBn) "নির্দেশনা" else "Policy",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AmberGold,
+                            )
                         }
                     }
                 }
             }
 
-            // Withdraw Form Card
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = option.label,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun WithdrawFormPage(
+    option: WithdrawOption,
+    state: MainUiState,
+    balance: Long,
+    ruleMinLeaves: Long,
+    isFirstWithdraw: Boolean,
+    usedToday: Long,
+    maxPerDay: Long,
+    dailyLimitReached: Boolean,
+    savedAccount: String,
+    onSubmit: (String, Long) -> Unit,
+    onOpenSupport: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val strings = LocalStrings.current
+    val isBn = strings.isBengali
+    val cfg = state.config
+    val brand = withdrawBrandStyleFor(option)
+
+    var accountInput by remember(option.id) { mutableStateOf(savedAccount) }
+    var coinsInput by remember(option.id, ruleMinLeaves) { mutableStateOf(ruleMinLeaves.toString()) }
+
+    LaunchedEffect(option.id, savedAccount) {
+        if (savedAccount.isNotBlank() && accountInput.isBlank()) {
+            accountInput = savedAccount
+        }
+    }
+
+    BackHandler { onBack() }
+
+    val coinsLong = coinsInput.toLongOrNull() ?: 0L
+    val isBdt = option.currency.equals("BDT", ignoreCase = true)
+    val estReceive = if (isBdt) {
+        "৳${ProfitCalculator.round2(ProfitCalculator.coinsToBdt(coinsLong, cfg.coinsPerUsd, state.usdtToBdtRate))}"
+    } else {
+        "${ProfitCalculator.round4(ProfitCalculator.coinsToUsd(coinsLong, cfg.coinsPerUsd))} ${option.currency}"
+    }
+    val isValidAcc = AppConstants.isValidWithdrawAddress(option.currency, option.network, accountInput)
+    val canSubmit = !state.isBusy && !dailyLimitReached && isValidAcc && coinsLong >= ruleMinLeaves && coinsLong <= balance
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Surface(
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+            shadowElevation = 3.dp,
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.testTag("withdraw_form_back_btn"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = if (isBn) "মেথড তালিকায় ফিরে যান" else "Back to methods",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = if (isBn) "${option.label} উইথড্র" else "${option.label} Withdraw",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Selected Method Summary Card
             item {
-                val brand = withdrawBrandStyleFor(selectedOption)
-                GlassCard(elevation = 7.dp, accentBorder = brand.color) {
+                GlassCard(elevation = 6.dp, accentBorder = brand.color.copy(alpha = 0.5f)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        WithdrawMethodLogo(option = option, brand = brand, size = 56.dp)
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "${option.label} • ${option.network}",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = option.description.ifBlank {
+                                    if (isBn) {
+                                        "ব্যালেন্স: ${AppConstants.formatCoins(balance)} পাতা • মিনিমাম: $ruleMinLeaves"
+                                    } else {
+                                        "Balance: ${AppConstants.formatCoins(balance)} leaves • Min: $ruleMinLeaves"
+                                    }
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                StatusChip(
+                                    text = "${strings.withdrawLimitToday} $usedToday / $maxPerDay",
+                                    color = if (dailyLimitReached) MaterialTheme.colorScheme.error else ElectricEmerald,
+                                )
+                                StatusChip(
+                                    text = if (isFirstWithdraw) {
+                                        if (isBn) "১ম মিনিমাম: $ruleMinLeaves" else "1st Min: $ruleMinLeaves"
+                                    } else {
+                                        if (isBn) "মিনিমাম: $ruleMinLeaves" else "Min: $ruleMinLeaves"
+                                    },
+                                    color = CyberCyan,
+                                )
+                            }
+                        }
+                    }
+                    if (savedAccount.isNotBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.BookmarkAdded, contentDescription = null, tint = ElectricEmerald, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(strings.savedBadge, style = MaterialTheme.typography.labelSmall, color = ElectricEmerald)
+                        }
+                    }
+                }
+            }
+
+            // Optional Admin-configured Policy / Instructions card
+            if (option.policy.isNotBlank()) {
+                item {
+                    GlassCard(accentBorder = AmberGold.copy(alpha = 0.55f), elevation = 4.dp, contentPadding = PaddingValues(14.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.VerifiedUser,
+                                contentDescription = null,
+                                tint = AmberGold,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                text = if (isBn) "নীতিমালা ও নির্দেশনা" else "Policy & Instructions",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = option.policy,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            // Payout Form
+            item {
+                GlassCard(elevation = 7.dp, accentBorder = ElectricEmerald.copy(alpha = 0.4f)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(brand.color),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = brand.monogram,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White,
-                                )
-                            }
-                            Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = if (isBn) "পেমেন্ট তথ্য দিন" else "Payout Details",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            LeafTokenIcon(size = 16.dp)
+                            Spacer(Modifier.width(4.dp))
                             Text(
-                                text = "${selectedOption.label} • ${selectedOption.network}",
-                                style = MaterialTheme.typography.titleMedium,
+                                text = AppConstants.formatCoins(balance),
+                                style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                color = ElectricEmerald,
                             )
                         }
-                        if (hasSaved) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Filled.BookmarkAdded, contentDescription = null, tint = ElectricEmerald, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(strings.savedBadge, style = MaterialTheme.typography.labelSmall, color = ElectricEmerald)
-                            }
-                        }
                     }
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(12.dp))
                     SoftTextField(
                         value = accountInput,
                         onValueChange = { accountInput = it.take(140) },
@@ -348,10 +647,7 @@ fun WithdrawScreen(
                         Spacer(Modifier.height(10.dp))
                     }
                     Button(
-                        onClick = {
-                            onSubmitWithdraw(selectedOption, accountInput.trim(), coinsLong)
-                            onBack()
-                        },
+                        onClick = { onSubmit(accountInput.trim(), coinsLong) },
                         enabled = canSubmit,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth().height(50.dp).testTag("withdraw_submit_btn"),
@@ -366,7 +662,7 @@ fun WithdrawScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
-                            .testTag("withdraw_manual_support_btn"),
+                            .testTag("withdraw_form_support_btn"),
                     ) {
                         Text(
                             text = if (isBn) {
@@ -387,88 +683,31 @@ fun WithdrawScreen(
 }
 
 @Composable
-private fun WithdrawMethodCard(
+private fun WithdrawMethodLogo(
     option: WithdrawOption,
-    effectiveMin: Long,
-    selected: Boolean,
-    minLabel: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
+    brand: WithdrawBrandStyle,
+    size: androidx.compose.ui.unit.Dp,
 ) {
-    val dark = isAppDarkTheme()
-    val brand = withdrawBrandStyleFor(option)
-    val shape = RoundedCornerShape(18.dp)
-    val bgColor = if (selected) {
-        if (dark) Color(0xFF22392B) else Color(0xFFDDF8E9)
-    } else {
-        MaterialTheme.colorScheme.surface
-    }
-    val shadowColor = if (selected) {
-        brand.color.copy(alpha = if (dark) 0.45f else 0.28f)
-    } else if (dark) {
-        Color.Black.copy(alpha = 0.50f)
-    } else {
-        Color(0x12103D2B)
-    }
-
     Box(
-        modifier = modifier
-            .shadow(
-                elevation = if (selected) 9.dp else 4.dp,
-                shape = shape,
-                ambientColor = shadowColor,
-                spotColor = shadowColor,
-            )
-            .clip(shape)
-            .background(bgColor)
-            .clickable(onClick = onClick)
-            .padding(12.dp)
-            .testTag("withdraw_method_card_${option.id}"),
+        modifier = Modifier
+            .size(size)
+            .clip(RoundedCornerShape(14.dp))
+            .background(brand.color.copy(alpha = if (option.logoUrl.startsWith("http")) 0.10f else 1f)),
+        contentAlignment = Alignment.Center,
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(brand.color),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = brand.monogram,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                    )
-                }
-                if (selected) {
-                    Icon(
-                        imageVector = Icons.Filled.CheckCircle,
-                        contentDescription = option.label,
-                        tint = brand.color,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-            }
-            Spacer(Modifier.height(10.dp))
+        if (option.logoUrl.startsWith("http")) {
+            AsyncImage(
+                model = option.logoUrl,
+                contentDescription = option.label,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
             Text(
-                text = option.label,
+                text = brand.monogram,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = "${option.network} • $minLabel $effectiveMin",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                color = Color.White,
             )
         }
     }

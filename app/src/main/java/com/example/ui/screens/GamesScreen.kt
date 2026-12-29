@@ -172,132 +172,10 @@ fun GamesScreen(
         BackHandler { activeGame = null }
     }
 
-    var selectedEarnKey by remember { mutableStateOf<String?>(null) }
-
     val lastCheckInMs = user?.lastCheckInAt?.toDate()?.time
     val checkedInToday = lastCheckInMs != null && ServerTimeProvider.sameUtcDay(lastCheckInMs, ServerTimeProvider.nowUtcMs())
     val checkInUserCoins = cfg.dailyCheckInCoins.coerceAtLeast(1L)
-
-    val earnItems = remember(cfg, checkedInToday, state.nextCheckInRemainingSec, checkInUserCoins, strings.isBengali) {
-        val isBn = strings.isBengali
-        buildList {
-            add(
-                EarnListItem(
-                    key = "checkin",
-                    title = strings.dailyCheckIn,
-                    subtitle = if (checkedInToday) {
-                        "${strings.checkInNextIn} ${AppConstants.formatCountdown(state.nextCheckInRemainingSec)}"
-                    } else {
-                        strings.checkInReady
-                    },
-                    description = if (isBn) {
-                        "প্রতিদিন লগইন করে বোনাস পাতা সংগ্রহ করুন। প্রতিদিন UTC সময় অনুযায়ী রিসেট হয়।"
-                    } else {
-                        "Claim your daily bonus Leaves every day. Resets daily at 00:00 UTC."
-                    },
-                    badge = "+$checkInUserCoins ${strings.coinsLabel}",
-                    actionLabel = if (checkedInToday) strings.checkInDone else strings.checkInClaimBtn,
-                    actionEnabled = !checkedInToday && !state.isBusy,
-                    logoUrl = cfg.earnCheckInLogoUrl,
-                    policy = cfg.earnCheckInPolicy,
-                    accent = ElectricEmerald,
-                    icon = if (checkedInToday) Icons.Filled.CheckCircle else Icons.Filled.VerifiedUser,
-                    testTag = "earn_card_checkin",
-                )
-            )
-            if (cfg.socialEnabled) {
-                add(
-                    EarnListItem(
-                        key = "social",
-                        title = if (isBn) "সোশ্যাল (Instagram)" else "Social (Instagram)",
-                        subtitle = if (isBn) "লাইক ও ফলো আলাদা পেজে" else "Separate Like & Follow task pages",
-                        description = if (isBn) {
-                            "Instagram-এ লাইক ও ফলো টাস্ক সম্পন্ন করে দ্রুত পাতা আয় করুন। প্রতিটি টাস্কের আলাদা স্পট ও রিওয়ার্ড দেখুন।"
-                        } else {
-                            "Complete Instagram Like and Follow tasks to earn Leaves with live spot availability."
-                        },
-                        badge = if (isBn) "শুধু Instagram" else "Instagram Only",
-                        actionLabel = if (isBn) "সোশ্যাল টাস্ক খুলুন" else "Open Social Tasks",
-                        actionEnabled = true,
-                        logoUrl = cfg.earnSocialLogoUrl,
-                        policy = cfg.earnSocialPolicy,
-                        accent = Color(0xFFD63E88),
-                        icon = Icons.Filled.Favorite,
-                        testTag = "earn_card_social",
-                    )
-                )
-            }
-            if (cfg.offerwallEnabled) {
-                add(
-                    EarnListItem(
-                        key = "offerwall",
-                        title = if (isBn) "অফারওয়াল (Offers)" else "Offerwall (Offers)",
-                        subtitle = if (isBn) "অফার, সার্ভে ও শর্টলিংক" else "Offers, surveys & shortlinks",
-                        description = if (isBn) {
-                            "কোনো অতিরিক্ত লগইন ছাড়াই অফার, সার্ভে ও শর্টলিংক সম্পন্ন করে স্বয়ংক্রিয়ভাবে পাতা অর্জন করুন।"
-                        } else {
-                            "Complete offers, surveys, and links with automatic Leave credit — no extra login needed."
-                        },
-                        badge = if (isBn) "অটো ক্রেডিট" else "Auto Credit",
-                        actionLabel = if (isBn) "অফারওয়াল খুলুন" else "Open Offerwall",
-                        actionEnabled = true,
-                        logoUrl = cfg.earnOfferwallLogoUrl,
-                        policy = cfg.earnOfferwallPolicy,
-                        accent = CyberCyan,
-                        icon = Icons.Filled.Public,
-                        testTag = "earn_card_offerwall",
-                    )
-                )
-            }
-            add(
-                EarnListItem(
-                    key = "marketplace",
-                    title = if (isBn) "টাস্ক (Tasks)" else "Tasks Marketplace",
-                    subtitle = if (isBn) "রেফারেল, ফলো, লাইক ও ভিউ টাস্ক" else "Referral, follow, like & view tasks",
-                    description = if (isBn) {
-                        "অ্যাডভার্টাইজারদের দেওয়া বিভিন্ন টাস্ক সম্পন্ন করে ও প্রমাণ জমা দিয়ে পাতা আয় করুন।"
-                    } else {
-                        "Complete advertiser-posted tasks including referrals, follows, likes, and views to earn Leaves."
-                    },
-                    badge = if (isBn) "মার্কেটপ্লেস" else "Marketplace",
-                    actionLabel = if (isBn) "টাস্ক ব্রাউজ করুন" else "Browse Tasks",
-                    actionEnabled = true,
-                    logoUrl = cfg.earnTasksLogoUrl,
-                    policy = cfg.earnTasksPolicy,
-                    accent = ElectricEmerald,
-                    icon = Icons.Filled.AutoAwesome,
-                    testTag = "earn_card_refer_marketplace",
-                )
-            )
-            add(
-                EarnListItem(
-                    key = "watch_ads",
-                    title = if (isBn) "অ্যাড দেখে আয়" else "Watch & Earn",
-                    subtitle = if (isBn) "ভিডিও অ্যাড সম্পূর্ণ দেখে আয়" else "Watch full video ads to earn",
-                    description = if (isBn) {
-                        "ছোট ভিডিও অ্যাড সম্পূর্ণ দেখুন এবং তাৎক্ষণিকভাবে পাতা অর্জন করুন। অ্যাড অসম্পূর্ণ রাখলে রিওয়ার্ড যোগ হবে না।"
-                    } else {
-                        "Watch short rewarded video ads to completion to earn Leaves instantly."
-                    },
-                    badge = if (isBn) "ভিডিও রিওয়ার্ড" else "Video Ads",
-                    actionLabel = if (isBn) "ভিডিও দেখুন" else "Start Watching",
-                    actionEnabled = true,
-                    logoUrl = cfg.earnWatchAdsLogoUrl,
-                    policy = cfg.earnWatchAdsPolicy,
-                    accent = AmberGold,
-                    icon = Icons.Filled.CardGiftcard,
-                    testTag = "earn_card_watch_ads",
-                )
-            )
-        }
-    }
-
-    val activeEarnItem = remember(selectedEarnKey, earnItems) {
-        selectedEarnKey?.let { key -> earnItems.firstOrNull { it.key == key } }
-    }
-    if (activeEarnItem != null) {
-        BackHandler { selectedEarnKey = null }
-    }
+    val isBn = strings.isBengali
 
     Column(
         modifier = Modifier
@@ -306,45 +184,94 @@ fun GamesScreen(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (currentGame == null && activeEarnItem != null) {
-            EarnItemDetailView(
-                item = activeEarnItem,
-                isBn = strings.isBengali,
-                onBack = { selectedEarnKey = null },
-                onAction = {
-                    when (activeEarnItem.key) {
-                        "checkin" -> {
-                            onClaimCheckIn()
-                        }
-                        "social" -> {
-                            selectedEarnKey = null
-                            onOpenSocialLikes()
-                        }
-                        "offerwall" -> {
-                            selectedEarnKey = null
-                            onOpenOfferwall()
-                        }
-                        "marketplace" -> {
-                            selectedEarnKey = null
-                            onOpenReferMarketplace()
-                        }
-                        "watch_ads" -> {
-                            selectedEarnKey = null
-                            onOpenWatchAds()
-                        }
-                    }
-                },
+        if (currentGame == null) {
+            SectionHeader(
+                title = strings.gamesTitle,
+                subtitle = if (isBn) "যেকোনো কার্ডে ট্যাপ করে সরাসরি আয় শুরু করুন" else "Tap any card to open directly and earn",
             )
-        } else if (currentGame == null) {
-            SectionHeader(title = strings.gamesTitle, subtitle = if (strings.isBengali) "যেকোনো টাস্ক বেছে নিয়ে বিস্তারিত দেখুন" else "Tap any item to view details & policy")
 
-            earnItems.forEach { item ->
-                EarnListCard(
-                    item = item,
-                    isBn = strings.isBengali,
-                    onClick = { selectedEarnKey = item.key },
+            EarnSectionGraphicCard(
+                title = strings.dailyCheckIn,
+                description = if (checkedInToday) {
+                    "${strings.checkInNextIn} ${AppConstants.formatCountdown(state.nextCheckInRemainingSec)}"
+                } else {
+                    strings.checkInReady
+                },
+                badgeText = "+$checkInUserCoins ${strings.coinsLabel}",
+                actionText = if (checkedInToday) strings.checkInDone else strings.checkInClaimBtn,
+                icon = if (checkedInToday) Icons.Filled.CheckCircle else Icons.Filled.VerifiedUser,
+                drawableRes = R.drawable.img_earn_checkin_bg,
+                baseColor = Color(0xFF10543C),
+                scrimColors = listOf(Color(0xD60C3D2B), Color(0x9E126347), Color(0x66126347)),
+                accentColor = Color(0xFF103D2B),
+                accentPillBg = Color(0xFF8CE0B2),
+                onClick = { if (!checkedInToday && !state.isBusy) onClaimCheckIn() },
+                testTag = "earn_card_checkin",
+            )
+
+            if (cfg.socialEnabled) {
+                EarnSectionGraphicCard(
+                    title = if (isBn) "সোশ্যাল (Instagram)" else "Social (Instagram)",
+                    description = if (isBn) "লাইক ও ফলো করে দ্রুত পাতা আয় করুন" else "Instagram Like & Follow tasks",
+                    badgeText = if (isBn) "শুধু Instagram" else "Instagram Only",
+                    actionText = if (isBn) "খুলুন" else "Open",
+                    icon = Icons.Filled.Favorite,
+                    drawableRes = R.drawable.img_earn_social_bg,
+                    baseColor = Color(0xFF7B2158),
+                    scrimColors = listOf(Color(0xDA5E1642), Color(0xA6912867), Color(0x66B83A84)),
+                    accentColor = Color(0xFF5E1642),
+                    accentPillBg = Color(0xFFFFD6EC),
+                    onClick = onOpenSocialLikes,
+                    testTag = "earn_card_social",
                 )
             }
+
+            if (cfg.offerwallEnabled) {
+                EarnSectionGraphicCard(
+                    title = if (isBn) "অফারওয়াল (Offers)" else "Offerwall (Offers)",
+                    description = if (isBn) "অফার, সার্ভে ও শর্টলিংক সম্পন্ন করুন" else "Offers, surveys & shortlinks",
+                    badgeText = if (isBn) "অটো ক্রেডিট" else "Auto Credit",
+                    actionText = if (isBn) "খুলুন" else "Open",
+                    icon = Icons.Filled.Public,
+                    drawableRes = R.drawable.img_earn_offerwall_bg,
+                    baseColor = Color(0xFF144E63),
+                    scrimColors = listOf(Color(0xDC0E3A4A), Color(0xA6195E78), Color(0x66195E78)),
+                    accentColor = Color(0xFF0E3A4A),
+                    accentPillBg = Color(0xFFC2EEFF),
+                    onClick = onOpenOfferwall,
+                    testTag = "earn_card_offerwall",
+                )
+            }
+
+            EarnSectionGraphicCard(
+                title = if (isBn) "টাস্ক (Tasks)" else "Tasks Marketplace",
+                description = if (isBn) "রেফারেল, ফলো, লাইক ও ভিউ টাস্ক" else "Referral, follow, like & view tasks",
+                badgeText = if (isBn) "মার্কেটপ্লেস" else "Marketplace",
+                actionText = if (isBn) "ব্রাউজ করুন" else "Browse",
+                icon = Icons.Filled.AutoAwesome,
+                drawableRes = R.drawable.img_hero_rewards_1798130671086,
+                baseColor = Color(0xFF103D2B),
+                scrimColors = listOf(Color(0xE0103D2B), Color(0xB0176B45), Color(0x7032A875)),
+                accentColor = Color(0xFF103D2B),
+                accentPillBg = Color(0xFFDDF8E9),
+                onClick = onOpenReferMarketplace,
+                testTag = "earn_card_refer_marketplace",
+            )
+
+            EarnSectionGraphicCard(
+                title = if (isBn) "অ্যাড দেখে আয়" else "Watch & Earn",
+                description = if (isBn) "ভিডিও অ্যাড সম্পূর্ণ দেখে আয় করুন" else "Watch full video ads to earn",
+                badgeText = if (isBn) "ভিডিও রিওয়ার্ড" else "Video Ads",
+                actionText = if (isBn) "দেখুন" else "Watch",
+                icon = Icons.Filled.CardGiftcard,
+                drawableRes = R.drawable.img_earn_checkin_bg,
+                baseColor = Color(0xFF6B4C13),
+                scrimColors = listOf(Color(0xDE4F370C), Color(0xA68A6218), Color(0x66B07E20)),
+                accentColor = Color(0xFF4F370C),
+                accentPillBg = Color(0xFFFFEDC2),
+                onClick = onOpenWatchAds,
+                testTag = "earn_card_watch_ads",
+            )
         } else {
             val (gameTitle, gameArtwork, used, limit, gameCd) = when (currentGame) {
                 TaskType.CAPTCHA -> GameMeta(strings.gameCaptcha, R.drawable.game_captcha_bg_1798142516586, captchaUsed, cfg.captchaDailyLimit, captchaCd)

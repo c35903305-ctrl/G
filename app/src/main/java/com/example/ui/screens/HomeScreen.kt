@@ -181,62 +181,54 @@ fun HomeScreen(
         tasksLoading = false
     }
 
-    LazyColumn(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(bgColor),
-        contentPadding = PaddingValues(bottom = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .background(
+                Brush.verticalGradient(
+                    colors = if (isDark) {
+                        listOf(Color(0xFF0C1912), Color(0xFF103D2B), Color(0xFF176B45))
+                    } else {
+                        listOf(Color(0xFF103D2B), Color(0xFF176B45), Color(0xFF32A875))
+                    },
+                )
+            ),
     ) {
-        // FULLSCREEN EDGE-TO-EDGE HERO DASHBOARD (extends behind status bar cutout) WITH TIGHT 8% BOTTOM BLEND
-        item(key = "home_dashboard_hero") {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0.0f to Color(0xFF103D2B),
-                                0.45f to Color(0xFF176B45),
-                                0.90f to Color(0xFF32A875),
-                                0.96f to if (isDark) Color(0xFF17271D) else Color(0xFFDDF8E9),
-                                1.0f to bgColor,
-                            ),
-                        )
-                    ),
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_hero_rewards_1798130671086),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    alignment = Alignment.BottomCenter,
-                    alpha = if (isDark) 0.30f else 0.36f,
-                    modifier = Modifier
-                        .matchParentSize()
-                        .padding(top = 28.dp, bottom = 6.dp),
-                )
-                // Ultra-tight bottom blend (~8% range, 80% shorter than before)
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colorStops = arrayOf(
-                                    0.0f to Color(0x4A103D2B),
-                                    0.86f to Color(0x18103D2B),
-                                    0.92f to bgColor.copy(alpha = 0.0f),
-                                    0.965f to bgColor.copy(alpha = 0.65f),
-                                    1.0f to bgColor,
-                                ),
-                            )
-                        ),
-                )
+        Image(
+            painter = painterResource(id = R.drawable.img_hero_rewards_1798130671086),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            alignment = Alignment.Center,
+            alpha = if (isDark) 0.24f else 0.30f,
+            modifier = Modifier.fillMaxSize(),
+        )
+        // Subtle uniform scrim across the entire screen for crisp foreground contrast (no bottom blend/cutoff)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = if (isDark) {
+                            listOf(Color(0x660C1912), Color(0x440C1912), Color(0x660C1912))
+                        } else {
+                            listOf(Color(0x4D103D2B), Color(0x28103D2B), Color(0x40103D2B))
+                        },
+                    )
+                ),
+        )
 
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            // FULLSCREEN EDGE-TO-EDGE HERO HEADER (no bottom blend, matches entire page)
+            item(key = "home_dashboard_hero") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
-                        .padding(top = 8.dp, bottom = 26.dp),
+                        .padding(top = 8.dp, bottom = 6.dp),
                 ) {
                     // Top App Header embedded cleanly on top of the fullscreen hero
                     Row(
@@ -556,7 +548,6 @@ fun HomeScreen(
                     }
                 }
             }
-        }
 
         // Clock Tamper Warning Banner
         if (state.clockTampered) {
@@ -596,16 +587,17 @@ fun HomeScreen(
                                 text = if (isBn) "ফিচার্ড অফার" else "Featured Offers",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onBackground,
+                                color = Color.White,
                             )
                             Text(
                                 text = if (isBn) "অফারওয়াল থেকে নির্বাচিত অফার" else "Offers from Offerwall",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = Color(0xFFD5F2E5),
                             )
                         }
                         TextButton(
                             onClick = onOpenOfferwall,
+                            colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFF8CE0B2)),
                             modifier = Modifier.height(48.dp).testTag("home_offerwall_see_all_btn"),
                         ) {
                             Text(if (isBn) "সব দেখুন" else "See all", fontWeight = FontWeight.Bold)
@@ -622,11 +614,11 @@ fun HomeScreen(
                                 contentAlignment = Alignment.CenterStart,
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = CyberCyan)
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color(0xFF8CE0B2))
                                     Text(
                                         text = if (isBn) "অফার লোড হচ্ছে..." else "Loading offers...",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = Color(0xFFD5F2E5),
                                     )
                                 }
                             }
@@ -723,16 +715,17 @@ fun HomeScreen(
                             text = if (isBn) "ফিচার্ড টাস্ক" else "Featured Tasks",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onBackground,
+                            color = Color.White,
                         )
                         Text(
                             text = if (isBn) "মার্কেটপ্লেস থেকে চালু থাকা টাস্ক" else "Active tasks from Marketplace",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = Color(0xFFD5F2E5),
                         )
                     }
                     TextButton(
                         onClick = onOpenMarketplace,
+                        colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFF8CE0B2)),
                         modifier = Modifier.height(48.dp).testTag("home_marketplace_see_all_btn"),
                     ) {
                         Text(if (isBn) "সব দেখুন" else "See all", fontWeight = FontWeight.Bold)
@@ -749,11 +742,11 @@ fun HomeScreen(
                             contentAlignment = Alignment.CenterStart,
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = ElectricEmerald)
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color(0xFF8CE0B2))
                                 Text(
                                     text = if (isBn) "টাস্ক লোড হচ্ছে..." else "Loading tasks...",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = Color(0xFFD5F2E5),
                                 )
                             }
                         }
@@ -828,6 +821,7 @@ fun HomeScreen(
                 }
             }
         }
+    }
     }
 }
 

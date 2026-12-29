@@ -189,7 +189,7 @@ fun AdminSettingsTab(
 
         item {
             GlassCard(elevation = 7.dp) {
-                SectionHeader(title = "Withdraw Leaves & Networks", subtitle = "Control first/repeat minimums, daily limit & payout options")
+                SectionHeader(title = "Withdraw Leaves & Networks", subtitle = "First/repeat mins & daily limit • Manage logos, details & policies in More → Withdraw Methods")
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SoftTextField(

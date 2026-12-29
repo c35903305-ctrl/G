@@ -337,7 +337,7 @@ fun AdminPanelScreen(
                                 7 -> AdminRoute.BROADCAST
                                 8 -> AdminRoute.SETTINGS
                                 9 -> AdminRoute.ROADMAP
-                                10 -> AdminRoute.EARN_ITEMS
+                                10 -> AdminRoute.WITHDRAW_METHODS
                                 else -> AdminRoute.DASHBOARD
                             }
                         },
@@ -414,7 +414,7 @@ fun AdminPanelScreen(
                         onSave = vm::saveRoadmapItem,
                         onDelete = vm::deleteRoadmapItem,
                     )
-                    AdminRoute.EARN_ITEMS -> AdminEarnItemsScreen(
+                    AdminRoute.WITHDRAW_METHODS -> AdminWithdrawMethodsScreen(
                         config = state.config,
                         isBusy = state.isBusy,
                         onSaveConfig = vm::saveConfig,

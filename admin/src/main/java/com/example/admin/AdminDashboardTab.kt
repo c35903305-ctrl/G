@@ -306,13 +306,13 @@ fun AdminDashboardTab(
                         onClick = { onOpenTab(9) },
                     )
                     DashboardKpiCard(
-                        title = "Earn Items",
+                        title = "Withdraw Methods",
                         value = "Logos",
-                        subtitle = "Logo & policy editor",
+                        subtitle = "Logos, details & policy",
                         icon = Icons.Filled.AccountBalanceWallet,
                         accent = ElectricEmerald,
                         modifier = Modifier.weight(1f),
-                        testTag = "kpi_earn_items_card",
+                        testTag = "kpi_withdraw_methods_card",
                         onClick = { onOpenTab(10) },
                     )
                 }

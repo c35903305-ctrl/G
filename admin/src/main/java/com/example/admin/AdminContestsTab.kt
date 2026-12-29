@@ -768,26 +768,45 @@ private fun ContestDateRangeInputs(
     onEndChange: (String) -> Unit,
     tagPrefix: String,
 ) {
+    val startMs = remember(startDate) { parseUtcDateMs(startDate, endOfDay = false, fallback = -1L) }
+    val endMs = remember(endDate) { parseUtcDateMs(endDate, endOfDay = true, fallback = -1L) }
+    val nowMs = System.currentTimeMillis()
+    val statusPreview = when {
+        startMs == -1L || endMs == -1L -> "Invalid date format" to RoseError
+        startMs <= 0L && endMs <= 0L -> "Starts Soon (no dates set)" to CyberCyan
+        endMs > 0L && nowMs >= endMs -> "Ended" to RoseError
+        startMs > 0L && nowMs < startMs -> "Upcoming" to AmberGold
+        else -> "Live Now" to ElectricEmerald
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-            text = "Schedule (YYYY-MM-DD, UTC) — Snapshot date is final",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Schedule UTC (leave blank = Starts Soon)",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            StatusChip(text = statusPreview.first, color = statusPreview.second)
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SoftTextField(
                 value = startDate,
-                onValueChange = { raw -> onStartChange(raw.filter { it.isDigit() || it == '-' }.take(10)) },
-                label = "Start Date",
-                placeholder = "2026-01-01",
+                onValueChange = { raw -> onStartChange(raw.filter { it.isDigit() || it == '-' || it == ':' || it == ' ' }.take(16)) },
+                label = "Start (YYYY-MM-DD HH:mm)",
+                placeholder = "2026-01-01 00:00",
                 modifier = Modifier.weight(1f),
                 testTag = "${tagPrefix}_start_date",
             )
             SoftTextField(
                 value = endDate,
-                onValueChange = { raw -> onEndChange(raw.filter { it.isDigit() || it == '-' }.take(10)) },
-                label = "Final Snapshot / End",
-                placeholder = "2026-01-31",
+                onValueChange = { raw -> onEndChange(raw.filter { it.isDigit() || it == '-' || it == ':' || it == ' ' }.take(16)) },
+                label = "End (YYYY-MM-DD HH:mm)",
+                placeholder = "2026-01-31 23:59",
                 modifier = Modifier.weight(1f),
                 testTag = "${tagPrefix}_end_date",
             )
@@ -797,7 +816,7 @@ private fun ContestDateRangeInputs(
 
 private fun formatUtcDate(ms: Long): String {
     if (ms <= 0L) return ""
-    val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+    val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).apply {
         timeZone = TimeZone.getTimeZone("UTC")
     }
     return fmt.format(Date(ms))
@@ -806,13 +825,25 @@ private fun formatUtcDate(ms: Long): String {
 private fun parseUtcDateMs(raw: String, endOfDay: Boolean, fallback: Long): Long {
     val trimmed = raw.trim()
     if (trimmed.isEmpty()) return 0L
-    if (!Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(trimmed)) return fallback
-    return runCatching {
-        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
-            isLenient = false
-            timeZone = TimeZone.getTimeZone("UTC")
-        }
-        val base = fmt.parse(trimmed)?.time ?: return fallback
-        if (endOfDay) base + 86_399_999L else base
-    }.getOrDefault(fallback)
+    val dateTimePattern = Regex("^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}$")
+    val dateOnlyPattern = Regex("^\\d{4}-\\d{2}-\\d{2}$")
+    return when {
+        dateTimePattern.matches(trimmed) -> runCatching {
+            val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).apply {
+                isLenient = false
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
+            fmt.parse(trimmed)?.time ?: return fallback
+        }.getOrDefault(fallback)
+        dateOnlyPattern.matches(trimmed) -> runCatching {
+            val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                isLenient = false
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
+            val base = fmt.parse(trimmed)?.time ?: return fallback
+            if (endOfDay) base + 86_399_999L else base
+        }.getOrDefault(fallback)
+        else -> fallback
+    }
 }
+

@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Newspaper
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -54,7 +55,7 @@ internal enum class AdminRoute(val label: String) {
     CONTESTS("Contests"),
     NEWS("News & Updates"),
     ROADMAP("Roadmap"),
-    EARN_ITEMS("Earn Items"),
+    WITHDRAW_METHODS("Withdraw Methods"),
     BROADCAST("Broadcast Push"),
     SETTINGS("System Settings"),
 }
@@ -147,13 +148,13 @@ internal fun AdminMoreScreen(
         }
         item {
             AdminMenuTile(
-                icon = Icons.Filled.Campaign,
+                icon = Icons.Filled.AccountBalanceWallet,
                 accent = ElectricEmerald,
-                title = "Earn Items (Logos & Policy)",
-                subtitle = "Upload logos & edit per-item policy text",
+                title = "Withdraw Methods (Logos & Details)",
+                subtitle = "Upload logos, edit details, policy & toggle methods",
                 badgeText = null,
-                testTag = "admin_menu_earn_items",
-                onClick = { onNavigate(AdminRoute.EARN_ITEMS) },
+                testTag = "admin_menu_withdraw_methods",
+                onClick = { onNavigate(AdminRoute.WITHDRAW_METHODS) },
             )
         }
         item {
