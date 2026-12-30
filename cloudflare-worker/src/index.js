@@ -1043,39 +1043,72 @@ function defaultAdvWallet(uid) {
   };
 }
 
+const HARD_MIN_DEPOSIT_USD = 0.10;
+
 const CRYPTAPI_NETWORKS = {
   BEP20: {
     network: "BEP20",
     ticker: "bep20/usdt",
     provider: "CRYPTAPI_BEP20",
+    symbol: "USDT",
     label: "USDT (BEP20)",
     chainName: "BNB Smart Chain",
     envKey: "CRYPTAPI_WALLET_BEP20",
     appFlag: "depositCryptApiBep20Enabled",
+    minFlag: "depositMinBep20Usd",
+    isStablecoin: true,
+    decimals: 4,
     fallbackMin: 1.0,
     fallbackFeeUsd: 0.05,
+    fallbackPriceUsd: 1.0,
   },
   POLYGON: {
     network: "POLYGON",
     ticker: "polygon/usdt",
     provider: "CRYPTAPI_POLYGON",
+    symbol: "USDT",
     label: "USDT (Polygon)",
     chainName: "Polygon PoS",
     envKey: "CRYPTAPI_WALLET_POLYGON",
     appFlag: "depositCryptApiPolygonEnabled",
+    minFlag: "depositMinPolygonUsd",
+    isStablecoin: true,
+    decimals: 4,
     fallbackMin: 0.5,
     fallbackFeeUsd: 0.03,
+    fallbackPriceUsd: 1.0,
   },
   ERC20: {
     network: "ERC20",
     ticker: "erc20/usdt",
     provider: "CRYPTAPI_ERC20",
+    symbol: "USDT",
     label: "USDT (ERC20)",
     chainName: "Ethereum Mainnet",
     envKey: "CRYPTAPI_WALLET_ERC20",
     appFlag: "depositCryptApiErc20Enabled",
+    minFlag: "depositMinErc20Usd",
+    isStablecoin: true,
+    decimals: 4,
     fallbackMin: 2.0,
     fallbackFeeUsd: 1.25,
+    fallbackPriceUsd: 1.0,
+  },
+  LTC: {
+    network: "LTC",
+    ticker: "ltc",
+    provider: "CRYPTAPI_LTC",
+    symbol: "LTC",
+    label: "Litecoin (LTC)",
+    chainName: "Litecoin Network",
+    envKey: "CRYPTAPI_WALLET_LTC",
+    appFlag: "depositCryptApiLtcEnabled",
+    minFlag: "depositMinLtcUsd",
+    isStablecoin: false,
+    decimals: 8,
+    fallbackMin: 0.002,
+    fallbackFeeUsd: 0.02,
+    fallbackPriceUsd: 80.0,
   },
 };
 
@@ -1083,11 +1116,24 @@ const CRYPTAPI_SERVICE_FEE_PERCENT = 1.0;
 const CRYPTAPI_PUBKEY_CACHE = { key: null, pem: "", fetchedAtMs: 0 };
 const CRYPTAPI_INFO_CACHE = new Map();
 
+function ceilUsd2(val) {
+  const n = Number(val || 0);
+  if (!Number.isFinite(n) || n <= 0) return HARD_MIN_DEPOSIT_USD;
+  return Math.ceil(n * 100 - 1e-9) / 100;
+}
+
+function effectiveAdminMinUsd(appCfg, minFlag, fallbackUsd = HARD_MIN_DEPOSIT_USD) {
+  const raw = Number(appCfg?.[minFlag]);
+  const base = Number.isFinite(raw) && raw > 0 ? raw : fallbackUsd;
+  return Math.max(HARD_MIN_DEPOSIT_USD, Math.min(5000, Math.round(base * 100) / 100));
+}
+
 function normalizeCryptApiNetwork(raw) {
   const k = String(raw || "").trim().toUpperCase();
   if (k === "BEP20" || k === "BSC" || k === "BEP20/USDT" || k === "CRYPTAPI_BEP20") return CRYPTAPI_NETWORKS.BEP20;
   if (k === "POLYGON" || k === "MATIC" || k === "POL" || k === "POLYGON/USDT" || k === "CRYPTAPI_POLYGON") return CRYPTAPI_NETWORKS.POLYGON;
   if (k === "ERC20" || k === "ETH" || k === "ETHEREUM" || k === "ERC20/USDT" || k === "CRYPTAPI_ERC20") return CRYPTAPI_NETWORKS.ERC20;
+  if (k === "LTC" || k === "LITECOIN" || k === "CRYPTAPI_LTC") return CRYPTAPI_NETWORKS.LTC;
   return null;
 }
 
@@ -1100,10 +1146,6 @@ function isCryptApiNetworkEnabled(appCfg, net) {
 }
 
 function mpGatewayStatus(env, appCfg = {}) {
-  const epsConfigured = Boolean(
-    String(env.EPS_STORE_ID || "").trim() &&
-    String(env.EPS_PASSWORD || env.EPS_SECRET_KEY || "").trim()
-  );
   const binanceConfigured = Boolean(
     String(env.BINANCE_PAY_API_KEY || "").trim() &&
     String(env.BINANCE_PAY_SECRET_KEY || "").trim()
@@ -1111,30 +1153,39 @@ function mpGatewayStatus(env, appCfg = {}) {
   const cryptApiBep20Configured = Boolean(cryptApiWalletFor(env, CRYPTAPI_NETWORKS.BEP20));
   const cryptApiPolygonConfigured = Boolean(cryptApiWalletFor(env, CRYPTAPI_NETWORKS.POLYGON));
   const cryptApiErc20Configured = Boolean(cryptApiWalletFor(env, CRYPTAPI_NETWORKS.ERC20));
+  const cryptApiLtcConfigured = Boolean(cryptApiWalletFor(env, CRYPTAPI_NETWORKS.LTC));
   const cryptApiBep20Enabled = isCryptApiNetworkEnabled(appCfg, CRYPTAPI_NETWORKS.BEP20);
   const cryptApiPolygonEnabled = isCryptApiNetworkEnabled(appCfg, CRYPTAPI_NETWORKS.POLYGON);
   const cryptApiErc20Enabled = isCryptApiNetworkEnabled(appCfg, CRYPTAPI_NETWORKS.ERC20);
+  const cryptApiLtcEnabled = isCryptApiNetworkEnabled(appCfg, CRYPTAPI_NETWORKS.LTC);
   const imgbbConfigured = Boolean(String(env.IMGBB_API_KEY || "").trim());
   const binancePayId = String(env.BINANCE_PAY_ID || "886757149").trim();
   const coinsPerUsd = Math.max(10, Math.min(100000, Number(appCfg.coinsPerUsd ?? 1000) || 1000));
   const usdToBdtRate = Math.max(10, Math.min(500, Number(appCfg.usdToBdtRate ?? 120) || 120));
   return {
-    epsConfigured,
+    epsConfigured: false,
+    epsEnabled: false,
     binanceConfigured,
-    epsEnabled: appCfg.depositEpsEnabled !== false,
     binanceEnabled: appCfg.depositBinanceEnabled !== false,
     cryptApiBep20Configured,
     cryptApiPolygonConfigured,
     cryptApiErc20Configured,
+    cryptApiLtcConfigured,
     cryptApiBep20Enabled,
     cryptApiPolygonEnabled,
     cryptApiErc20Enabled,
-    cryptApiEnabled: cryptApiBep20Enabled || cryptApiPolygonEnabled || cryptApiErc20Enabled,
-    cryptApiConfigured: cryptApiBep20Configured || cryptApiPolygonConfigured || cryptApiErc20Configured,
+    cryptApiLtcEnabled,
+    cryptApiEnabled: cryptApiBep20Enabled || cryptApiPolygonEnabled || cryptApiErc20Enabled || cryptApiLtcEnabled,
+    cryptApiConfigured: cryptApiBep20Configured || cryptApiPolygonConfigured || cryptApiErc20Configured || cryptApiLtcConfigured,
+    depositMinBep20Usd: effectiveAdminMinUsd(appCfg, "depositMinBep20Usd", 1.0),
+    depositMinPolygonUsd: effectiveAdminMinUsd(appCfg, "depositMinPolygonUsd", 0.5),
+    depositMinErc20Usd: effectiveAdminMinUsd(appCfg, "depositMinErc20Usd", 2.0),
+    depositMinLtcUsd: effectiveAdminMinUsd(appCfg, "depositMinLtcUsd", 0.25),
+    depositMinBinanceUsd: effectiveAdminMinUsd(appCfg, "depositMinBinanceUsd", 0.10),
     binanceMode: "PERSONAL_ID",
     binancePayId,
     imgbbConfigured,
-    minDepositUsd: MP_MIN_DEPOSIT_USD,
+    minDepositUsd: HARD_MIN_DEPOSIT_USD,
     minBudgetUsd: MP_MIN_BUDGET_USD,
     minRewardUsd: MP_MIN_REWARD_USD,
     commissionPercent: Math.round(MP_COMMISSION_RATE * 100),
@@ -1214,18 +1265,44 @@ async function verifyCryptApiRsaSignature(payloadStr, sigBase64) {
 async function fetchCryptApiInfo(net) {
   const now = Date.now();
   const cached = CRYPTAPI_INFO_CACHE.get(net.ticker);
-  if (cached && now - cached.fetchedAtMs < 5 * 60_000) return cached.data;
+  if (cached && now - cached.fetchedAtMs < 2 * 60_000) return cached.data;
   try {
-    const res = await fetch(`https://api.cryptapi.io/${net.ticker}/info/`, {
+    const res = await fetch(`https://api.cryptapi.io/${net.ticker}/info/?prices=1`, {
       headers: { Accept: "application/json" },
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const j = await res.json();
-    const minCoin = Number(j?.minimum_transaction_coin || net.fallbackMin);
+    const minCoinRaw = Number(j?.minimum_transaction_coin || net.fallbackMin);
+    const minCoin = Number.isFinite(minCoinRaw) && minCoinRaw > 0
+      ? Math.round(minCoinRaw * Math.pow(10, net.decimals)) / Math.pow(10, net.decimals)
+      : net.fallbackMin;
     const estCostObj = j?.estimated_cost_currency || {};
     const estUsdRaw = Number(estCostObj?.USD ?? j?.estimated_cost_usd ?? net.fallbackFeeUsd);
+
+    let priceUsd = Number(j?.prices?.USD || 0);
+    if (net.isStablecoin) {
+      priceUsd = (Number.isFinite(priceUsd) && priceUsd >= 0.95 && priceUsd <= 1.05) ? 1.0 : 1.0;
+    } else if (!Number.isFinite(priceUsd) || priceUsd <= 0) {
+      // CoinGecko fallback for live LTC price if CryptAPI prices.USD is absent
+      try {
+        const cgRes = await fetch("https://api.coingecko.com/api/v3/simple/price?ids=litecoin&vs_currencies=usd", {
+          headers: { Accept: "application/json" },
+        });
+        const cg = await cgRes.json().catch(() => ({}));
+        const cgPrice = Number(cg?.litecoin?.usd || 0);
+        if (Number.isFinite(cgPrice) && cgPrice > 0) priceUsd = cgPrice;
+      } catch {}
+      if (!Number.isFinite(priceUsd) || priceUsd <= 0) priceUsd = net.fallbackPriceUsd;
+    }
+
+    const cryptApiMinUsd = net.isStablecoin
+      ? ceilUsd2(Math.max(HARD_MIN_DEPOSIT_USD, minCoin))
+      : ceilUsd2(Math.max(HARD_MIN_DEPOSIT_USD, minCoin * priceUsd));
+
     const data = {
-      minimumCoin: Number.isFinite(minCoin) && minCoin > 0 ? Math.round(minCoin * 10000) / 10000 : net.fallbackMin,
+      minimumCoin: minCoin,
+      cryptApiMinUsd,
+      priceUsd: Math.round(priceUsd * 10000) / 10000,
       estimatedFeeUsd: Number.isFinite(estUsdRaw) && estUsdRaw >= 0 ? Math.round(estUsdRaw * 10000) / 10000 : net.fallbackFeeUsd,
       serviceFeePercent: CRYPTAPI_SERVICE_FEE_PERCENT,
       live: true,
@@ -1233,8 +1310,14 @@ async function fetchCryptApiInfo(net) {
     CRYPTAPI_INFO_CACHE.set(net.ticker, { data, fetchedAtMs: now });
     return data;
   } catch {
+    const priceUsd = net.fallbackPriceUsd;
+    const cryptApiMinUsd = net.isStablecoin
+      ? ceilUsd2(Math.max(HARD_MIN_DEPOSIT_USD, net.fallbackMin))
+      : ceilUsd2(Math.max(HARD_MIN_DEPOSIT_USD, net.fallbackMin * priceUsd));
     return {
       minimumCoin: net.fallbackMin,
+      cryptApiMinUsd,
+      priceUsd,
       estimatedFeeUsd: net.fallbackFeeUsd,
       serviceFeePercent: CRYPTAPI_SERVICE_FEE_PERCENT,
       live: false,
@@ -1242,12 +1325,42 @@ async function fetchCryptApiInfo(net) {
   }
 }
 
+async function convertUsdToCoinExact(net, amountUsd, fallbackPriceUsd) {
+  const factor = Math.pow(10, net.decimals);
+  try {
+    const res = await fetch(
+      `https://api.cryptapi.io/${net.ticker}/convert/?value=${encodeURIComponent(amountUsd.toFixed(2))}&from=USD`,
+      { headers: { Accept: "application/json" } }
+    );
+    if (res.ok) {
+      const j = await res.json().catch(() => ({}));
+      const coinVal = Number(j?.value_coin || 0);
+      const exRate = Number(j?.exchange_rate || 0);
+      if (Number.isFinite(coinVal) && coinVal > 0) {
+        const rounded = Math.ceil(coinVal * factor - 1e-9) / factor;
+        const unitPrice = exRate > 0 ? Math.round((1 / exRate) * 10000) / 10000 : fallbackPriceUsd;
+        return {
+          coinAmount: rounded,
+          coinStr: rounded.toFixed(net.decimals),
+          priceUsd: net.isStablecoin ? 1.0 : (Number.isFinite(unitPrice) && unitPrice > 0 ? unitPrice : fallbackPriceUsd),
+          live: true,
+        };
+      }
+    }
+  } catch {}
+  const price = net.isStablecoin ? 1.0 : Math.max(0.01, Number(fallbackPriceUsd || net.fallbackPriceUsd));
+  const raw = amountUsd / price;
+  const rounded = Math.ceil(raw * factor - 1e-9) / factor;
+  return { coinAmount: rounded, coinStr: rounded.toFixed(net.decimals), priceUsd: price, live: false };
+}
+
 function cryptApiProviderLabel(provider) {
   const p = String(provider || "").toUpperCase();
   if (p === "CRYPTAPI_BEP20") return "USDT BEP20";
   if (p === "CRYPTAPI_POLYGON") return "USDT Polygon";
   if (p === "CRYPTAPI_ERC20") return "USDT ERC20";
-  return "USDT Auto";
+  if (p === "CRYPTAPI_LTC") return "Litecoin (LTC)";
+  return "Crypto Instant";
 }
 
 async function fsQuery(cfg, token, collectionId, whereFilters = [], limit = 60) {
@@ -1789,13 +1902,25 @@ async function creditVerifiedCryptApiDeposit(cfg, accessToken, depDoc, cbMeta = 
     return { ok: false, error: "Duplicate transaction ID rejected" };
   }
 
+  const net = normalizeCryptApiNetwork(dep.network || dep.provider);
   const receivedCoin = Math.max(0, Number(cbMeta.receivedCoin || 0));
   const feeCoin = Math.max(0, Number(cbMeta.feeCoin || 0));
   const forwardedRaw = Number(cbMeta.forwardedCoin || 0);
   const netCoin = forwardedRaw > 0 ? forwardedRaw : Math.max(0, receivedCoin - feeCoin);
-  const amountUsd = usdRound(netCoin);
-  if (!Number.isFinite(amountUsd) || amountUsd <= 0) {
+  if (!Number.isFinite(netCoin) || netCoin <= 0) {
     return { ok: false, error: "Invalid forwarded amount" };
+  }
+
+  let priceUsdUsed = 1.0;
+  if (net && !net.isStablecoin) {
+    const live = await fetchCryptApiInfo(net);
+    const liveP = Number(live?.priceUsd || 0);
+    const createdP = Number(dep.priceUsdAtCreate || 0);
+    priceUsdUsed = liveP > 0 ? liveP : (createdP > 0 ? createdP : net.fallbackPriceUsd);
+  }
+  const amountUsd = usdRound(netCoin * priceUsdUsed);
+  if (!Number.isFinite(amountUsd) || amountUsd <= 0) {
+    return { ok: false, error: "Invalid credited USD value" };
   }
 
   const now = new Date();
@@ -1804,6 +1929,7 @@ async function creditVerifiedCryptApiDeposit(cfg, accessToken, depDoc, cbMeta = 
   const nextAvail = usdRound(Number(w.availableUsd || 0) + amountUsd);
   const nextTotalDep = usdRound(Number(w.totalDepositedUsd || 0) + amountUsd);
   const label = cryptApiProviderLabel(dep.provider);
+  const scale = net && !net.isStablecoin ? 100_000_000 : 1_000_000;
 
   await fsCommit(cfg, accessToken, [
     fsUpdateWrite(cfg, depDoc.path, {
@@ -1811,9 +1937,10 @@ async function creditVerifiedCryptApiDeposit(cfg, accessToken, depDoc, cbMeta = 
       gatewayTxId: cleanTx,
       txidIn: cleanTx,
       txidOut: String(cbMeta.txidOut || "").trim(),
-      receivedCoin: Math.round(receivedCoin * 1_000_000) / 1_000_000,
-      feeCoin: Math.round(feeCoin * 1_000_000) / 1_000_000,
-      forwardedCoin: Math.round(netCoin * 1_000_000) / 1_000_000,
+      receivedCoin: Math.round(receivedCoin * scale) / scale,
+      feeCoin: Math.round(feeCoin * scale) / scale,
+      forwardedCoin: Math.round(netCoin * scale) / scale,
+      settledPriceUsd: Math.round(priceUsdUsed * 10000) / 10000,
       confirmations: Math.max(1, Math.floor(Number(cbMeta.confirmations || 1))),
       amountUsd,
       usdAmount: amountUsd,
@@ -1830,7 +1957,7 @@ async function creditVerifiedCryptApiDeposit(cfg, accessToken, depDoc, cbMeta = 
     }),
     ledgerWrite(cfg, dep.userId, "DEPOSIT", amountUsd, {
       depositOrderId: depDoc.id,
-      note: `Auto ${label} deposit (net after network fee • ${cleanTx.slice(0, 12)})`,
+      note: `Auto ${label} deposit (${netCoin.toFixed(net?.decimals || 4)} ${net?.symbol || "USDT"} net • ${cleanTx.slice(0, 12)})`,
       balanceAfterUsd: nextAvail,
     }, now),
   ]);
@@ -1838,7 +1965,7 @@ async function creditVerifiedCryptApiDeposit(cfg, accessToken, depDoc, cbMeta = 
   await notifyMarketplaceUser(cfg, accessToken, {
     uid: dep.userId,
     notifId: `n_mp_dep_${Date.now()}`,
-    title: "USDT Deposit Verified",
+    title: `${label} Deposit Verified`,
     body: `$${amountUsd.toFixed(2)} net added to your Advertiser Wallet via ${label}.`,
     targetScreen: "ADVERTISER_WALLET",
     targetId: depDoc.id,
@@ -3723,8 +3850,9 @@ export default {
         if (!rawOrderId || rawOrderId.length < 6 || rawOrderId.length > 80 || !/^[A-Za-z0-9_-]+$/.test(rawOrderId)) {
           return jsonResponse({ error: "could not verify please contact support" }, 400);
         }
-        if (!Number.isFinite(expectedUsd) || expectedUsd < MP_MIN_DEPOSIT_USD || expectedUsd > 5000) {
-          return jsonResponse({ error: "could not verify please contact support" }, 400);
+        const binanceMinUsd = effectiveAdminMinUsd(cfgCheckDoc?.data, "depositMinBinanceUsd", HARD_MIN_DEPOSIT_USD);
+        if (!Number.isFinite(expectedUsd) || expectedUsd < binanceMinUsd || expectedUsd > 5000) {
+          return jsonResponse({ error: `Minimum deposit for Binance Pay is $${binanceMinUsd.toFixed(2)} USD.` }, 400);
         }
 
         // Strict anti-duplicate check BEFORE hitting Binance API
@@ -4038,35 +4166,50 @@ export default {
       if (path === "/api/marketplace/deposit/cryptapi-info") {
         const appCfgDoc = await fsGet(cfg, accessToken, "appConfig/public");
         const appCfg = appCfgDoc?.data || {};
-        const reqList = [CRYPTAPI_NETWORKS.BEP20, CRYPTAPI_NETWORKS.POLYGON, CRYPTAPI_NETWORKS.ERC20];
+        const reqList = [
+          CRYPTAPI_NETWORKS.BEP20,
+          CRYPTAPI_NETWORKS.POLYGON,
+          CRYPTAPI_NETWORKS.ERC20,
+          CRYPTAPI_NETWORKS.LTC,
+        ];
         const infos = await Promise.all(
           reqList.map(async (net) => {
             const live = await fetchCryptApiInfo(net);
             const enabled = isCryptApiNetworkEnabled(appCfg, net);
             const configured = Boolean(cryptApiWalletFor(env, net));
+            const adminMinUsd = effectiveAdminMinUsd(appCfg, net.minFlag, HARD_MIN_DEPOSIT_USD);
+            const minimumUsd = Math.max(HARD_MIN_DEPOSIT_USD, adminMinUsd, live.cryptApiMinUsd);
             return {
               network: net.network,
               ticker: net.ticker,
               provider: net.provider,
+              symbol: net.symbol,
               label: net.label,
               chainName: net.chainName,
+              isStablecoin: net.isStablecoin,
+              decimals: net.decimals,
               enabled,
               configured,
+              priceUsd: live.priceUsd,
               minimumCoin: live.minimumCoin,
+              cryptApiMinUsd: live.cryptApiMinUsd,
+              adminMinUsd,
+              minimumUsd,
               estimatedFeeUsd: live.estimatedFeeUsd,
               serviceFeePercent: live.serviceFeePercent,
               live: live.live,
             };
           })
         );
-        return jsonResponse({ ok: true, networks: infos });
+        const binanceMinUsd = effectiveAdminMinUsd(appCfg, "depositMinBinanceUsd", HARD_MIN_DEPOSIT_USD);
+        return jsonResponse({ ok: true, networks: infos, binanceMinUsd, hardMinUsd: HARD_MIN_DEPOSIT_USD });
       }
 
       if (path === "/api/marketplace/deposit/cryptapi-init") {
         const appCfgDoc = await fsGet(cfg, accessToken, "appConfig/public");
         const appCfg = appCfgDoc?.data || {};
         const net = normalizeCryptApiNetwork(body.network);
-        if (!net) return jsonResponse({ error: "Please select a valid USDT network." }, 400);
+        if (!net) return jsonResponse({ error: "Please select a valid crypto network." }, 400);
         if (!isCryptApiNetworkEnabled(appCfg, net)) {
           return jsonResponse({
             ok: false,
@@ -4084,12 +4227,16 @@ export default {
         }
 
         const liveInfo = await fetchCryptApiInfo(net);
+        const adminMinUsd = effectiveAdminMinUsd(appCfg, net.minFlag, HARD_MIN_DEPOSIT_USD);
+        const effectiveMinUsd = Math.max(HARD_MIN_DEPOSIT_USD, adminMinUsd, liveInfo.cryptApiMinUsd);
         const requestedUsd = usdRound(Number(body.amountUsd));
-        if (!Number.isFinite(requestedUsd) || requestedUsd < liveInfo.minimumCoin || requestedUsd > 5000) {
+        if (!Number.isFinite(requestedUsd) || requestedUsd < effectiveMinUsd || requestedUsd > 5000) {
           return jsonResponse({
-            error: `Minimum deposit for ${net.label} is $${liveInfo.minimumCoin.toFixed(2)} USDT (max $5000).`,
+            error: `Minimum deposit for ${net.label} is $${effectiveMinUsd.toFixed(2)} USD (max $5000).`,
           }, 400);
         }
+
+        const conv = await convertUsdToCoinExact(net, requestedUsd, liveInfo.priceUsd);
 
         const orderId = `mpd_ca_${net.network.toLowerCase()}_${Date.now()}_${Math.floor(Math.random() * 9999)}`;
         const callbackUrl = `${url.origin}/api/marketplace/webhook/cryptapi?orderId=${encodeURIComponent(orderId)}`;
@@ -4132,13 +4279,17 @@ export default {
           provider: net.provider,
           network: net.network,
           ticker: net.ticker,
-          currency: "USDT",
+          currency: net.symbol,
           addressIn,
           qrCodeBase64,
           requestedUsd,
           amountUsd: requestedUsd,
           usdAmount: requestedUsd,
           amountBdt: 0,
+          expectedCoin: conv.coinAmount,
+          expectedCoinStr: conv.coinStr,
+          priceUsdAtCreate: conv.priceUsd,
+          minimumUsd: effectiveMinUsd,
           minimumCoin: liveInfo.minimumCoin,
           estimatedFeeUsd: liveInfo.estimatedFeeUsd,
           serviceFeePercent: liveInfo.serviceFeePercent,
@@ -4185,6 +4336,10 @@ export default {
             qrCodeBase64: String(d.qrCodeBase64 || ""),
             requestedUsd: Number(d.requestedUsd || d.amountUsd || 0),
             amountUsd: Number(d.amountUsd || 0),
+            expectedCoin: Number(d.expectedCoin || 0),
+            expectedCoinStr: String(d.expectedCoinStr || ""),
+            priceUsdAtCreate: Number(d.priceUsdAtCreate || 1.0),
+            minimumUsd: Number(d.minimumUsd || HARD_MIN_DEPOSIT_USD),
             minimumCoin: Number(d.minimumCoin || 0),
             estimatedFeeUsd: Number(d.estimatedFeeUsd || 0),
             serviceFeePercent: Number(d.serviceFeePercent || CRYPTAPI_SERVICE_FEE_PERCENT),
@@ -5470,6 +5625,7 @@ export default {
           cryptApiBep20Usd: 0,
           cryptApiPolygonUsd: 0,
           cryptApiErc20Usd: 0,
+          cryptApiLtcUsd: 0,
           pendingCount: 0,
         };
         for (const dep of deposits) {
@@ -5485,6 +5641,7 @@ export default {
               if (gw.includes("BEP20")) depositCounts.cryptApiBep20Usd = usdRound(depositCounts.cryptApiBep20Usd + amt);
               else if (gw.includes("POLYGON")) depositCounts.cryptApiPolygonUsd = usdRound(depositCounts.cryptApiPolygonUsd + amt);
               else if (gw.includes("ERC20")) depositCounts.cryptApiErc20Usd = usdRound(depositCounts.cryptApiErc20Usd + amt);
+              else if (gw.includes("LTC")) depositCounts.cryptApiLtcUsd = usdRound(depositCounts.cryptApiLtcUsd + amt);
             } else if (gw.includes("BINANCE")) {
               depositCounts.binanceUsd = usdRound(depositCounts.binanceUsd + amt);
             } else {

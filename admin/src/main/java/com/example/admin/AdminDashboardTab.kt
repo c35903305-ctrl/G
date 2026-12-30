@@ -520,10 +520,10 @@ fun AdminDashboardTab(
                 HorizontalMetricBar("Total Spent", "$${fmtUsd(wt.totalSpentUsd)}", (wt.totalSpentUsd / maxUsd).toFloat() * animProgress, VioletAccent)
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Surface(shape = RoundedCornerShape(12.dp), color = ElectricEmerald.copy(alpha = 0.12f), modifier = Modifier.weight(1f)) {
+                    Surface(shape = RoundedCornerShape(12.dp), color = CyberCyan.copy(alpha = 0.12f), modifier = Modifier.weight(1f)) {
                         Column(Modifier.padding(10.dp)) {
-                            Text("EPS Pay", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("$${fmtUsd(depc.epsUsd)}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = ElectricEmerald)
+                            Text("Crypto (Instant)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("$${fmtUsd(depc.cryptApiUsd)}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = CyberCyan)
                         }
                     }
                     Surface(shape = RoundedCornerShape(12.dp), color = AmberGold.copy(alpha = 0.14f), modifier = Modifier.weight(1f)) {
@@ -534,17 +534,20 @@ fun AdminDashboardTab(
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                Surface(shape = RoundedCornerShape(12.dp), color = CyberCyan.copy(alpha = 0.12f), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Crypto USDT (Auto)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("$${fmtUsd(depc.cryptApiUsd)}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = CyberCyan)
-                        }
+                Surface(shape = RoundedCornerShape(12.dp), color = ElectricEmerald.copy(alpha = 0.10f), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "BEP20 $${fmtUsd(depc.cryptApiBep20Usd)} • Polygon $${fmtUsd(depc.cryptApiPolygonUsd)} • ERC20 $${fmtUsd(depc.cryptApiErc20Usd)}",
+                            text = "BEP20 $${fmtUsd(depc.cryptApiBep20Usd)} • Polygon $${fmtUsd(depc.cryptApiPolygonUsd)} • ERC20 $${fmtUsd(depc.cryptApiErc20Usd)} • LTC $${fmtUsd(depc.cryptApiLtcUsd)}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        if (depc.epsUsd > 0.0) {
+                            Text(
+                                text = "Legacy EPS Pay: $${fmtUsd(depc.epsUsd)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }

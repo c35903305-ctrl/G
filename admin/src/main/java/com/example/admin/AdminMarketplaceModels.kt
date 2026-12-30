@@ -53,6 +53,7 @@ data class AdminDepositCounts(
     val cryptApiBep20Usd: Double = 0.0,
     val cryptApiPolygonUsd: Double = 0.0,
     val cryptApiErc20Usd: Double = 0.0,
+    val cryptApiLtcUsd: Double = 0.0,
     val pendingCount: Int = 0,
 )
 
@@ -457,6 +458,7 @@ fun parseAdminMarketplaceOverview(json: JSONObject): AdminMarketplaceState {
             cryptApiBep20Usd = depc.optDouble("cryptApiBep20Usd", 0.0),
             cryptApiPolygonUsd = depc.optDouble("cryptApiPolygonUsd", 0.0),
             cryptApiErc20Usd = depc.optDouble("cryptApiErc20Usd", 0.0),
+            cryptApiLtcUsd = depc.optDouble("cryptApiLtcUsd", 0.0),
             pendingCount = depc.optInt("pendingCount", 0),
         ),
         reportCounts = AdminReportCounts(

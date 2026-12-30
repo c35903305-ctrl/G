@@ -21,11 +21,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.CurrencyBitcoin
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Refresh
@@ -70,9 +67,8 @@ import java.util.Locale
 
 private enum class DepositSubPage {
     NONE,
-    EPS,
+    CRYPTO_INSTANT,
     BINANCE,
-    CRYPTAPI,
 }
 
 @Composable
@@ -98,6 +94,7 @@ fun AdvertiserWalletScreen(
     var depositPage by remember { mutableStateOf(DepositSubPage.NONE) }
     var activeCryptApiDeposit by remember { mutableStateOf<MarketplaceDeposit?>(null) }
     var amountText by remember { mutableStateOf("1.00") }
+    var binanceMinUsd by remember { mutableStateOf(0.10) }
     var binanceOrderId by remember { mutableStateOf("") }
 
     fun loadOverview() {
@@ -130,232 +127,35 @@ fun AdvertiserWalletScreen(
 
     val wallet = overview?.wallet ?: MarketplaceWallet()
     val gw = overview?.gateways ?: MarketplaceGateways(usdToBdtRate = state.usdtToBdtRate)
-    val epsEnabled = state.config.depositEpsEnabled && gw.epsEnabled
     val binanceEnabled = state.config.depositBinanceEnabled && gw.binanceEnabled
-    val bep20Enabled = state.config.depositCryptApiBep20Enabled && gw.cryptApiBep20Enabled
-    val polygonEnabled = state.config.depositCryptApiPolygonEnabled && gw.cryptApiPolygonEnabled
-    val erc20Enabled = state.config.depositCryptApiErc20Enabled && gw.cryptApiErc20Enabled
-    val cryptApiAnyEnabled = bep20Enabled || polygonEnabled || erc20Enabled
-    val cryptApiAnyConfigured = (bep20Enabled && gw.cryptApiBep20Configured) ||
-        (polygonEnabled && gw.cryptApiPolygonConfigured) ||
-        (erc20Enabled && gw.cryptApiErc20Configured)
+    val effBinanceMinUsd = maxOf(0.10, binanceMinUsd, state.config.depositMinBinanceUsd, gw.depositMinBinanceUsd)
     val usdRate = if (gw.usdToBdtRate > 1.0) gw.usdToBdtRate else state.usdtToBdtRate
     val parsedAmount = amountText.trim().toDoubleOrNull() ?: 0.0
-    val previewBdt = parsedAmount * usdRate
     val cardColor = if (dark) Color(0xFF1D2824) else Color.White
 
-    // Dedicated CryptAPI USDT Auto Deposit Sub-Page
-    if (depositPage == DepositSubPage.CRYPTAPI) {
-        AdvertiserCryptApiPage(
+    // Unified Crypto (Instant) Deposit Sub-Page (Amount -> Suggested Methods -> Exact Payment)
+    if (depositPage == DepositSubPage.CRYPTO_INSTANT) {
+        AdvertiserCryptoInstantPage(
             gateways = gw,
-            bep20FlagEnabled = state.config.depositCryptApiBep20Enabled,
-            polygonFlagEnabled = state.config.depositCryptApiPolygonEnabled,
-            erc20FlagEnabled = state.config.depositCryptApiErc20Enabled,
+            config = state.config,
             initialDeposit = activeCryptApiDeposit,
+            initialAmountText = amountText,
             isBn = isBn,
             onBack = {
                 depositPage = DepositSubPage.NONE
                 activeCryptApiDeposit = null
                 loadOverview()
             },
+            onSelectBinance = { enteredAmount, minUsd ->
+                amountText = enteredAmount.ifBlank { amountText }
+                binanceMinUsd = maxOf(0.10, minUsd)
+                errorMsg = null
+                feedbackMsg = null
+                depositPage = DepositSubPage.BINANCE
+            },
             onVerified = { loadOverview() },
             onOpenSupport = onOpenSupport,
         )
-        return
-    }
-
-    // Dedicated EPS Pay Deposit Sub-Page
-    if (depositPage == DepositSubPage.EPS) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(
-                    onClick = {
-                        depositPage = DepositSubPage.NONE
-                        errorMsg = null
-                        feedbackMsg = null
-                    },
-                    modifier = Modifier.testTag("adv_eps_back_btn"),
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (isBn) "EPS Pay ডিপোজিট" else "EPS Pay Deposit",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = if (isBn) "BDT পেমেন্ট গেটওয়ে" else "Pay securely in BDT",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                MpSoftTagChip(
-                    if (epsEnabled && gw.epsConfigured) (if (isBn) "চালু" else "Available") else (if (isBn) "বন্ধ" else "Unavailable"),
-                    if (epsEnabled && gw.epsConfigured) MpDeepEmerald else AmberGold,
-                )
-            }
-
-            if (!epsEnabled || !gw.epsConfigured) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = AmberGold.copy(alpha = 0.14f),
-                    contentColor = cardContentColor,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(Icons.Filled.Info, contentDescription = null, tint = AmberGold, modifier = Modifier.size(18.dp))
-                        Text(
-                            text = if (isBn) "EPS Pay এখন সাময়িকভাবে বন্ধ আছে। ম্যানুয়াল ডিপোজিটের জন্য সাপোর্টে যোগাযোগ করুন।" else "EPS Pay is temporarily unavailable. Contact support for manual deposit.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cardContentColor,
-                        )
-                    }
-                }
-            }
-
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp),
-                color = cardColor,
-                contentColor = cardContentColor,
-                shadowElevation = 2.dp,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = if (isBn) "ডিপোজিট পরিমাণ (সর্বনিম্ন $${String.format(Locale.US, "%.2f", gw.minDepositUsd)})" else "Deposit Amount (Min $${String.format(Locale.US, "%.2f", gw.minDepositUsd)})",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    SoftTextField(
-                        value = amountText,
-                        onValueChange = { raw -> amountText = raw.filter { it.isDigit() || it == '.' }.take(8) },
-                        label = if (isBn) "পরিমাণ (USD)" else "Amount (USD)",
-                        placeholder = "1.00",
-                        singleLine = true,
-                        testTag = "adv_eps_amount_input",
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        listOf("0.10", "1", "5", "10").forEach { preset ->
-                            val active = amountText == preset || (preset == "1" && amountText == "1.00")
-                            Surface(
-                                onClick = { amountText = preset },
-                                shape = CircleShape,
-                                color = if (active) MpDeepEmerald else MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.height(48.dp).testTag("adv_eps_preset_$preset"),
-                            ) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 16.dp)) {
-                                    Text(
-                                        text = "$$preset",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MpDeepEmerald.copy(alpha = if (dark) 0.22f else 0.08f),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = if (isBn) "পরিশোধযোগ্য আনুমানিক BDT" else "Estimated Payable BDT",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = "৳${String.format(Locale.US, "%.2f", previewBdt)}",
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,
-                            )
-                            Text(
-                                text = "1 USD = ৳${String.format(Locale.US, "%.2f", usdRate)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-
-                    feedbackMsg?.let { msg ->
-                        Surface(shape = RoundedCornerShape(12.dp), color = MpDeepEmerald.copy(alpha = 0.13f), modifier = Modifier.fillMaxWidth()) {
-                            Text(msg, modifier = Modifier.padding(10.dp), style = MaterialTheme.typography.bodySmall, color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                    errorMsg?.let { msg ->
-                        Surface(shape = RoundedCornerShape(12.dp), color = RoseError.copy(alpha = 0.14f), modifier = Modifier.fillMaxWidth()) {
-                            Text(msg, modifier = Modifier.padding(10.dp), style = MaterialTheme.typography.bodySmall, color = RoseError, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-
-                    Button(
-                        onClick = {
-                            if (parsedAmount < gw.minDepositUsd) {
-                                errorMsg = if (isBn) "সর্বনিম্ন ডিপোজিট $${String.format(Locale.US, "%.2f", gw.minDepositUsd)} USD" else "Minimum deposit is $${String.format(Locale.US, "%.2f", gw.minDepositUsd)} USD"
-                                return@Button
-                            }
-                            submitting = true
-                            errorMsg = null
-                            feedbackMsg = null
-                            scope.launch {
-                                BackendApiClient.post(
-                                    "/api/marketplace/deposit/init",
-                                    JSONObject().put("provider", "EPS").put("amountUsd", parsedAmount),
-                                ).onSuccess { resp ->
-                                    if (!resp.optBoolean("ok", false)) {
-                                        errorMsg = resp.optString("error").ifBlank { "EPS Pay is currently unavailable." }
-                                    } else {
-                                        val checkoutUrl = resp.optString("checkoutUrl").trim()
-                                        val orderId = resp.optString("orderId")
-                                        if (checkoutUrl.isNotBlank()) {
-                                            openExternalUrl(context, checkoutUrl)
-                                            feedbackMsg = if (isBn) "পেমেন্ট পেজ খোলা হয়েছে (অর্ডার: $orderId)" else "Checkout opened (Order: $orderId). Balance updates after verification."
-                                        }
-                                        loadOverview()
-                                    }
-                                }.onFailure { errorMsg = it.message ?: "Deposit init failed" }
-                                submitting = false
-                            }
-                        },
-                        enabled = !submitting && epsEnabled && gw.epsConfigured && parsedAmount >= gw.minDepositUsd,
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(containerColor = MpDeepEmerald, contentColor = Color.White),
-                        modifier = Modifier.fillMaxWidth().height(52.dp).testTag("adv_eps_submit_btn"),
-                    ) {
-                        if (submitting) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
-                        } else {
-                            Icon(Icons.Filled.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(if (isBn) "EPS Pay দিয়ে এগিয়ে যান" else "Continue to EPS Pay", fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.height(14.dp))
-        }
         return
     }
 
@@ -374,7 +174,7 @@ fun AdvertiserWalletScreen(
             ) {
                 IconButton(
                     onClick = {
-                        depositPage = DepositSubPage.NONE
+                        depositPage = DepositSubPage.CRYPTO_INSTANT
                         errorMsg = null
                         feedbackMsg = null
                     },
@@ -554,8 +354,8 @@ fun AdvertiserWalletScreen(
 
                     Button(
                         onClick = {
-                            if (parsedAmount < gw.minDepositUsd) {
-                                errorMsg = if (isBn) "সর্বনিম্ন ডিপোজিট $${String.format(Locale.US, "%.2f", gw.minDepositUsd)} USD" else "Minimum deposit is $${String.format(Locale.US, "%.2f", gw.minDepositUsd)} USD"
+                            if (parsedAmount < effBinanceMinUsd) {
+                                errorMsg = if (isBn) "সর্বনিম্ন ডিপোজিট $${String.format(Locale.US, "%.2f", effBinanceMinUsd)} USD" else "Minimum deposit is $${String.format(Locale.US, "%.2f", effBinanceMinUsd)} USD"
                                 return@Button
                             }
                             if (binanceOrderId.trim().length < 6) {
@@ -573,7 +373,7 @@ fun AdvertiserWalletScreen(
                                         .put("orderId", binanceOrderId.trim()),
                                 ).onSuccess { resp ->
                                     if (!resp.optBoolean("ok", false)) {
-                                        errorMsg = "could not verify please contact support"
+                                        errorMsg = resp.optString("error").ifBlank { "could not verify please contact support" }
                                     } else {
                                         val credited = resp.optDouble("amountUsd", parsedAmount)
                                         feedbackMsg = if (isBn) {
@@ -584,11 +384,11 @@ fun AdvertiserWalletScreen(
                                         binanceOrderId = ""
                                         loadOverview()
                                     }
-                                }.onFailure { errorMsg = "could not verify please contact support" }
+                                }.onFailure { errorMsg = it.message ?: "could not verify please contact support" }
                                 submitting = false
                             }
                         },
-                        enabled = !submitting && binanceEnabled && gw.binanceConfigured && parsedAmount >= gw.minDepositUsd && binanceOrderId.trim().length >= 6,
+                        enabled = !submitting && binanceEnabled && gw.binanceConfigured && parsedAmount >= effBinanceMinUsd && binanceOrderId.trim().length >= 6,
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(containerColor = MpDeepEmerald, contentColor = Color.White),
                         modifier = Modifier.fillMaxWidth().height(52.dp).testTag("adv_binance_submit_btn"),
@@ -688,82 +488,28 @@ fun AdvertiserWalletScreen(
             }
         }
 
-        // Two Dedicated Deposit Method Cards (each opens its own Deposit Page)
-        Text(
-            text = if (isBn) "ডিপোজিট মাধ্যম নির্বাচন করুন" else "Choose Deposit Method",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-        )
-
-        if (epsEnabled) {
-            DepositMethodCard(
-                title = "EPS Pay",
-                subtitle = if (isBn) "BDT পেমেন্ট গেটওয়ে • সর্বনিম্ন $${String.format(Locale.US, "%.2f", gw.minDepositUsd)}" else "BDT Payment Gateway • Min $${String.format(Locale.US, "%.2f", gw.minDepositUsd)}",
-                icon = Icons.Filled.AccountBalance,
-                configured = gw.epsConfigured,
-                isBn = isBn,
-                onClick = {
-                    errorMsg = null
-                    feedbackMsg = null
-                    depositPage = DepositSubPage.EPS
-                },
-                testTag = "adv_open_eps_page_card",
+        // Single unified Deposit button -> Crypto (Instant) flow (Amount -> Suggested Methods)
+        Button(
+            onClick = {
+                errorMsg = null
+                feedbackMsg = null
+                activeCryptApiDeposit = null
+                depositPage = DepositSubPage.CRYPTO_INSTANT
+            },
+            shape = RoundedCornerShape(18.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = MpDeepEmerald, contentColor = Color.White),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp)
+                .testTag("adv_open_deposit_btn"),
+        ) {
+            Icon(Icons.Filled.Payments, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = if (isBn) "ডিপোজিট করুন • Crypto (Instant)" else "Deposit • Crypto (Instant)",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
             )
-        }
-
-        if (binanceEnabled) {
-            DepositMethodCard(
-                title = "Binance Pay",
-                subtitle = if (isBn) "Pay ID ট্রান্সফার (USDT) • সর্বনিম্ন $${String.format(Locale.US, "%.2f", gw.minDepositUsd)}" else "Manual Pay ID Transfer (USDT) • Min $${String.format(Locale.US, "%.2f", gw.minDepositUsd)}",
-                icon = Icons.Filled.CurrencyBitcoin,
-                configured = gw.binanceConfigured,
-                isBn = isBn,
-                onClick = {
-                    errorMsg = null
-                    feedbackMsg = null
-                    idCopied = false
-                    depositPage = DepositSubPage.BINANCE
-                },
-                testTag = "adv_open_binance_page_card",
-            )
-        }
-
-        if (cryptApiAnyEnabled) {
-            DepositMethodCard(
-                title = if (isBn) "Crypto USDT (অটো)" else "Crypto USDT (Auto)",
-                subtitle = if (isBn) "BEP20 • Polygon • ERC20 • তাৎক্ষণিক অটো ভেরিফাই" else "BEP20 • Polygon • ERC20 • Auto Verify",
-                icon = Icons.Filled.CurrencyBitcoin,
-                configured = cryptApiAnyConfigured,
-                isBn = isBn,
-                onClick = {
-                    errorMsg = null
-                    feedbackMsg = null
-                    activeCryptApiDeposit = null
-                    depositPage = DepositSubPage.CRYPTAPI
-                },
-                testTag = "adv_open_cryptapi_page_card",
-            )
-        }
-
-        if (!epsEnabled && !binanceEnabled && !cryptApiAnyEnabled) {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = cardColor,
-                contentColor = cardContentColor,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                modifier = Modifier.fillMaxWidth().testTag("deposit_all_disabled_card"),
-            ) {
-                Text(
-                    text = if (isBn) {
-                        "এই মুহূর্তে কোনো অনলাইন ডিপোজিট মাধ্যম চালু নেই। ম্যানুয়াল ডিপোজিটের জন্য সাপোর্টে যোগাযোগ করুন।"
-                    } else {
-                        "No online deposit methods are currently enabled. Contact support for manual deposit."
-                    },
-                    modifier = Modifier.padding(16.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
         }
 
         androidx.compose.material3.TextButton(
@@ -801,7 +547,7 @@ fun AdvertiserWalletScreen(
                     onClick = {
                         if (reopenable) {
                             activeCryptApiDeposit = dep
-                            depositPage = DepositSubPage.CRYPTAPI
+                            depositPage = DepositSubPage.CRYPTO_INSTANT
                         }
                     },
                     enabled = reopenable,
@@ -829,7 +575,7 @@ fun AdvertiserWalletScreen(
                                 text = when {
                                     dep.provider == "EPS" -> "৳${String.format(Locale.US, "%.2f", dep.amountBdt)} • ${dep.id.takeLast(10)}"
                                     dep.isCryptApi && reopenable -> if (isBn) "ট্যাপ করে QR দেখুন • ${dep.id.takeLast(8)}" else "Tap to view QR • ${dep.id.takeLast(8)}"
-                                    dep.isCryptApi -> "USDT • ${dep.gatewayTxId.ifBlank { dep.id }.take(12)}"
+                                    dep.isCryptApi -> "${if (dep.provider == "CRYPTAPI_LTC") "LTC" else "USDT"} • ${dep.gatewayTxId.ifBlank { dep.id }.take(12)}"
                                     else -> "${dep.currency} • Order: ${dep.gatewayTxId.ifBlank { dep.id.takeLast(10) }}"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
@@ -898,55 +644,5 @@ fun AdvertiserWalletScreen(
             }
         }
         Spacer(Modifier.height(14.dp))
-    }
-}
-
-@Composable
-private fun DepositMethodCard(
-    title: String,
-    subtitle: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    configured: Boolean,
-    isBn: Boolean,
-    onClick: () -> Unit,
-    testTag: String,
-) {
-    val dark = isAppDarkTheme()
-    val accent = mpAccentText(dark)
-    Surface(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth().testTag(testTag),
-        shape = RoundedCornerShape(20.dp),
-        color = if (dark) Color(0xFF1D2824) else Color.White,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        shadowElevation = 2.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(MpDeepEmerald.copy(alpha = if (dark) 0.25f else 0.12f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(icon, contentDescription = title, tint = accent, modifier = Modifier.size(24.dp))
-            }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                    MpSoftTagChip(
-                        if (configured) (if (isBn) "চালু" else "Available") else (if (isBn) "বন্ধ" else "Unavailable"),
-                        if (configured) MpDeepEmerald else AmberGold,
-                    )
-                }
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Open", tint = accent)
-        }
     }
 }

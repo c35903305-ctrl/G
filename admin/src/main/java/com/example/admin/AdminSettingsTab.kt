@@ -88,7 +88,7 @@ private enum class SettingsSection(
     EXCHANGE("Exchange Rate", "Leaves per $1 & fallback BDT rate", Icons.Filled.CurrencyExchange, "exchange"),
     REFERRAL("Referral Rewards", "Signup bonus & commission %", Icons.Filled.GroupAdd, "referral"),
     WITHDRAW_LIMITS("Withdraw Limits", "Mins, daily cap & payout networks", Icons.Filled.AccountBalanceWallet, "withdraw_limits"),
-    DEPOSIT_METHODS("Deposit Methods", "EPS, Binance & USDT (BEP20/Polygon/ERC20)", Icons.Filled.AccountBalance, "deposit_methods"),
+    DEPOSIT_METHODS("Crypto (Instant) Deposits", "Enable/disable & set min USD per network", Icons.Filled.AccountBalance, "deposit_methods"),
     WATCH_ADS("Watch & Earn Video", "Daily limit, cooldown, reset & reward %", Icons.Filled.PlayCircle, "watch_ads"),
     AD_NETWORK("Ad Network", "Active rewarded ad SDK & unit IDs", Icons.Filled.Tv, "ad_network"),
     OFFERWALL("Offerwall.me", "Enable offerwall (1:1 exact points)", Icons.Filled.MonetizationOn, "offerwall"),
@@ -121,11 +121,16 @@ fun AdminSettingsTab(
     var adAppId by remember(config.adAppId) { mutableStateOf(config.adAppId) }
     var adUnitId by remember(config.adRewardedUnitId) { mutableStateOf(config.adRewardedUnitId) }
 
-    var depositEpsEnabled by remember(config.depositEpsEnabled) { mutableStateOf(config.depositEpsEnabled) }
     var depositBinanceEnabled by remember(config.depositBinanceEnabled) { mutableStateOf(config.depositBinanceEnabled) }
     var depositBep20Enabled by remember(config.depositCryptApiBep20Enabled) { mutableStateOf(config.depositCryptApiBep20Enabled) }
     var depositPolygonEnabled by remember(config.depositCryptApiPolygonEnabled) { mutableStateOf(config.depositCryptApiPolygonEnabled) }
     var depositErc20Enabled by remember(config.depositCryptApiErc20Enabled) { mutableStateOf(config.depositCryptApiErc20Enabled) }
+    var depositLtcEnabled by remember(config.depositCryptApiLtcEnabled) { mutableStateOf(config.depositCryptApiLtcEnabled) }
+    var depositMinBep20 by remember(config.depositMinBep20Usd) { mutableStateOf(config.depositMinBep20Usd.toString()) }
+    var depositMinPolygon by remember(config.depositMinPolygonUsd) { mutableStateOf(config.depositMinPolygonUsd.toString()) }
+    var depositMinErc20 by remember(config.depositMinErc20Usd) { mutableStateOf(config.depositMinErc20Usd.toString()) }
+    var depositMinLtc by remember(config.depositMinLtcUsd) { mutableStateOf(config.depositMinLtcUsd.toString()) }
+    var depositMinBinance by remember(config.depositMinBinanceUsd) { mutableStateOf(config.depositMinBinanceUsd.toString()) }
 
     var watchAdDailyLimit by remember(config.watchAdDailyLimit) { mutableStateOf(config.watchAdDailyLimit.toString()) }
     var watchAdCooldownSec by remember(config.watchAdCooldownSeconds) { mutableStateOf(config.watchAdCooldownSeconds.toString()) }
@@ -179,11 +184,17 @@ fun AdminSettingsTab(
                 subsequentWithdrawMinCoins = (subsequentWithdrawMin.toLongOrNull() ?: 1000L).coerceIn(10L, 1_000_000L),
                 maxWithdrawPerDay = (maxWithdrawPerDay.toLongOrNull() ?: 3L).coerceIn(1L, 20L),
                 withdrawOptions = withdrawList.toList().ifEmpty { WithdrawOption.defaults() },
-                depositEpsEnabled = depositEpsEnabled,
+                depositEpsEnabled = false,
                 depositBinanceEnabled = depositBinanceEnabled,
                 depositCryptApiBep20Enabled = depositBep20Enabled,
                 depositCryptApiPolygonEnabled = depositPolygonEnabled,
                 depositCryptApiErc20Enabled = depositErc20Enabled,
+                depositCryptApiLtcEnabled = depositLtcEnabled,
+                depositMinBep20Usd = (depositMinBep20.toDoubleOrNull() ?: 1.0).coerceIn(0.10, 5000.0),
+                depositMinPolygonUsd = (depositMinPolygon.toDoubleOrNull() ?: 0.5).coerceIn(0.10, 5000.0),
+                depositMinErc20Usd = (depositMinErc20.toDoubleOrNull() ?: 2.0).coerceIn(0.10, 5000.0),
+                depositMinLtcUsd = (depositMinLtc.toDoubleOrNull() ?: 0.25).coerceIn(0.10, 5000.0),
+                depositMinBinanceUsd = (depositMinBinance.toDoubleOrNull() ?: 0.10).coerceIn(0.10, 5000.0),
                 watchAdDailyLimit = (watchAdDailyLimit.toLongOrNull() ?: 10L).coerceIn(1L, 50L),
                 watchAdCooldownSeconds = (watchAdCooldownSec.toLongOrNull() ?: 30L).coerceIn(0L, 600L),
                 watchAdResetHours = (watchAdResetHours.toLongOrNull() ?: 24L).coerceIn(1L, 168L),
@@ -236,7 +247,7 @@ fun AdminSettingsTab(
                     SettingsSection.REFERRAL -> "${refCommissionPct.roundToLong()}%"
                     SettingsSection.WITHDRAW_LIMITS -> "${withdrawList.count { it.enabled }} active"
                     SettingsSection.DEPOSIT_METHODS -> {
-                        val cnt = listOf(depositEpsEnabled, depositBinanceEnabled, depositBep20Enabled, depositPolygonEnabled, depositErc20Enabled).count { it }
+                        val cnt = listOf(depositBep20Enabled, depositPolygonEnabled, depositErc20Enabled, depositLtcEnabled, depositBinanceEnabled).count { it }
                         "$cnt/5 on"
                     }
                     SettingsSection.WATCH_ADS -> "${watchAdDailyLimit.ifBlank { "10" }}/day"
@@ -443,29 +454,72 @@ fun AdminSettingsTab(
                     SettingsSection.DEPOSIT_METHODS -> {
                         GlassCard(accentBorder = AmberGold, elevation = 6.dp) {
                             SectionHeader(
-                                title = "Advertiser Deposit Methods",
-                                subtitle = "Disabled methods are blocked both in the app and on the server",
+                                title = "Crypto (Instant) Deposit Controls",
+                                subtitle = "Enable/disable networks & set minimum deposit USD (hard floor: $0.10)",
                             )
-                            Spacer(Modifier.height(8.dp))
-                            ToggleRow("Enable EPS Pay (BDT / MFS / Cards)", depositEpsEnabled) { depositEpsEnabled = it }
-                            Spacer(Modifier.height(4.dp))
-                            ToggleRow("Enable Binance Pay (USDT)", depositBinanceEnabled) { depositBinanceEnabled = it }
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                text = "CryptAPI Auto USDT Networks",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = AmberGold,
-                            )
-                            Spacer(Modifier.height(4.dp))
+                            Spacer(Modifier.height(10.dp))
                             ToggleRow("USDT BEP20 (BNB Smart Chain)", depositBep20Enabled) { depositBep20Enabled = it }
-                            Spacer(Modifier.height(4.dp))
+                            SoftTextField(
+                                value = depositMinBep20,
+                                onValueChange = { depositMinBep20 = it.filter { c -> c.isDigit() || c == '.' }.take(8) },
+                                label = "Min Deposit USD (BEP20)",
+                                placeholder = "1.0",
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                testTag = "admin_min_bep20_input",
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(8.dp))
                             ToggleRow("USDT Polygon (Polygon PoS)", depositPolygonEnabled) { depositPolygonEnabled = it }
-                            Spacer(Modifier.height(4.dp))
+                            SoftTextField(
+                                value = depositMinPolygon,
+                                onValueChange = { depositMinPolygon = it.filter { c -> c.isDigit() || c == '.' }.take(8) },
+                                label = "Min Deposit USD (Polygon)",
+                                placeholder = "0.5",
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                testTag = "admin_min_polygon_input",
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(8.dp))
                             ToggleRow("USDT ERC20 (Ethereum Mainnet)", depositErc20Enabled) { depositErc20Enabled = it }
+                            SoftTextField(
+                                value = depositMinErc20,
+                                onValueChange = { depositMinErc20 = it.filter { c -> c.isDigit() || c == '.' }.take(8) },
+                                label = "Min Deposit USD (ERC20)",
+                                placeholder = "2.0",
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                testTag = "admin_min_erc20_input",
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            ToggleRow("Litecoin (LTC)", depositLtcEnabled) { depositLtcEnabled = it }
+                            SoftTextField(
+                                value = depositMinLtc,
+                                onValueChange = { depositMinLtc = it.filter { c -> c.isDigit() || c == '.' }.take(8) },
+                                label = "Min Deposit USD (LTC)",
+                                placeholder = "0.25",
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                testTag = "admin_min_ltc_input",
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            ToggleRow("Binance Pay (USDT)", depositBinanceEnabled) { depositBinanceEnabled = it }
+                            SoftTextField(
+                                value = depositMinBinance,
+                                onValueChange = { depositMinBinance = it.filter { c -> c.isDigit() || c == '.' }.take(8) },
+                                label = "Min Deposit USD (Binance Pay)",
+                                placeholder = "0.10",
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                testTag = "admin_min_binance_input",
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                             Spacer(Modifier.height(8.dp))
                             Text(
-                                text = "When a method is turned off, users will see a friendly unavailable notice prompting them to contact support for manual deposit.",
+                                text = "The server enforces the highest of: $0.10 hard floor, your Admin minimum above, and CryptAPI's live blockchain minimum.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

@@ -958,13 +958,21 @@ private fun DepositsSection(deposits: List<AdminDepositItem>) {
             item {
                 EmptyStateCard(
                     icon = Icons.Filled.Gavel,
-                    message = "No deposits yet. EPS Pay and Binance Pay deposits appear here.",
+                    message = "No deposits yet. Crypto (Instant) and Binance Pay deposits appear here.",
                 )
             }
         } else {
             items(deposits, key = { it.id }) { dep ->
                 val paid = dep.status in listOf("PAID", "COMPLETED", "CREDITED", "VERIFIED")
                 val accent = if (paid) ElectricEmerald else AmberGold
+                val gatewayLabel = when (dep.gateway) {
+                    "CRYPTAPI_LTC" -> "LTC (Litecoin)"
+                    "CRYPTAPI_BEP20" -> "USDT BEP20"
+                    "CRYPTAPI_POLYGON" -> "USDT Polygon"
+                    "CRYPTAPI_ERC20" -> "USDT ERC20"
+                    "BINANCE" -> "Binance Pay"
+                    else -> dep.gateway.replace("CRYPTAPI_", "Crypto ")
+                }
                 GlassCard(accentBorder = accent.copy(alpha = 0.55f), elevation = 4.dp) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -978,7 +986,7 @@ private fun DepositsSection(deposits: List<AdminDepositItem>) {
                                 fontWeight = FontWeight.Bold,
                             )
                             Text(
-                                text = "${dep.gateway.replace("CRYPTAPI_", "USDT ")}${if (dep.bdtAmount > 0.0) " • ৳${String.format(Locale.US, "%.0f", dep.bdtAmount)}" else ""}",
+                                text = "$gatewayLabel${if (dep.bdtAmount > 0.0) " • ৳${String.format(Locale.US, "%.0f", dep.bdtAmount)}" else ""}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
