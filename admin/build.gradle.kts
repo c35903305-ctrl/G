@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.coinmint.admin"
     minSdk = 24
     targetSdk = 37
-    versionCode = 15
-    versionName = "3.4-admin"
+    versionCode = 16
+    versionName = "3.5-admin"
   }
 
   signingConfigs {

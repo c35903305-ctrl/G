@@ -108,6 +108,9 @@ fun AdminMfsVerificationScreen(
     var overview by remember { mutableStateOf(MfsOverviewData()) }
 
     var monitoringEnabled by remember { mutableStateOf(MfsSmsPreferences.isMonitoringEnabled(ctx)) }
+    var syncingNow by remember { mutableStateOf(false) }
+    var lastSyncSummary by remember { mutableStateOf<String?>(null) }
+    var lastSyncIsError by remember { mutableStateOf(false) }
     var showPermissionRationale by remember { mutableStateOf(false) }
     var hasSmsPermission by remember {
         mutableStateOf(
@@ -191,6 +194,31 @@ fun AdminMfsVerificationScreen(
                 .onSuccess { inboxItems = it }
                 .onFailure { onShowMessage(it.message ?: "Could not read SMS inbox.") }
             inboxLoading = false
+        }
+    }
+
+    fun runManualTrustedSync() {
+        if (syncingNow) return
+        if (!AdminSmsInboxReader.hasReadSmsPermission(ctx)) {
+            showPermissionRationale = true
+            return
+        }
+        syncingNow = true
+        lastSyncSummary = null
+        lastSyncIsError = false
+        scope.launch {
+            val result = MfsSmsSyncEngine.syncNow(
+                context = ctx,
+                manual = true,
+                pingId = "manual_${System.currentTimeMillis()}",
+                workerUrlOverride = workerUrl,
+            )
+            val msg = result.summaryMessage()
+            lastSyncSummary = msg
+            lastSyncIsError = !result.ok
+            onShowMessage(msg)
+            syncingNow = false
+            loadOverview()
         }
     }
 
@@ -439,17 +467,39 @@ fun AdminMfsVerificationScreen(
                         }
                         Spacer(Modifier.height(10.dp))
                         Button(
-                            onClick = {
-                                MfsSmsSyncWorker.enqueueNow(ctx, pingId = "manual_${System.currentTimeMillis()}")
-                                onShowMessage("Manual SMS queue sync & heartbeat triggered.")
-                            },
+                            onClick = { runManualTrustedSync() },
+                            enabled = !syncingNow,
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = ElectricEmerald, contentColor = Color.White),
                             modifier = Modifier.fillMaxWidth().height(48.dp).testTag("mfs_manual_sync_btn"),
                         ) {
-                            Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Manual Sync Now", fontWeight = FontWeight.Bold)
+                            if (syncingNow) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Syncing Trusted SMS…", fontWeight = FontWeight.Bold)
+                            } else {
+                                Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Sync Trusted SMS Now", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        lastSyncSummary?.let { summary ->
+                            Spacer(Modifier.height(8.dp))
+                            val bannerTint = if (lastSyncIsError) RoseError else ElectricEmerald
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = bannerTint.copy(alpha = if (dark) 0.22f else 0.12f),
+                                border = BorderStroke(1.dp, bannerTint.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth().testTag("mfs_sync_result_banner"),
+                            ) {
+                                Text(
+                                    text = summary,
+                                    modifier = Modifier.padding(10.dp),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
                         }
                         Spacer(Modifier.height(6.dp))
                         Text(
@@ -615,6 +665,34 @@ fun AdminMfsVerificationScreen(
                                     Text("Grant SMS Permission", fontWeight = FontWeight.Bold)
                                 }
                             } else {
+                                Spacer(Modifier.height(8.dp))
+                                Button(
+                                    onClick = { runManualTrustedSync() },
+                                    enabled = !syncingNow,
+                                    colors = ButtonDefaults.buttonColors(containerColor = ElectricEmerald, contentColor = Color.White),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("mfs_inbox_sync_trusted_btn"),
+                                ) {
+                                    if (syncingNow) {
+                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Syncing Trusted SMS…", fontWeight = FontWeight.Bold)
+                                    } else {
+                                        Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Sync Trusted SMS to Server", fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                lastSyncSummary?.let { summary ->
+                                    Spacer(Modifier.height(6.dp))
+                                    val bannerTint = if (lastSyncIsError) RoseError else ElectricEmerald
+                                    Text(
+                                        text = summary,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = bannerTint,
+                                    )
+                                }
                                 Spacer(Modifier.height(8.dp))
                                 SoftTextField(
                                     value = inboxSearch,

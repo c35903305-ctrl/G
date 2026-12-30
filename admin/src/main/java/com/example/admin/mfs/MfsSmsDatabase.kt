@@ -65,6 +65,9 @@ interface MfsSmsDao {
     @Query("UPDATE queued_mfs_sms SET syncStatus = 'FAILED', retryCount = retryCount + 1, lastError = :error WHERE localId IN (:ids)")
     suspend fun markFailedIncrement(ids: List<Long>, error: String)
 
+    @Query("UPDATE queued_mfs_sms SET syncStatus = 'PENDING', retryCount = 0, lastError = '' WHERE syncStatus = 'FAILED'")
+    suspend fun resetFailedToPending(): Int
+
     @Query("SELECT COUNT(*) FROM queued_mfs_sms WHERE syncStatus = 'PENDING'")
     fun observePendingCount(): Flow<Int>
 

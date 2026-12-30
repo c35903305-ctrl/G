@@ -40,14 +40,16 @@ class MfsSmsReceiver : BroadcastReceiver() {
                 var insertedAny = false
                 val dao = MfsSmsDatabase.getInstance(appCtx).smsDao()
                 for ((sender, bodyAndTs) in grouped) {
-                    // 1. Exact match against Admin-configured Trusted Sender List (empty initially -> ignore all!)
-                    val matchedProvider = MfsSmsPreferences.matchTrustedSenderProvider(appCtx, sender)
-                        ?: continue
+                    // 1. Strict match against Admin-configured Trusted Sender List (empty initially -> ignore all!)
+                    val matchedSender = MfsSmsPreferences.matchTrustedSender(
+                        MfsSmsPreferences.getTrustedSenders(appCtx),
+                        sender,
+                    ) ?: continue
 
                     // 2. Parse only official receive-money bKash/Nagad SMS metadata
                     val parsed = MfsSmsParser.parse(
-                        expectedProvider = matchedProvider,
-                        senderAddress = sender,
+                        expectedProvider = matchedSender.provider,
+                        senderAddress = matchedSender.senderId,
                         body = bodyAndTs.first.toString(),
                         receivedAtMs = bodyAndTs.second,
                     ) ?: continue

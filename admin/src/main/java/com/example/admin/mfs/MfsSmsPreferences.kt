@@ -94,16 +94,32 @@ object MfsSmsPreferences {
     }
 
     /**
-     * Exact match against active trusted senders ONLY.
-     * Returns matched provider ("BKASH" / "NAGAD") or null if untrusted / empty list.
+     * Strict match against active trusted senders ONLY.
+     * Case-insensitive trimmed match; for numeric shortcodes/numbers only, also ignores spaces/hyphens.
+     * Returns matched CachedTrustedSender or null if untrusted / empty list.
      */
-    fun matchTrustedSenderProvider(ctx: Context, senderAddress: String): String? {
+    fun matchTrustedSender(
+        senders: List<CachedTrustedSender>,
+        senderAddress: String,
+    ): CachedTrustedSender? {
         val cleanSender = senderAddress.trim()
-        if (cleanSender.isBlank()) return null
-        val senders = getTrustedSenders(ctx)
-        if (senders.isEmpty()) return null
-        return senders.firstOrNull {
-            it.enabled && it.senderId.equals(cleanSender, ignoreCase = true)
-        }?.provider
+        if (cleanSender.isBlank() || senders.isEmpty()) return null
+        val compactSender = cleanSender.replace(Regex("""[\s\-]"""), "")
+        val isNumericSender = compactSender.isNotEmpty() && compactSender.all { it.isDigit() || it == '+' }
+        return senders.firstOrNull { s ->
+            if (!s.enabled) return@firstOrNull false
+            val target = s.senderId.trim()
+            if (target.equals(cleanSender, ignoreCase = true)) return@firstOrNull true
+            if (isNumericSender) {
+                val compactTarget = target.replace(Regex("""[\s\-]"""), "")
+                if (compactTarget.isNotEmpty() && compactTarget.all { it.isDigit() || it == '+' } && compactTarget == compactSender) {
+                    return@firstOrNull true
+                }
+            }
+            false
+        }
     }
+
+    fun matchTrustedSenderProvider(ctx: Context, senderAddress: String): String? =
+        matchTrustedSender(getTrustedSenders(ctx), senderAddress)?.provider
 }
