@@ -1129,9 +1129,9 @@ class FirestoreRepository(context: Context) {
         }
 
         val fiatAmount = if (option.currency.equals("BDT", ignoreCase = true)) {
-            ProfitCalculator.round2(ProfitCalculator.coinsToBdt(coins, config.coinsPerUsd, usdtToBdtRate))
+            ProfitCalculator.floor2(ProfitCalculator.coinsToBdt(coins, config.coinsPerUsd, usdtToBdtRate))
         } else {
-            ProfitCalculator.round4(ProfitCalculator.coinsToUsd(coins, config.coinsPerUsd))
+            ProfitCalculator.floor4(ProfitCalculator.coinsToUsd(coins, config.coinsPerUsd))
         }.coerceAtLeast(0.01)
 
         val uRef = userRef(uid)

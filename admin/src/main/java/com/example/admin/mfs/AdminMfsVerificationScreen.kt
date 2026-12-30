@@ -26,7 +26,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.MarkEmailRead
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
@@ -57,8 +59,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -95,7 +101,8 @@ fun AdminMfsVerificationScreen(
     val syncedLocal by dao.observeSyncedCount().collectAsStateWithLifecycle(initialValue = 0)
     val failedLocal by dao.observeFailedCount().collectAsStateWithLifecycle(initialValue = 0)
 
-    var tab by remember { mutableIntStateOf(0) } // 0=Dashboard, 1=Transactions, 2=Senders, 3=Manual
+    val clipboard = LocalClipboardManager.current
+    var tab by remember { mutableIntStateOf(0) } // 0=Dashboard, 1=Transactions, 2=SMS Inbox, 3=Senders, 4=Add SMS
     var loading by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
     var overview by remember { mutableStateOf(MfsOverviewData()) }
@@ -168,15 +175,61 @@ fun AdminMfsVerificationScreen(
     var senderIdInput by remember { mutableStateOf("") }
     var senderLabelInput by remember { mutableStateOf("") }
 
-    // Manual transaction form state
-    var userSearchQuery by remember { mutableStateOf("") }
-    var userResults by remember { mutableStateOf<List<MfsUserPickItem>>(emptyList()) }
-    var selectedManualUser by remember { mutableStateOf<MfsUserPickItem?>(null) }
+    // SMS Inbox viewer state (reads device SMS strictly for owner inspection)
+    var hasReadSmsPerm by remember { mutableStateOf(AdminSmsInboxReader.hasReadSmsPermission(ctx)) }
+    var inboxLoading by remember { mutableStateOf(false) }
+    var inboxItems by remember { mutableStateOf<List<DeviceSmsItem>>(emptyList()) }
+    var inboxSearch by remember { mutableStateOf("") }
+    var selectedSms by remember { mutableStateOf<DeviceSmsItem?>(null) }
+
+    fun loadDeviceSmsInbox() {
+        hasReadSmsPerm = AdminSmsInboxReader.hasReadSmsPermission(ctx)
+        if (!hasReadSmsPerm) return
+        inboxLoading = true
+        scope.launch {
+            AdminSmsInboxReader.loadRecentInbox(ctx, limit = 200)
+                .onSuccess { inboxItems = it }
+                .onFailure { onShowMessage(it.message ?: "Could not read SMS inbox.") }
+            inboxLoading = false
+        }
+    }
+
+    LaunchedEffect(tab) {
+        if (tab == 2) loadDeviceSmsInbox()
+    }
+
+    // Missing SMS Entry form state (records UNMATCHED SMS; user verifies via TrxID!)
     var manualProvider by remember { mutableStateOf("BKASH") }
     var manualAmountBdt by remember { mutableStateOf("") }
     var manualTrxId by remember { mutableStateOf("") }
+    var manualSenderAddr by remember { mutableStateOf("") }
     var manualRefCode by remember { mutableStateOf("") }
     var manualNotes by remember { mutableStateOf("") }
+
+    fun addSenderFromInbox(provider: String, senderId: String) {
+        val cleanId = senderId.trim()
+        if (cleanId.isBlank()) return
+        busy = true
+        scope.launch {
+            BackendApiClient.post(
+                "/api/admin/mfs/senders/save",
+                JSONObject()
+                    .put("provider", provider)
+                    .put("senderId", cleanId)
+                    .put("label", "$provider SMS")
+                    .put("enabled", true),
+            ).onSuccess { res ->
+                if (res.optBoolean("ok", false)) {
+                    onShowMessage("Added '$cleanId' as trusted $provider sender!")
+                    selectedSms = null
+                    loadOverview()
+                } else {
+                    onShowMessage(res.optString("error").ifBlank { "Could not save sender." })
+                }
+            }.onFailure { onShowMessage(it.message ?: "Could not save sender.") }
+            busy = false
+        }
+    }
 
     if (showPermissionRationale) {
         AlertDialog(
@@ -240,6 +293,23 @@ fun AdminMfsVerificationScreen(
         )
     }
 
+    selectedSms?.let { sms ->
+        MfsDeviceSmsDetailDialog(
+            sms = sms,
+            busy = busy,
+            onCopySender = {
+                clipboard.setText(AnnotatedString(sms.address))
+                onShowMessage("Copied sender: ${sms.address}")
+            },
+            onCopyBody = {
+                clipboard.setText(AnnotatedString(sms.body))
+                onShowMessage("SMS body copied.")
+            },
+            onAddTrusted = { provider -> addSenderFromInbox(provider, sms.address) },
+            onDismiss = { selectedSms = null },
+        )
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         // Sub-tab selector
         Row(
@@ -253,8 +323,9 @@ fun AdminMfsVerificationScreen(
             listOf(
                 0 to "Dashboard",
                 1 to "Transactions (${overview.records.size})",
-                2 to "Senders (${overview.trustedSenders.size})",
-                3 to "Manual Entry",
+                2 to "SMS Inbox",
+                3 to "Senders (${overview.trustedSenders.size})",
+                4 to "Add SMS",
             ).forEach { (idx, label) ->
                 val active = tab == idx
                 Surface(
@@ -492,7 +563,149 @@ fun AdminMfsVerificationScreen(
                 }
             }
 
-            2 -> LazyColumn(
+            // Tab 2: Device SMS Inbox Viewer (inspect full body & metadata to find Sender Address)
+            2 -> {
+                val trustedSet = remember(overview.trustedSenders) {
+                    overview.trustedSenders.map { it.senderId.trim().lowercase(Locale.US) }.toSet()
+                }
+                val filteredInbox = remember(inboxItems, inboxSearch) {
+                    val q = inboxSearch.trim().lowercase(Locale.US)
+                    if (q.isEmpty()) inboxItems
+                    else inboxItems.filter {
+                        it.address.lowercase(Locale.US).contains(q) || it.body.lowercase(Locale.US).contains(q)
+                    }
+                }
+                val dateFmt = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.US) }
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    item {
+                        GlassCard(accentBorder = CyberCyan) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Device SMS Inbox", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        "Tap any message to view full body & metadata (Sender Address, SIM ID, Thread ID) so you can add exact Sender IDs.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { loadDeviceSmsInbox() },
+                                    modifier = Modifier.testTag("mfs_inbox_refresh_btn"),
+                                ) {
+                                    Icon(Icons.Filled.Refresh, contentDescription = "Reload SMS Inbox")
+                                }
+                            }
+                            if (!hasReadSmsPerm) {
+                                Spacer(Modifier.height(10.dp))
+                                Button(
+                                    onClick = { showPermissionRationale = true },
+                                    colors = ButtonDefaults.buttonColors(containerColor = CyberCyan, contentColor = Color.White),
+                                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("mfs_inbox_grant_btn"),
+                                ) {
+                                    Icon(Icons.Filled.Security, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Grant SMS Permission", fontWeight = FontWeight.Bold)
+                                }
+                            } else {
+                                Spacer(Modifier.height(8.dp))
+                                SoftTextField(
+                                    value = inboxSearch,
+                                    onValueChange = { inboxSearch = it },
+                                    label = "Filter by Sender or Text",
+                                    placeholder = "e.g. bKash, Nagad, TrxID...",
+                                    testTag = "mfs_inbox_search_input",
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
+                    if (hasReadSmsPerm && inboxLoading) {
+                        item {
+                            Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(color = CyberCyan)
+                            }
+                        }
+                    } else if (hasReadSmsPerm && filteredInbox.isEmpty()) {
+                        item {
+                            GlassCard {
+                                Text(
+                                    "No SMS messages found.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    } else if (hasReadSmsPerm) {
+                        items(filteredInbox, key = { it.id }) { sms ->
+                            val isTrusted = sms.address.trim().lowercase(Locale.US) in trustedSet
+                            GlassCard(
+                                onClick = { selectedSms = sms },
+                                accentBorder = if (isTrusted) ElectricEmerald else Color.Transparent,
+                                elevation = 3.dp,
+                                contentPadding = PaddingValues(12.dp),
+                                modifier = Modifier.testTag("mfs_inbox_item_${sms.id}"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(
+                                            text = sms.address.ifBlank { "(Unknown)" },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (isTrusted) ElectricEmerald else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (isTrusted) {
+                                            Surface(shape = CircleShape, color = ElectricEmerald.copy(alpha = 0.16f)) {
+                                                Text(
+                                                    "TRUSTED",
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = ElectricEmerald,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = if (sms.dateMs > 0L) dateFmt.format(Date(sms.dateMs)) else "",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = sms.body,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                    item { Spacer(Modifier.height(14.dp)) }
+                }
+            }
+
+            // Tab 3: Trusted Sender Management
+            3 -> LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -650,76 +863,23 @@ fun AdminMfsVerificationScreen(
                 item { Spacer(Modifier.height(14.dp)) }
             }
 
-            3 -> LazyColumn(
+            // Tab 4: Missing SMS Entry (records UNMATCHED SMS — NO direct wallet credit!)
+            4 -> LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 item {
                     GlassCard(accentBorder = ElectricEmerald) {
-                        Text("Create Manual Deposit Transaction", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("Record Missing Payment SMS", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(4.dp))
                         Text(
-                            "Atomically credits the user's Advertiser Wallet with duplicate TrxID protection and audit logging.",
+                            "If a bKash or Nagad SMS was missed by auto-sync, enter its details here. " +
+                                "This does NOT credit any wallet directly — once the user submits this TrxID in \"অটো ভেরিফাই হয়নি?\", the system verifies & credits automatically.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Spacer(Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SoftTextField(
-                                value = userSearchQuery,
-                                onValueChange = { userSearchQuery = it },
-                                label = "Find User (name, email, or UID)",
-                                placeholder = "Search user...",
-                                testTag = "mfs_manual_user_search",
-                                modifier = Modifier.weight(1f),
-                            )
-                            Button(
-                                onClick = {
-                                    scope.launch {
-                                        BackendApiClient.post("/api/admin/mfs/users/search", JSONObject().put("query", userSearchQuery.trim()))
-                                            .onSuccess { res ->
-                                                val arr = res.optJSONArray("users")
-                                                val list = mutableListOf<MfsUserPickItem>()
-                                                if (arr != null) {
-                                                    for (i in 0 until arr.length()) {
-                                                        val o = arr.optJSONObject(i) ?: continue
-                                                        list += MfsUserPickItem(o.optString("userId"), o.optString("displayName"), o.optString("email"))
-                                                    }
-                                                }
-                                                userResults = list
-                                            }
-                                            .onFailure { onShowMessage(it.message ?: "Search failed") }
-                                    }
-                                },
-                                modifier = Modifier.padding(top = 22.dp).height(52.dp).testTag("mfs_manual_search_btn"),
-                            ) { Text("Find") }
-                        }
-                        selectedManualUser?.let { u ->
-                            Spacer(Modifier.height(8.dp))
-                            Surface(shape = RoundedCornerShape(10.dp), color = ElectricEmerald.copy(alpha = 0.14f), modifier = Modifier.fillMaxWidth()) {
-                                Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = ElectricEmerald, modifier = Modifier.size(18.dp))
-                                    Text("Selected: ${u.displayName} (${u.email})", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                        if (userResults.isNotEmpty() && selectedManualUser == null) {
-                            Spacer(Modifier.height(8.dp))
-                            userResults.take(5).forEach { u ->
-                                Surface(
-                                    onClick = { selectedManualUser = u },
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                                ) {
-                                    Column(modifier = Modifier.padding(10.dp)) {
-                                        Text(u.displayName, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                                        Text("${u.email} • ${u.userId.take(12)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(12.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf("BKASH" to BkashPink, "NAGAD" to NagadOrange).forEach { (p, col) ->
                                 val active = manualProvider == p
@@ -727,7 +887,7 @@ fun AdminMfsVerificationScreen(
                                     onClick = { manualProvider = p },
                                     shape = RoundedCornerShape(12.dp),
                                     color = if (active) col else MaterialTheme.colorScheme.surfaceVariant,
-                                    modifier = Modifier.weight(1f).height(48.dp),
+                                    modifier = Modifier.weight(1f).height(48.dp).testTag("mfs_add_sms_provider_${p.lowercase(Locale.US)}"),
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Text(if (p == "BKASH") "bKash" else "Nagad", fontWeight = FontWeight.Bold, color = if (active) Color.White else MaterialTheme.colorScheme.onSurface)
@@ -735,47 +895,60 @@ fun AdminMfsVerificationScreen(
                                 }
                             }
                         }
-                        Spacer(Modifier.height(8.dp))
-                        SoftTextField(
-                            value = manualAmountBdt,
-                            onValueChange = { manualAmountBdt = it.filter { c -> c.isDigit() || c == '.' }.take(10) },
-                            label = "Amount (BDT) *",
-                            placeholder = "e.g. 500",
-                            testTag = "mfs_manual_amount_input",
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(10.dp))
                         SoftTextField(
                             value = manualTrxId,
-                            onValueChange = { manualTrxId = it.trim().take(40) },
+                            onValueChange = { manualTrxId = it.uppercase(Locale.US).filter { c -> c.isLetterOrDigit() }.take(40) },
                             label = "Transaction ID (TrxID) *",
-                            placeholder = "Unique TrxID",
+                            placeholder = "e.g. BL72K8M9PQ",
+                            singleLine = true,
                             testTag = "mfs_manual_trxid_input",
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Spacer(Modifier.height(8.dp))
                         SoftTextField(
+                            value = manualAmountBdt,
+                            onValueChange = { manualAmountBdt = it.filter { c -> c.isDigit() || c == '.' }.take(10) },
+                            label = "Amount Received (BDT) *",
+                            placeholder = "e.g. 500",
+                            singleLine = true,
+                            testTag = "mfs_manual_amount_input",
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        SoftTextField(
+                            value = manualSenderAddr,
+                            onValueChange = { manualSenderAddr = it.trim().take(48) },
+                            label = "Sender Address / Number (optional)",
+                            placeholder = "e.g. bKash or 01XXXXXXXXX",
+                            singleLine = true,
+                            testTag = "mfs_manual_sender_input",
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        SoftTextField(
                             value = manualRefCode,
-                            onValueChange = { manualRefCode = it.trim().take(20) },
+                            onValueChange = { manualRefCode = it.uppercase(Locale.US).trim().take(20) },
                             label = "Reference Code (optional)",
                             placeholder = "MX...",
+                            singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Spacer(Modifier.height(8.dp))
                         SoftTextField(
                             value = manualNotes,
                             onValueChange = { manualNotes = it.take(300) },
-                            label = "Admin Notes",
-                            placeholder = "Reason / verification note",
+                            label = "Notes (optional)",
+                            placeholder = "e.g. SMS missed while phone offline",
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Spacer(Modifier.height(12.dp))
                         Button(
                             onClick = {
-                                val u = selectedManualUser
                                 val amt = manualAmountBdt.toDoubleOrNull() ?: 0.0
-                                if (u == null || amt <= 0.0 || manualTrxId.trim().length < 4) {
-                                    onShowMessage("Select a user, valid BDT amount, and TrxID.")
+                                val cleanTrx = manualTrxId.trim().uppercase(Locale.US)
+                                if (amt <= 0.0 || cleanTrx.length < 4) {
+                                    onShowMessage("Enter a valid TrxID and BDT amount.")
                                     return@Button
                                 }
                                 busy = true
@@ -783,26 +956,25 @@ fun AdminMfsVerificationScreen(
                                     BackendApiClient.post(
                                         "/api/admin/mfs/transaction/manual-create",
                                         JSONObject()
-                                            .put("userId", u.userId)
                                             .put("provider", manualProvider)
                                             .put("amountBdt", amt)
-                                            .put("trxId", manualTrxId.trim())
+                                            .put("trxId", cleanTrx)
+                                            .put("senderAddress", manualSenderAddr.trim())
                                             .put("referenceCode", manualRefCode.trim())
                                             .put("notes", manualNotes.trim()),
                                     ).onSuccess { res ->
                                         if (res.optBoolean("ok", false)) {
-                                            onShowMessage("Credited $${String.format(Locale.US, "%.2f", res.optDouble("amountUsd", 0.0))} successfully!")
-                                            selectedManualUser = null
-                                            userResults = emptyList()
+                                            onShowMessage("Missing SMS saved ($cleanTrx • ৳${amt.toInt()}). Ready for user TrxID verification!")
                                             manualAmountBdt = ""
                                             manualTrxId = ""
+                                            manualSenderAddr = ""
                                             manualRefCode = ""
                                             manualNotes = ""
                                             loadOverview()
                                         } else {
-                                            onShowMessage(res.optString("error").ifBlank { "Manual create failed." })
+                                            onShowMessage(res.optString("error").ifBlank { "Could not save SMS record." })
                                         }
-                                    }.onFailure { onShowMessage(it.message ?: "Manual create failed.") }
+                                    }.onFailure { onShowMessage(it.message ?: "Could not save SMS record.") }
                                     busy = false
                                 }
                             },
@@ -812,7 +984,7 @@ fun AdminMfsVerificationScreen(
                             modifier = Modifier.fillMaxWidth().height(50.dp).testTag("mfs_manual_submit_btn"),
                         ) {
                             if (busy) CircularProgressIndicator(color = Color.White, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                            else Text("Create & Credit Wallet", fontWeight = FontWeight.Bold)
+                            else Text("Save Missing SMS for Matching", fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -940,6 +1112,94 @@ private fun MfsTransactionDetailsDialog(
                         enabled = !busy,
                         modifier = Modifier.fillMaxWidth().height(48.dp),
                     ) { Text("Flag as Suspicious", color = AmberGold) }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
+}
+
+@Composable
+private fun MfsDeviceSmsDetailDialog(
+    sms: DeviceSmsItem,
+    busy: Boolean,
+    onCopySender: () -> Unit,
+    onCopyBody: () -> Unit,
+    onAddTrusted: (provider: String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val fmt = remember { SimpleDateFormat("dd MMM yyyy, hh:mm:ss a", Locale.US) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = sms.address.ifBlank { "(Unknown Sender)" },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = onCopySender) {
+                    Icon(Icons.Filled.ContentCopy, contentDescription = "Copy sender address")
+                }
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Sender Address & Metadata", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f), modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("Address: ${sms.address}", style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), fontWeight = FontWeight.Bold)
+                        Text("Date: ${if (sms.dateMs > 0L) fmt.format(Date(sms.dateMs)) else "—"}", style = MaterialTheme.typography.labelSmall)
+                        Text("Message ID: ${sms.id} • Thread ID: ${sms.threadId}", style = MaterialTheme.typography.labelSmall)
+                        Text("SIM / Sub ID: ${sms.subId} • Type: ${sms.type} • Read: ${sms.read}", style = MaterialTheme.typography.labelSmall)
+                        Text("Service Center: ${sms.serviceCenter}", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Full SMS Body", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    TextButton(onClick = onCopyBody) {
+                        Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Copy")
+                    }
+                }
+                Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f), modifier = Modifier.fillMaxWidth()) {
+                    SelectionContainer {
+                        Text(
+                            text = sms.body,
+                            modifier = Modifier.padding(10.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+                if (sms.address.isNotBlank()) {
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                    Text("Add Sender to Trusted List:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { onAddTrusted("BKASH") },
+                            enabled = !busy,
+                            colors = ButtonDefaults.buttonColors(containerColor = BkashPink, contentColor = Color.White),
+                            modifier = Modifier.weight(1f).height(48.dp),
+                        ) { Text("+ bKash", maxLines = 1, fontWeight = FontWeight.Bold) }
+                        Button(
+                            onClick = { onAddTrusted("NAGAD") },
+                            enabled = !busy,
+                            colors = ButtonDefaults.buttonColors(containerColor = NagadOrange, contentColor = Color.White),
+                            modifier = Modifier.weight(1f).height(48.dp),
+                        ) { Text("+ Nagad", maxLines = 1, fontWeight = FontWeight.Bold) }
+                    }
                 }
             }
         },

@@ -431,9 +431,9 @@ private fun WithdrawFormPage(
     val coinsLong = coinsInput.toLongOrNull() ?: 0L
     val isBdt = option.currency.equals("BDT", ignoreCase = true)
     val estReceive = if (isBdt) {
-        "৳${ProfitCalculator.round2(ProfitCalculator.coinsToBdt(coinsLong, cfg.coinsPerUsd, state.usdtToBdtRate))}"
+        "৳${ProfitCalculator.floor2(ProfitCalculator.coinsToBdt(coinsLong, cfg.coinsPerUsd, state.usdtToBdtRate))}"
     } else {
-        "${ProfitCalculator.round4(ProfitCalculator.coinsToUsd(coinsLong, cfg.coinsPerUsd))} ${option.currency}"
+        "${ProfitCalculator.floor4(ProfitCalculator.coinsToUsd(coinsLong, cfg.coinsPerUsd))} ${option.currency}"
     }
     val isValidAcc = AppConstants.isValidWithdrawAddress(option.currency, option.network, accountInput)
     val canSubmit = !state.isBusy && !dailyLimitReached && isValidAcc && coinsLong >= ruleMinLeaves && coinsLong <= balance

@@ -208,6 +208,7 @@ fun AdvertiserCryptoInstantPage(
                                 estimatedFeeUsd = o.optDouble("estimatedFeeUsd", 0.05).coerceAtLeast(0.0),
                                 serviceFeePercent = o.optDouble("serviceFeePercent", 1.0).coerceIn(0.0, 5.0),
                                 live = o.optBoolean("live", false),
+                                etaLabel = o.optString("etaLabel").ifBlank { defaultCryptApiEta(netKey) },
                             )
                         }
                         if (parsed.isNotEmpty()) networks = parsed
@@ -1315,7 +1316,15 @@ private fun SummaryRow(
     }
 }
 
-private fun defaultCryptApiNetworks(gw: MarketplaceGateways, config: AppConfig): List<CryptApiNetworkInfo> {
+internal fun defaultCryptApiEta(network: String): String = when (network.uppercase(Locale.US)) {
+    "POLYGON" -> "~1–2 min"
+    "BEP20" -> "~1–3 min"
+    "ERC20" -> "~5–10 min"
+    "LTC" -> "~5–15 min"
+    else -> "~2–5 min"
+}
+
+internal fun defaultCryptApiNetworks(gw: MarketplaceGateways, config: AppConfig): List<CryptApiNetworkInfo> {
     val ltcMinUsd = max(HARD_MIN_DEPOSIT_USD, max(config.depositMinLtcUsd, gw.depositMinLtcUsd))
     val polyMinUsd = max(HARD_MIN_DEPOSIT_USD, max(config.depositMinPolygonUsd, gw.depositMinPolygonUsd))
     val bepMinUsd = max(HARD_MIN_DEPOSIT_USD, max(config.depositMinBep20Usd, gw.depositMinBep20Usd))
@@ -1340,6 +1349,7 @@ private fun defaultCryptApiNetworks(gw: MarketplaceGateways, config: AppConfig):
             minimumUsd = ltcMinUsd,
             estimatedFeeUsd = 0.02,
             serviceFeePercent = 1.0,
+            etaLabel = "~5–15 min",
         ),
         CryptApiNetworkInfo(
             network = "POLYGON",
@@ -1360,6 +1370,7 @@ private fun defaultCryptApiNetworks(gw: MarketplaceGateways, config: AppConfig):
             minimumUsd = polyMinUsd,
             estimatedFeeUsd = 0.03,
             serviceFeePercent = 1.0,
+            etaLabel = "~1–2 min",
         ),
         CryptApiNetworkInfo(
             network = "BEP20",
@@ -1380,6 +1391,7 @@ private fun defaultCryptApiNetworks(gw: MarketplaceGateways, config: AppConfig):
             minimumUsd = bepMinUsd,
             estimatedFeeUsd = 0.05,
             serviceFeePercent = 1.0,
+            etaLabel = "~1–3 min",
         ),
         CryptApiNetworkInfo(
             network = "ERC20",
@@ -1400,6 +1412,7 @@ private fun defaultCryptApiNetworks(gw: MarketplaceGateways, config: AppConfig):
             minimumUsd = ercMinUsd,
             estimatedFeeUsd = 1.25,
             serviceFeePercent = 1.0,
+            etaLabel = "~5–10 min",
         ),
     )
 }
@@ -1413,10 +1426,10 @@ private fun ceilCoin(value: Double, decimals: Int): Double {
 private fun fmtUsdt(amount: Double, decimals: Int = 2): String =
     String.format(Locale.US, "%.${decimals}f", amount.coerceAtLeast(0.0))
 
-private fun fmtCoin(amount: Double, decimals: Int): String =
+internal fun fmtCoin(amount: Double, decimals: Int): String =
     String.format(Locale.US, "%.${decimals}f", amount.coerceAtLeast(0.0))
 
-private fun fmtCoinCompact(amount: Double, maxDecimals: Int): String {
+internal fun fmtCoinCompact(amount: Double, maxDecimals: Int): String {
     val s = String.format(Locale.US, "%.${maxDecimals}f", amount.coerceAtLeast(0.0))
     return if (s.contains(".")) s.trimEnd('0').let { if (it.endsWith(".")) "${it}00" else it } else s
 }

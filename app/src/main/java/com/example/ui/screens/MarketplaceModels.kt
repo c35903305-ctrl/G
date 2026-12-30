@@ -187,6 +187,9 @@ data class MarketplaceGateways(
     val commissionPercent: Int = 10,
     val coinsPerUsd: Long = 1000L,
     val usdToBdtRate: Double = 120.0,
+    val usdToBdtSource: String = "",
+    val binanceEtaLabel: String = "Instant",
+    val mfsEtaLabel: String = "~1–3 min",
 )
 
 data class CryptApiNetworkInfo(
@@ -209,6 +212,7 @@ data class CryptApiNetworkInfo(
     val estimatedFeeUsd: Double,
     val serviceFeePercent: Double,
     val live: Boolean = false,
+    val etaLabel: String = "",
 )
 
 data class MarketplaceWallet(
@@ -472,13 +476,22 @@ data class MarketplaceDeposit(
     fun effectiveStatus(nowMs: Long = System.currentTimeMillis()): String =
         if (isSessionExpired(nowMs)) "EXPIRED" else status
 
-    fun displayProvider(): String = when (provider.uppercase()) {
-        "EPS" -> "EPS Pay"
-        "CRYPTAPI_BEP20" -> "USDT BEP20"
-        "CRYPTAPI_POLYGON" -> "USDT Polygon"
-        "CRYPTAPI_ERC20" -> "USDT ERC20"
-        "CRYPTAPI_LTC" -> "Litecoin (LTC)"
-        else -> "Binance Pay"
+    fun displayProvider(): String {
+        val p = provider.uppercase()
+        val n = network.uppercase()
+        return when {
+            p == "BKASH" || p == "MFS_BKASH" -> "bKash"
+            p == "NAGAD" || p == "MFS_NAGAD" -> "Nagad"
+            p == "BINANCE" || p == "BINANCE_PAY" -> "Binance Pay"
+            p == "EPS" -> "EPS Pay"
+            p == "CRYPTAPI_BEP20" || (p.startsWith("CRYPTAPI") && n == "BEP20") -> "USDT BEP20"
+            p == "CRYPTAPI_POLYGON" || (p.startsWith("CRYPTAPI") && n == "POLYGON") -> "USDT Polygon"
+            p == "CRYPTAPI_ERC20" || (p.startsWith("CRYPTAPI") && n == "ERC20") -> "USDT ERC20"
+            p == "CRYPTAPI_LTC" || (p.startsWith("CRYPTAPI") && n == "LTC") -> "Litecoin (LTC)"
+            n.isNotBlank() -> n
+            p.isNotBlank() -> p.replace("_", " ")
+            else -> "Deposit"
+        }
     }
 }
 
@@ -605,6 +618,9 @@ fun parseMarketplaceOverview(json: JSONObject): MarketplaceOverview {
             commissionPercent = g.optInt("commissionPercent", 10),
             coinsPerUsd = g.optLong("coinsPerUsd", 1000L),
             usdToBdtRate = g.optDouble("usdToBdtRate", 120.0),
+            usdToBdtSource = g.optString("usdToBdtSource").trim(),
+            binanceEtaLabel = g.optString("binanceEtaLabel", "Instant").ifBlank { "Instant" },
+            mfsEtaLabel = g.optString("mfsEtaLabel", "~1–3 min").ifBlank { "~1–3 min" },
         ),
         wallet = MarketplaceWallet(
             availableUsd = w.optDouble("availableUsd", 0.0),

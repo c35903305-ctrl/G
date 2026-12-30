@@ -86,11 +86,14 @@ data class MfsMethodInfo(
     val label: String,
     val enabled: Boolean,
     val configured: Boolean,
+    val adminEnabled: Boolean = true,
+    val disabledReason: String = "",
     val receiveNumber: String,
     val minAmountBdt: Double,
     val minAmountUsd: Double,
     val logoUrl: String,
     val priority: Boolean,
+    val etaLabel: String = "~1–3 min",
 )
 
 data class MfsDepositRequest(
@@ -104,6 +107,10 @@ data class MfsDepositRequest(
     val status: String,
     val trxId: String = "",
     val note: String = "",
+    val createdAt: String = "",
+    val createdAtMs: Long = 0L,
+    val rateSource: String = "",
+    val etaLabel: String = "~1–3 min",
 )
 
 fun parseMfsDepositRequest(obj: JSONObject): MfsDepositRequest = MfsDepositRequest(
@@ -117,36 +124,57 @@ fun parseMfsDepositRequest(obj: JSONObject): MfsDepositRequest = MfsDepositReque
     status = obj.optString("status", "WAITING_PAYMENT").uppercase(Locale.US),
     trxId = obj.optString("trxId"),
     note = obj.optString("note"),
+    createdAt = obj.optString("createdAt"),
+    createdAtMs = obj.optLong("createdAtMs", 0L),
+    rateSource = obj.optString("rateSource"),
+    etaLabel = obj.optString("etaLabel", "~1–3 min").ifBlank { "~1–3 min" },
 )
 
-private fun defaultMfsMethods(gw: MarketplaceGateways, config: AppConfig, rate: Double): List<MfsMethodInfo> {
+internal fun defaultMfsMethods(gw: MarketplaceGateways, config: AppConfig, rate: Double): List<MfsMethodInfo> {
     val safeRate = if (rate > 1.0) rate else 120.0
     val bkNum = gw.depositBkashNumber.ifBlank { config.depositBkashNumber }
+    val bkAdminOn = gw.depositBkashEnabled && config.depositBkashEnabled
     val bkMin = maxOf(10.0, if (gw.depositMinBkashBdt > 0.0) gw.depositMinBkashBdt else config.depositMinBkashBdt)
     val ngNum = gw.depositNagadNumber.ifBlank { config.depositNagadNumber }
+    val ngAdminOn = gw.depositNagadEnabled && config.depositNagadEnabled
     val ngMin = maxOf(10.0, if (gw.depositMinNagadBdt > 0.0) gw.depositMinNagadBdt else config.depositMinNagadBdt)
+    val eta = gw.mfsEtaLabel.ifBlank { "~1–3 min" }
     return listOf(
         MfsMethodInfo(
             provider = "BKASH",
             label = "bKash",
-            enabled = (gw.depositBkashEnabled && config.depositBkashEnabled) && bkNum.isNotBlank(),
+            enabled = bkAdminOn && bkNum.isNotBlank(),
             configured = bkNum.isNotBlank(),
+            adminEnabled = bkAdminOn,
+            disabledReason = when {
+                !bkAdminOn -> "ADMIN_DISABLED"
+                bkNum.isBlank() -> "NUMBER_NOT_SET"
+                else -> ""
+            },
             receiveNumber = bkNum,
             minAmountBdt = bkMin,
-            minAmountUsd = bkMin / safeRate,
+            minAmountUsd = kotlin.math.ceil((bkMin / safeRate) * 100.0 - 1e-9) / 100.0,
             logoUrl = config.depositLogoBkashUrl.ifBlank { gw.depositLogoBkashUrl },
             priority = config.depositPriorityBkash || gw.depositPriorityBkash,
+            etaLabel = eta,
         ),
         MfsMethodInfo(
             provider = "NAGAD",
             label = "Nagad",
-            enabled = (gw.depositNagadEnabled && config.depositNagadEnabled) && ngNum.isNotBlank(),
+            enabled = ngAdminOn && ngNum.isNotBlank(),
             configured = ngNum.isNotBlank(),
+            adminEnabled = ngAdminOn,
+            disabledReason = when {
+                !ngAdminOn -> "ADMIN_DISABLED"
+                ngNum.isBlank() -> "NUMBER_NOT_SET"
+                else -> ""
+            },
             receiveNumber = ngNum,
             minAmountBdt = ngMin,
-            minAmountUsd = ngMin / safeRate,
+            minAmountUsd = kotlin.math.ceil((ngMin / safeRate) * 100.0 - 1e-9) / 100.0,
             logoUrl = config.depositLogoNagadUrl.ifBlank { gw.depositLogoNagadUrl },
             priority = config.depositPriorityNagad || gw.depositPriorityNagad,
+            etaLabel = eta,
         ),
     )
 }
@@ -206,11 +234,14 @@ fun AdvertiserMfsDepositPage(
                                         label = o.optString("label"),
                                         enabled = o.optBoolean("enabled", false),
                                         configured = o.optBoolean("configured", false),
+                                        adminEnabled = o.optBoolean("adminEnabled", true),
+                                        disabledReason = o.optString("disabledReason"),
                                         receiveNumber = o.optString("receiveNumber"),
                                         minAmountBdt = o.optDouble("minAmountBdt", 20.0).coerceAtLeast(10.0),
                                         minAmountUsd = o.optDouble("minAmountUsd", 0.0),
                                         logoUrl = o.optString("logoUrl").trim(),
                                         priority = o.optBoolean("priority", false),
+                                        etaLabel = o.optString("etaLabel", "~1–3 min").ifBlank { "~1–3 min" },
                                     ),
                                 )
                             }
@@ -333,7 +364,7 @@ fun AdvertiserMfsDepositPage(
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = if (isBn) "ইনস্ট্যান্ট • নো ফি • কোনো সময়সীমা নেই" else "Instant • No Fee • No Expiry",
+                        text = if (isBn) "${currentReq.etaLabel} • নো ফি • কোনো সময়সীমা নেই" else "${currentReq.etaLabel} • No Fee • No Expiry",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -879,7 +910,11 @@ fun AdvertiserMfsDepositPage(
                         )
                         if (!method.enabled || !method.configured) {
                             Text(
-                                text = if (isBn) "সাময়িকভাবে বন্ধ আছে" else "Temporarily unavailable",
+                                text = when (method.disabledReason) {
+                                    "NUMBER_NOT_SET" -> if (isBn) "রিসিভিং নাম্বার এখনো সেট করা হয়নি (Admin Settings)" else "Receiving number not configured in Admin Settings"
+                                    "ADMIN_DISABLED" -> if (isBn) "অ্যাডমিন কর্তৃক সাময়িকভাবে বন্ধ আছে" else "Temporarily disabled by admin"
+                                    else -> if (isBn) "সাময়িকভাবে বন্ধ আছে" else "Temporarily unavailable"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = RoseError,
                             )

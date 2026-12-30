@@ -1,6 +1,8 @@
 package com.example.core
 
+import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.pow
 import kotlin.math.roundToLong
 
 data class ProfitSplit(
@@ -40,5 +42,34 @@ object ProfitCalculator {
 
     fun round4(value: Double): Double {
         return (value * 10000.0).roundToLong() / 10000.0
+    }
+
+    fun floor2(value: Double): Double {
+        return floor(value * 100.0 + 1e-9) / 100.0
+    }
+
+    fun floor4(value: Double): Double {
+        return floor(value * 10000.0 + 1e-9) / 10000.0
+    }
+
+    fun floorBdt(value: Double): Long {
+        if (!value.isFinite() || value <= 0.0) return 0L
+        return floor(value + 1e-9).toLong()
+    }
+
+    fun ceil2(value: Double): Double {
+        if (!value.isFinite() || value <= 0.0) return 0.0
+        return ceil(value * 100.0 - 1e-9) / 100.0
+    }
+
+    fun ceilBdt(value: Double): Long {
+        if (!value.isFinite() || value <= 0.0) return 0L
+        return ceil(value - 1e-9).toLong()
+    }
+
+    fun ceilCoin(value: Double, decimals: Int = 4): Double {
+        if (!value.isFinite() || value <= 0.0) return 0.0
+        val factor = 10.0.pow(decimals.coerceIn(0, 8))
+        return ceil(value * factor - 1e-12) / factor
     }
 }
