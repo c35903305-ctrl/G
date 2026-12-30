@@ -1044,6 +1044,7 @@ function defaultAdvWallet(uid) {
 }
 
 const HARD_MIN_DEPOSIT_USD = 0.10;
+const CRYPTAPI_SESSION_TTL_MS = 30 * 60 * 1000; // 30-minute pending deposit session timer
 
 const CRYPTAPI_NETWORKS = {
   BEP20: {
@@ -1056,6 +1057,8 @@ const CRYPTAPI_NETWORKS = {
     envKey: "CRYPTAPI_WALLET_BEP20",
     appFlag: "depositCryptApiBep20Enabled",
     minFlag: "depositMinBep20Usd",
+    logoFlag: "depositLogoBep20Url",
+    priorityFlag: "depositPriorityBep20",
     isStablecoin: true,
     decimals: 4,
     fallbackMin: 1.0,
@@ -1072,6 +1075,8 @@ const CRYPTAPI_NETWORKS = {
     envKey: "CRYPTAPI_WALLET_POLYGON",
     appFlag: "depositCryptApiPolygonEnabled",
     minFlag: "depositMinPolygonUsd",
+    logoFlag: "depositLogoPolygonUrl",
+    priorityFlag: "depositPriorityPolygon",
     isStablecoin: true,
     decimals: 4,
     fallbackMin: 0.5,
@@ -1088,6 +1093,8 @@ const CRYPTAPI_NETWORKS = {
     envKey: "CRYPTAPI_WALLET_ERC20",
     appFlag: "depositCryptApiErc20Enabled",
     minFlag: "depositMinErc20Usd",
+    logoFlag: "depositLogoErc20Url",
+    priorityFlag: "depositPriorityErc20",
     isStablecoin: true,
     decimals: 4,
     fallbackMin: 2.0,
@@ -1104,11 +1111,13 @@ const CRYPTAPI_NETWORKS = {
     envKey: "CRYPTAPI_WALLET_LTC",
     appFlag: "depositCryptApiLtcEnabled",
     minFlag: "depositMinLtcUsd",
+    logoFlag: "depositLogoLtcUrl",
+    priorityFlag: "depositPriorityLtc",
     isStablecoin: false,
     decimals: 8,
     fallbackMin: 0.002,
     fallbackFeeUsd: 0.02,
-    fallbackPriceUsd: 80.0,
+    fallbackPriceUsd: 0.0,
   },
 };
 
@@ -1122,10 +1131,36 @@ function ceilUsd2(val) {
   return Math.ceil(n * 100 - 1e-9) / 100;
 }
 
+function ceilCoin(val, decimals = 8) {
+  const n = Number(val || 0);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  const f = Math.pow(10, decimals);
+  return Math.ceil(n * f - 1e-9) / f;
+}
+
 function effectiveAdminMinUsd(appCfg, minFlag, fallbackUsd = HARD_MIN_DEPOSIT_USD) {
   const raw = Number(appCfg?.[minFlag]);
   const base = Number.isFinite(raw) && raw > 0 ? raw : fallbackUsd;
   return Math.max(HARD_MIN_DEPOSIT_USD, Math.min(5000, Math.round(base * 100) / 100));
+}
+
+function depositSessionExpiryMs(d = {}) {
+  const stored = Number(d.expiresAtMs || 0);
+  if (Number.isFinite(stored) && stored > 0) return stored;
+  const createdMs = Date.parse(String(d.createdAt || ""));
+  if (Number.isFinite(createdMs) && createdMs > 0) return createdMs + CRYPTAPI_SESSION_TTL_MS;
+  return 0;
+}
+
+function withDepositSessionState(d = {}, nowMs = Date.now()) {
+  const provider = String(d.provider || "").toUpperCase();
+  const rawStatus = String(d.status || "PENDING").toUpperCase();
+  const isCryptApi = provider.startsWith("CRYPTAPI_");
+  const expiresAtMs = isCryptApi ? depositSessionExpiryMs(d) : Number(d.expiresAtMs || 0);
+  const effectiveStatus = (isCryptApi && rawStatus === "PENDING" && expiresAtMs > 0 && nowMs >= expiresAtMs)
+    ? "EXPIRED"
+    : rawStatus;
+  return { ...d, status: effectiveStatus, expiresAtMs };
 }
 
 function normalizeCryptApiNetwork(raw) {
@@ -1182,6 +1217,26 @@ function mpGatewayStatus(env, appCfg = {}) {
     depositMinErc20Usd: effectiveAdminMinUsd(appCfg, "depositMinErc20Usd", 2.0),
     depositMinLtcUsd: effectiveAdminMinUsd(appCfg, "depositMinLtcUsd", 0.25),
     depositMinBinanceUsd: effectiveAdminMinUsd(appCfg, "depositMinBinanceUsd", 0.10),
+    depositLogoBep20Url: safeHttpUrl(appCfg.depositLogoBep20Url || ""),
+    depositLogoPolygonUrl: safeHttpUrl(appCfg.depositLogoPolygonUrl || ""),
+    depositLogoErc20Url: safeHttpUrl(appCfg.depositLogoErc20Url || ""),
+    depositLogoLtcUrl: safeHttpUrl(appCfg.depositLogoLtcUrl || ""),
+    depositLogoBinanceUrl: safeHttpUrl(appCfg.depositLogoBinanceUrl || ""),
+    depositPriorityBep20: appCfg.depositPriorityBep20 === true,
+    depositPriorityPolygon: appCfg.depositPriorityPolygon === true,
+    depositPriorityErc20: appCfg.depositPriorityErc20 === true,
+    depositPriorityLtc: appCfg.depositPriorityLtc === true,
+    depositPriorityBinance: appCfg.depositPriorityBinance !== false,
+    depositBkashEnabled: appCfg.depositBkashEnabled !== false,
+    depositNagadEnabled: appCfg.depositNagadEnabled !== false,
+    depositBkashNumber: String(appCfg.depositBkashNumber || "").trim(),
+    depositNagadNumber: String(appCfg.depositNagadNumber || "").trim(),
+    depositMinBkashBdt: Math.max(1, Math.min(100000, Number(appCfg.depositMinBkashBdt ?? 20) || 20)),
+    depositMinNagadBdt: Math.max(1, Math.min(100000, Number(appCfg.depositMinNagadBdt ?? 20) || 20)),
+    depositLogoBkashUrl: safeHttpUrl(appCfg.depositLogoBkashUrl || ""),
+    depositLogoNagadUrl: safeHttpUrl(appCfg.depositLogoNagadUrl || ""),
+    depositPriorityBkash: appCfg.depositPriorityBkash === true,
+    depositPriorityNagad: appCfg.depositPriorityNagad === true,
     binanceMode: "PERSONAL_ID",
     binancePayId,
     imgbbConfigured,
@@ -1262,13 +1317,54 @@ async function verifyCryptApiRsaSignature(payloadStr, sigBase64) {
   return false;
 }
 
+async function fetchLiveLtcSpotUsd() {
+  // Multi-source public spot price lookup — NEVER invent a fake $80 fallback!
+  const sources = [
+    async () => {
+      const r = await fetch("https://api.coingecko.com/api/v3/simple/price?ids=litecoin&vs_currencies=usd", {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(4000),
+      });
+      if (!r.ok) return 0;
+      const j = await r.json().catch(() => ({}));
+      return Number(j?.litecoin?.usd || 0);
+    },
+    async () => {
+      const r = await fetch("https://api.coinbase.com/v2/prices/LTC-USD/spot", {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(4000),
+      });
+      if (!r.ok) return 0;
+      const j = await r.json().catch(() => ({}));
+      return Number(j?.data?.amount || 0);
+    },
+    async () => {
+      const r = await fetch("https://api.binance.com/api/v3/ticker/price?symbol=LTCUSDT", {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(4000),
+      });
+      if (!r.ok) return 0;
+      const j = await r.json().catch(() => ({}));
+      return Number(j?.price || 0);
+    },
+  ];
+  for (const fn of sources) {
+    try {
+      const p = await fn();
+      if (Number.isFinite(p) && p > 0) return p;
+    } catch {}
+  }
+  return 0;
+}
+
 async function fetchCryptApiInfo(net) {
   const now = Date.now();
   const cached = CRYPTAPI_INFO_CACHE.get(net.ticker);
-  if (cached && now - cached.fetchedAtMs < 2 * 60_000) return cached.data;
+  if (cached && cached.data.priceUsd > 0 && now - cached.fetchedAtMs < 2 * 60_000) return cached.data;
   try {
     const res = await fetch(`https://api.cryptapi.io/${net.ticker}/info/?prices=1`, {
       headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(5000),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const j = await res.json();
@@ -1281,46 +1377,41 @@ async function fetchCryptApiInfo(net) {
 
     let priceUsd = Number(j?.prices?.USD || 0);
     if (net.isStablecoin) {
-      priceUsd = (Number.isFinite(priceUsd) && priceUsd >= 0.95 && priceUsd <= 1.05) ? 1.0 : 1.0;
+      priceUsd = 1.0;
     } else if (!Number.isFinite(priceUsd) || priceUsd <= 0) {
-      // CoinGecko fallback for live LTC price if CryptAPI prices.USD is absent
-      try {
-        const cgRes = await fetch("https://api.coingecko.com/api/v3/simple/price?ids=litecoin&vs_currencies=usd", {
-          headers: { Accept: "application/json" },
-        });
-        const cg = await cgRes.json().catch(() => ({}));
-        const cgPrice = Number(cg?.litecoin?.usd || 0);
-        if (Number.isFinite(cgPrice) && cgPrice > 0) priceUsd = cgPrice;
-      } catch {}
-      if (!Number.isFinite(priceUsd) || priceUsd <= 0) priceUsd = net.fallbackPriceUsd;
+      priceUsd = await fetchLiveLtcSpotUsd();
     }
 
+    const hasLivePrice = Number.isFinite(priceUsd) && priceUsd > 0;
     const cryptApiMinUsd = net.isStablecoin
       ? ceilUsd2(Math.max(HARD_MIN_DEPOSIT_USD, minCoin))
-      : ceilUsd2(Math.max(HARD_MIN_DEPOSIT_USD, minCoin * priceUsd));
+      : (hasLivePrice ? ceilUsd2(Math.max(HARD_MIN_DEPOSIT_USD, minCoin * priceUsd)) : HARD_MIN_DEPOSIT_USD);
 
     const data = {
       minimumCoin: minCoin,
       cryptApiMinUsd,
-      priceUsd: Math.round(priceUsd * 10000) / 10000,
+      priceUsd: hasLivePrice ? Math.round(priceUsd * 10000) / 10000 : 0,
       estimatedFeeUsd: Number.isFinite(estUsdRaw) && estUsdRaw >= 0 ? Math.round(estUsdRaw * 10000) / 10000 : net.fallbackFeeUsd,
       serviceFeePercent: CRYPTAPI_SERVICE_FEE_PERCENT,
-      live: true,
+      live: hasLivePrice,
     };
-    CRYPTAPI_INFO_CACHE.set(net.ticker, { data, fetchedAtMs: now });
+    if (hasLivePrice) {
+      CRYPTAPI_INFO_CACHE.set(net.ticker, { data, fetchedAtMs: now });
+    }
     return data;
   } catch {
-    const priceUsd = net.fallbackPriceUsd;
+    const priceUsd = net.isStablecoin ? 1.0 : await fetchLiveLtcSpotUsd();
+    const hasLivePrice = Number.isFinite(priceUsd) && priceUsd > 0;
     const cryptApiMinUsd = net.isStablecoin
       ? ceilUsd2(Math.max(HARD_MIN_DEPOSIT_USD, net.fallbackMin))
-      : ceilUsd2(Math.max(HARD_MIN_DEPOSIT_USD, net.fallbackMin * priceUsd));
+      : (hasLivePrice ? ceilUsd2(Math.max(HARD_MIN_DEPOSIT_USD, net.fallbackMin * priceUsd)) : HARD_MIN_DEPOSIT_USD);
     return {
       minimumCoin: net.fallbackMin,
       cryptApiMinUsd,
-      priceUsd,
+      priceUsd: hasLivePrice ? Math.round(priceUsd * 10000) / 10000 : 0,
       estimatedFeeUsd: net.fallbackFeeUsd,
       serviceFeePercent: CRYPTAPI_SERVICE_FEE_PERCENT,
-      live: false,
+      live: hasLivePrice,
     };
   }
 }
@@ -1330,7 +1421,7 @@ async function convertUsdToCoinExact(net, amountUsd, fallbackPriceUsd) {
   try {
     const res = await fetch(
       `https://api.cryptapi.io/${net.ticker}/convert/?value=${encodeURIComponent(amountUsd.toFixed(2))}&from=USD`,
-      { headers: { Accept: "application/json" } }
+      { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(5000) }
     );
     if (res.ok) {
       const j = await res.json().catch(() => ({}));
@@ -1348,10 +1439,16 @@ async function convertUsdToCoinExact(net, amountUsd, fallbackPriceUsd) {
       }
     }
   } catch {}
-  const price = net.isStablecoin ? 1.0 : Math.max(0.01, Number(fallbackPriceUsd || net.fallbackPriceUsd));
+  let price = net.isStablecoin ? 1.0 : Number(fallbackPriceUsd || 0);
+  if (!net.isStablecoin && (!Number.isFinite(price) || price <= 0)) {
+    price = await fetchLiveLtcSpotUsd();
+  }
+  if (!Number.isFinite(price) || price <= 0) {
+    return { coinAmount: 0, coinStr: "0", priceUsd: 0, live: false };
+  }
   const raw = amountUsd / price;
   const rounded = Math.ceil(raw * factor - 1e-9) / factor;
-  return { coinAmount: rounded, coinStr: rounded.toFixed(net.decimals), priceUsd: price, live: false };
+  return { coinAmount: rounded, coinStr: rounded.toFixed(net.decimals), priceUsd: price, live: true };
 }
 
 function cryptApiProviderLabel(provider) {
@@ -3833,7 +3930,7 @@ export default {
       if (path === "/api/marketplace/deposit/binance-verify") {
         const cfgCheckDoc = await fsGet(cfg, accessToken, "appConfig/public");
         if (cfgCheckDoc?.data?.depositBinanceEnabled === false) {
-          return jsonResponse({ ok: false, error: "Binance Pay deposit is currently unavailable. Contact support for manual deposit." }, 403);
+          return jsonResponse({ ok: false, errorCode: "DISABLED", error: "Binance Pay is temporarily unavailable. Please try another method or contact support." }, 403);
         }
         const bKey = String(env.BINANCE_PAY_API_KEY || "").trim();
         const bSec = String(env.BINANCE_PAY_SECRET_KEY || "").trim();
@@ -3842,17 +3939,27 @@ export default {
           return jsonResponse({
             ok: false,
             configured: false,
-            error: "could not verify please contact support",
+            errorCode: "UNAVAILABLE",
+            error: "Automatic Binance Pay verification is temporarily busy. Please try again shortly or contact support.",
           }, 200);
         }
         const rawOrderId = String(body.orderId || "").trim();
+        const normalizedOrderId = rawOrderId.toUpperCase();
         const expectedUsd = usdRound(Number(body.amountUsd));
         if (!rawOrderId || rawOrderId.length < 6 || rawOrderId.length > 80 || !/^[A-Za-z0-9_-]+$/.test(rawOrderId)) {
-          return jsonResponse({ error: "could not verify please contact support" }, 400);
+          return jsonResponse({
+            ok: false,
+            errorCode: "INVALID_ORDER_ID",
+            error: "Please enter a valid Binance Pay Order ID from your transfer history.",
+          }, 400);
         }
         const binanceMinUsd = effectiveAdminMinUsd(cfgCheckDoc?.data, "depositMinBinanceUsd", HARD_MIN_DEPOSIT_USD);
         if (!Number.isFinite(expectedUsd) || expectedUsd < binanceMinUsd || expectedUsd > 5000) {
-          return jsonResponse({ error: `Minimum deposit for Binance Pay is $${binanceMinUsd.toFixed(2)} USD.` }, 400);
+          return jsonResponse({
+            ok: false,
+            errorCode: "MIN_AMOUNT",
+            error: `Minimum deposit for Binance Pay is $${binanceMinUsd.toFixed(2)} USDT.`,
+          }, 400);
         }
 
         // Strict anti-duplicate check BEFORE hitting Binance API
@@ -3862,7 +3969,11 @@ export default {
           fsQuery(cfg, accessToken, "marketplaceDeposits", [fieldFilterEq("gatewayTxId", rawOrderId)], 2),
         ]);
         if (existingDet || dupQuery.some((d) => d.data.status === "VERIFIED")) {
-          return jsonResponse({ error: "could not verify please contact support" }, 409);
+          return jsonResponse({
+            ok: false,
+            errorCode: "DUPLICATE_ORDER",
+            error: "This Binance Pay Order ID has already been verified and credited.",
+          }, 409);
         }
 
         // Call Binance Personal Account Read-Only API: GET /sapi/v1/pay/transactions
@@ -3874,7 +3985,8 @@ export default {
           : ["https://api.binance.com", "https://api-gcp.binance.com", "https://api1.binance.com"];
 
         const nowMs = Date.now();
-        const queryString = `limit=100&recvWindow=15000&timestamp=${nowMs}`;
+        const lookbackStartMs = nowMs - (7 * 24 * 60 * 60 * 1000);
+        const queryString = `startTime=${lookbackStartMs}&limit=100&recvWindow=30000&timestamp=${nowMs}`;
         const sig = await hmacSha256Hex(queryString, bSec);
 
         let bnJson = null;
@@ -3884,7 +3996,7 @@ export default {
           const headers = {
             "X-MBX-APIKEY": bKey,
             Accept: "application/json",
-            "User-Agent": "LeafRewards-Verifier/1.6",
+            "User-Agent": "LeafRewards-Verifier/1.7",
           };
           if (isCustom && proxySecret) {
             headers["X-Proxy-Secret"] = proxySecret;
@@ -3896,7 +4008,7 @@ export default {
             bnRes = await fetch(`${base}/sapi/v1/pay/transactions?${queryString}&signature=${sig}`, {
               method: "GET",
               headers,
-              signal: AbortSignal.timeout(4500),
+              signal: AbortSignal.timeout(5500),
             });
             rawText = await bnRes.text();
           } catch (fetchErr) {
@@ -3916,11 +4028,12 @@ export default {
             break;
           }
 
-          // Server-side log only — never expose raw Binance errors, hosts, or headers to clients.
           if (parsed && (parsed.code !== undefined || parsed.msg || parsed.message)) {
             console.error(`[binance-verify] Binance error on ${base}: HTTP ${bnRes.status} code=${parsed.code} msg=${parsed.msg || parsed.message}`);
             return jsonResponse({
-              error: "could not verify please contact support",
+              ok: false,
+              errorCode: "UPSTREAM_BUSY",
+              error: "Binance verification is temporarily busy. Please wait a minute and tap Verify again.",
             }, 502);
           }
 
@@ -3940,47 +4053,75 @@ export default {
 
         if (!bnJson) {
           return jsonResponse({
-            error: "could not verify please contact support",
+            ok: false,
+            errorCode: "SERVICE_BUSY",
+            error: "Automatic verification is temporarily busy right now. Please try again in a moment or contact support.",
           }, 502);
         }
 
         const txList = Array.isArray(bnJson?.data) ? bnJson.data : [];
         const matchedTx = txList.find((tx) => {
-          const oid = String(tx?.orderId || "").trim();
-          const tid = String(tx?.transactionId || "").trim();
-          return oid === rawOrderId || tid === rawOrderId;
+          const oid = String(tx?.orderId || "").trim().toUpperCase();
+          const tid = String(tx?.transactionId || "").trim().toUpperCase();
+          return oid === normalizedOrderId || tid === normalizedOrderId;
         });
         if (!matchedTx) {
-          return jsonResponse({ error: "could not verify please contact support" }, 404);
+          return jsonResponse({
+            ok: false,
+            errorCode: "ORDER_NOT_FOUND",
+            error: "Order ID not found in recent incoming USDT transfers. Please double-check the ID and retry after 1 minute.",
+          }, 404);
         }
 
         const txCurrency = String(matchedTx.currency || matchedTx.asset || "").toUpperCase();
-        const allowedUsdAssets = new Set(["USDT", "USDC", "FDUSD", "BUSD", "TUSD", "DAI"]);
-        if (!allowedUsdAssets.has(txCurrency)) {
-          console.error(`[binance-verify] Unsupported currency: ${txCurrency} for order=${rawOrderId}`);
-          return jsonResponse({ error: "could not verify please contact support" }, 400);
+        if (txCurrency !== "USDT") {
+          console.error(`[binance-verify] Non-USDT currency: ${txCurrency} for order=${rawOrderId}`);
+          return jsonResponse({
+            ok: false,
+            errorCode: "UNSUPPORTED_CURRENCY",
+            error: `Only USDT transfers are accepted on Binance Pay (found ${txCurrency || "other coin"}). Please contact support.`,
+          }, 400);
         }
 
         const receivedAmount = Number(matchedTx.amount || 0);
-        if (!Number.isFinite(receivedAmount) || receivedAmount <= 0 || Math.abs(receivedAmount - expectedUsd) > 0.005) {
-          console.error(`[binance-verify] Amount/direction mismatch: expected=${expectedUsd} received=${receivedAmount} ${txCurrency} order=${rawOrderId}`);
-          return jsonResponse({ error: "could not verify please contact support" }, 400);
+        if (!Number.isFinite(receivedAmount) || receivedAmount <= 0) {
+          return jsonResponse({
+            ok: false,
+            errorCode: "NOT_INCOMING",
+            error: "This Order ID does not appear to be an incoming USDT deposit.",
+          }, 400);
+        }
+        if (Math.abs(receivedAmount - expectedUsd) > 0.01) {
+          console.error(`[binance-verify] Amount mismatch: expected=${expectedUsd} received=${receivedAmount} ${txCurrency} order=${rawOrderId}`);
+          return jsonResponse({
+            ok: false,
+            errorCode: "AMOUNT_MISMATCH",
+            error: `Amount does not match. Please enter the exact USDT amount you sent (${receivedAmount.toFixed(2)} USDT).`,
+          }, 400);
         }
 
-        // Also guard against duplicate by alternate ID (orderId vs transactionId)
+        // Guard against duplicate by alternate ID (orderId vs transactionId)
         const canonicalTxId = String(matchedTx.orderId || matchedTx.transactionId || rawOrderId).trim();
         const altTxId = String(matchedTx.transactionId || "").trim();
         const canonicalDocId = sanitizeDocId(`mpd_bn_${canonicalTxId}`, "mpd_bn_");
         if (canonicalDocId !== detOrderDocId) {
           const existingCanonical = await fsGet(cfg, accessToken, `marketplaceDeposits/${canonicalDocId}`);
           if (existingCanonical) {
-            return jsonResponse({ error: "could not verify please contact support" }, 409);
+            return jsonResponse({
+              ok: false,
+              errorCode: "DUPLICATE_ORDER",
+              error: "This Binance Pay transfer has already been verified and credited.",
+            }, 409);
           }
         }
         if (altTxId && altTxId !== rawOrderId) {
           const dupAlt = await fsQuery(cfg, accessToken, "marketplaceDeposits", [fieldFilterEq("gatewayTxId", altTxId)], 2);
           if (dupAlt.some((d) => d.data.status === "VERIFIED")) {
-            return jsonResponse({ error: "could not verify please contact support" }, 409);
+            return jsonResponse({
+              ok: false,
+              errorCode: "DUPLICATE_ORDER",
+              error: "This Binance Pay transfer has already been verified and credited.",
+            }, 409);
           }
         }
 
@@ -4179,6 +4320,10 @@ export default {
             const configured = Boolean(cryptApiWalletFor(env, net));
             const adminMinUsd = effectiveAdminMinUsd(appCfg, net.minFlag, HARD_MIN_DEPOSIT_USD);
             const minimumUsd = Math.max(HARD_MIN_DEPOSIT_USD, adminMinUsd, live.cryptApiMinUsd);
+            const effectiveMinCoin = Math.max(
+              live.minimumCoin,
+              ceilCoin(minimumUsd / Math.max(0.01, live.priceUsd), net.decimals)
+            );
             return {
               network: net.network,
               ticker: net.ticker,
@@ -4190,8 +4335,11 @@ export default {
               decimals: net.decimals,
               enabled,
               configured,
+              logoUrl: safeHttpUrl(appCfg[net.logoFlag] || ""),
+              priority: appCfg[net.priorityFlag] === true,
               priceUsd: live.priceUsd,
-              minimumCoin: live.minimumCoin,
+              cryptApiMinCoin: live.minimumCoin,
+              minimumCoin: effectiveMinCoin,
               cryptApiMinUsd: live.cryptApiMinUsd,
               adminMinUsd,
               minimumUsd,
@@ -4202,7 +4350,15 @@ export default {
           })
         );
         const binanceMinUsd = effectiveAdminMinUsd(appCfg, "depositMinBinanceUsd", HARD_MIN_DEPOSIT_USD);
-        return jsonResponse({ ok: true, networks: infos, binanceMinUsd, hardMinUsd: HARD_MIN_DEPOSIT_USD });
+        return jsonResponse({
+          ok: true,
+          networks: infos,
+          binanceMinUsd,
+          binanceLogoUrl: safeHttpUrl(appCfg.depositLogoBinanceUrl || ""),
+          binancePriority: appCfg.depositPriorityBinance !== false,
+          hardMinUsd: HARD_MIN_DEPOSIT_USD,
+          sessionTtlMs: CRYPTAPI_SESSION_TTL_MS,
+        });
       }
 
       if (path === "/api/marketplace/deposit/cryptapi-init") {
@@ -4229,14 +4385,48 @@ export default {
         const liveInfo = await fetchCryptApiInfo(net);
         const adminMinUsd = effectiveAdminMinUsd(appCfg, net.minFlag, HARD_MIN_DEPOSIT_USD);
         const effectiveMinUsd = Math.max(HARD_MIN_DEPOSIT_USD, adminMinUsd, liveInfo.cryptApiMinUsd);
-        const requestedUsd = usdRound(Number(body.amountUsd));
-        if (!Number.isFinite(requestedUsd) || requestedUsd < effectiveMinUsd || requestedUsd > 5000) {
-          return jsonResponse({
-            error: `Minimum deposit for ${net.label} is $${effectiveMinUsd.toFixed(2)} USD (max $5000).`,
-          }, 400);
-        }
+        const effectiveMinCoin = Math.max(
+          liveInfo.minimumCoin,
+          ceilCoin(effectiveMinUsd / Math.max(0.01, liveInfo.priceUsd), net.decimals)
+        );
 
-        const conv = await convertUsdToCoinExact(net, requestedUsd, liveInfo.priceUsd);
+        const rawCoin = Number(body.amountCoin);
+        let requestedUsd = 0;
+        let conv;
+        if (Number.isFinite(rawCoin) && rawCoin > 0) {
+          const coinRounded = ceilCoin(rawCoin, net.decimals);
+          const estUsd = usdRound(coinRounded * Math.max(0.01, liveInfo.priceUsd));
+          if (coinRounded + 1e-12 < effectiveMinCoin || estUsd + 0.005 < effectiveMinUsd) {
+            return jsonResponse({
+              error: `Minimum deposit for ${net.label} is ${effectiveMinCoin.toFixed(net.decimals)} ${net.symbol} (≈ $${effectiveMinUsd.toFixed(2)} USD).`,
+            }, 400);
+          }
+          if (estUsd > 5000) {
+            return jsonResponse({ error: "Maximum deposit per session is $5000 USD." }, 400);
+          }
+          requestedUsd = estUsd;
+          conv = {
+            coinAmount: coinRounded,
+            coinStr: coinRounded.toFixed(net.decimals),
+            priceUsd: net.isStablecoin ? 1.0 : Math.max(0.01, liveInfo.priceUsd),
+            live: liveInfo.live,
+          };
+        } else {
+          requestedUsd = usdRound(Number(body.amountUsd));
+          if (!Number.isFinite(requestedUsd) || requestedUsd < effectiveMinUsd || requestedUsd > 5000) {
+            return jsonResponse({
+              error: `Minimum deposit for ${net.label} is ${effectiveMinCoin.toFixed(net.decimals)} ${net.symbol} (≈ $${effectiveMinUsd.toFixed(2)} USD, max $5000).`,
+            }, 400);
+          }
+          conv = await convertUsdToCoinExact(net, requestedUsd, liveInfo.priceUsd);
+          if (conv.coinAmount + 1e-12 < liveInfo.minimumCoin) {
+            conv = {
+              ...conv,
+              coinAmount: effectiveMinCoin,
+              coinStr: effectiveMinCoin.toFixed(net.decimals),
+            };
+          }
+        }
 
         const orderId = `mpd_ca_${net.network.toLowerCase()}_${Date.now()}_${Math.floor(Math.random() * 9999)}`;
         const callbackUrl = `${url.origin}/api/marketplace/webhook/cryptapi?orderId=${encodeURIComponent(orderId)}`;
@@ -4272,7 +4462,10 @@ export default {
           console.error("[cryptapi-init] qr failed:", err?.message || err);
         }
 
-        const now = new Date();
+        const nowMs = Date.now();
+        const now = new Date(nowMs);
+        const expiresAtMs = nowMs + CRYPTAPI_SESSION_TTL_MS;
+        const expiresAt = new Date(expiresAtMs);
         const depositRecord = {
           orderId,
           userId: auth.uid,
@@ -4290,7 +4483,7 @@ export default {
           expectedCoinStr: conv.coinStr,
           priceUsdAtCreate: conv.priceUsd,
           minimumUsd: effectiveMinUsd,
-          minimumCoin: liveInfo.minimumCoin,
+          minimumCoin: effectiveMinCoin,
           estimatedFeeUsd: liveInfo.estimatedFeeUsd,
           serviceFeePercent: liveInfo.serviceFeePercent,
           receivedCoin: 0,
@@ -4301,6 +4494,8 @@ export default {
           txidOut: "",
           gatewayTxId: "",
           status: "PENDING",
+          expiresAtMs,
+          expiresAt,
           createdAt: now,
           updatedAt: now,
         };
@@ -4309,7 +4504,13 @@ export default {
         ]);
         return jsonResponse({
           ok: true,
-          deposit: { id: orderId, ...depositRecord, createdAt: now.toISOString(), updatedAt: now.toISOString() },
+          deposit: {
+            id: orderId,
+            ...depositRecord,
+            expiresAt: expiresAt.toISOString(),
+            createdAt: now.toISOString(),
+            updatedAt: now.toISOString(),
+          },
         });
       }
 
@@ -4320,7 +4521,7 @@ export default {
         }
         const depDoc = await fsGet(cfg, accessToken, `marketplaceDeposits/${orderId}`);
         if (!depDoc) return jsonResponse({ error: "Deposit not found" }, 404);
-        const d = depDoc.data || {};
+        const d = withDepositSessionState(depDoc.data || {});
         if (d.userId !== auth.uid && !isOwner) {
           return jsonResponse({ error: "Forbidden" }, 403);
         }
@@ -4350,6 +4551,7 @@ export default {
             txidIn: String(d.txidIn || d.gatewayTxId || ""),
             txidOut: String(d.txidOut || ""),
             gatewayTxId: String(d.gatewayTxId || ""),
+            expiresAtMs: Number(d.expiresAtMs || 0),
             createdAt: String(d.createdAt || ""),
           },
         });
@@ -4553,6 +4755,7 @@ export default {
           };
         });
 
+        const userDeposits = sortNewest(deposits).map((dep) => withDepositSessionState(dep, nowMs));
         return jsonResponse({
           ok: true,
           gateways: gw,
@@ -4564,7 +4767,7 @@ export default {
           mySubmissions: enrichedMySubs,
           advSubmissions: sortNewest(visibleAdvSubs),
           ledger: sortNewest(ledger),
-          deposits: sortNewest(deposits),
+          deposits: userDeposits,
         });
       }
 
@@ -5729,11 +5932,15 @@ export default {
           };
         }).sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
 
-        const sortedDeposits = deposits.map((dep) => {
-          const dd = dep.data || {};
-          const resolvedGw = String(dd.provider || dd.gateway || dd.method || "EPS").toUpperCase();
-          return { id: dep.id, ...dd, provider: resolvedGw, gateway: resolvedGw };
-        })
+        // Only return completed/verified deposits to Admin (pending sessions are shown only in User App)
+        const COMPLETED_DEP_STATUSES = new Set(["PAID", "COMPLETED", "CREDITED", "VERIFIED"]);
+        const sortedDeposits = deposits
+          .map((dep) => {
+            const dd = dep.data || {};
+            const resolvedGw = String(dd.provider || dd.gateway || dd.method || "EPS").toUpperCase();
+            return { id: dep.id, ...dd, provider: resolvedGw, gateway: resolvedGw };
+          })
+          .filter((dep) => COMPLETED_DEP_STATUSES.has(String(dep.status || "").toUpperCase()))
           .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")))
           .slice(0, 80);
 
@@ -6537,6 +6744,944 @@ export default {
           fsDeleteWrite(cfg, `roadmapItems/${docId}`),
         ]);
         return jsonResponse({ ok: true, id: docId });
+      }
+
+      // ================================================================
+      // BKASH & NAGAD AUTOMATED DEPOSIT + ADMIN SMS MONITORING SYSTEM
+      // ================================================================
+      const MFS_OFFLINE_MESSAGE_BN =
+        "bKash বা নগদের সার্ভার সাময়িক সময়ের জন্য ব্যস্ত আছে। কিছু সময়ের মধ্যে ব্যালেন্স অ্যাড না হলে আবার ভেরিফাই করুন অথবা সাপোর্টে যোগাযোগ করুন।";
+
+      const normalizeMfsProvider = (p) => {
+        const up = String(p || "").trim().toUpperCase();
+        return up === "BKASH" || up === "NAGAD" ? up : "";
+      };
+      const normalizeTrxId = (raw) => String(raw || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 40);
+      const normalizeRefCode = (raw) => String(raw || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 20);
+      const makeMfsRefCode = () => {
+        const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        let out = "MX";
+        const buf = new Uint8Array(5);
+        crypto.getRandomValues(buf);
+        for (let i = 0; i < buf.length; i++) out += chars[buf[i] % chars.length];
+        return out;
+      };
+      const mfsTxDocId = (provider, trxId) => sanitizeDocId(`ptx_${provider.toLowerCase()}_${normalizeTrxId(trxId)}`, "ptx_");
+      const mfsDepositMirrorId = (provider, trxId) => sanitizeDocId(`mpd_mfs_${provider.toLowerCase()}_${normalizeTrxId(trxId)}`, "mpd_mfs_");
+      const makeVerifLogWrite = (cfgRef, data, now) => {
+        const id = sanitizeDocId(`vl_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, "vl_");
+        return fsSetWrite(cfgRef, `verificationLogs/${id}`, {
+          ...data,
+          createdAt: now,
+        });
+      };
+      const sendFcmMfsPing = async (token, payload) => {
+        if (!token) return false;
+        try {
+          const message = {
+            token,
+            data: Object.fromEntries(Object.entries(payload).map(([k, v]) => [k, String(v ?? "")])),
+            android: { priority: "HIGH", ttl: "30s" },
+          };
+          const r = await fetch(`https://fcm.googleapis.com/v1/projects/${cfg.projectId}/messages:send`, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ message }),
+          });
+          return r.ok;
+        } catch {
+          return false;
+        }
+      };
+
+      // Atomic credit helper for a matched bKash/Nagad deposit request + transaction
+      const executeMfsAtomicCredit = async ({
+        depDoc,
+        txDocId,
+        provider,
+        trxId,
+        amountBdt,
+        amountUsd,
+        senderAddress,
+        referenceCode,
+        verificationMethod,
+        source,
+        actorLabel,
+        notes = "",
+        transactionTimeMs = Date.now(),
+      }) => {
+        const now = new Date();
+        const userId = String(depDoc.data.userId || "");
+        const wDoc = await fsGet(cfg, accessToken, `advertiserWallets/${userId}`);
+        const w = wDoc?.data || defaultAdvWallet(userId);
+        const creditUsd = usdRound(Number(amountUsd > 0 ? amountUsd : depDoc.data.amountUsd || 0));
+        const nextAvail = usdRound(Number(w.availableUsd || 0) + creditUsd);
+        const nextTotalDep = usdRound(Number(w.totalDepositedUsd || 0) + creditUsd);
+        const provLabel = provider === "BKASH" ? "bKash" : "Nagad";
+        const mirrorId = mfsDepositMirrorId(provider, trxId);
+
+        const writes = [
+          fsSetWrite(cfg, `paymentTransactions/${txDocId}`, {
+            id: txDocId,
+            provider,
+            trxId,
+            amountBdt: Math.round(Number(amountBdt) * 100) / 100,
+            amountUsd: creditUsd,
+            referenceCode: referenceCode || String(depDoc.data.referenceCode || ""),
+            senderAddress: String(senderAddress || ""),
+            transactionTimeMs: Number(transactionTimeMs || Date.now()),
+            receivedAtMs: Date.now(),
+            source,
+            verificationMethod,
+            status: "VERIFIED",
+            depositRequestId: depDoc.id,
+            userId,
+            userName: String(depDoc.data.userName || ""),
+            notes: String(notes || "").slice(0, 300),
+            createdAt: now,
+            updatedAt: now,
+          }),
+          fsSetWrite(cfg, `depositRequests/${depDoc.id}`, {
+            ...depDoc.data,
+            status: "VERIFIED",
+            trxId,
+            senderAddress: String(senderAddress || depDoc.data.senderAddress || ""),
+            verificationMethod,
+            amountBdt: Math.round(Number(amountBdt) * 100) / 100,
+            amountUsd: creditUsd,
+            verifiedAt: now,
+            updatedAt: now,
+          }),
+          fsSetWrite(cfg, `marketplaceDeposits/${mirrorId}`, {
+            orderId: `${provider}_${trxId}`,
+            userId,
+            provider,
+            currency: "BDT",
+            amountUsd: creditUsd,
+            amountBdt: Math.round(Number(amountBdt) * 100) / 100,
+            exchangeRate: Number(depDoc.data.usdToBdtRate || 120),
+            status: "VERIFIED",
+            gatewayRef: referenceCode || String(depDoc.data.referenceCode || ""),
+            gatewayTxId: trxId,
+            checkoutUrl: "",
+            verifiedAt: now,
+            createdAt: now,
+            updatedAt: now,
+          }),
+          fsSetWrite(cfg, `advertiserWallets/${userId}`, {
+            ...w,
+            userId,
+            availableUsd: nextAvail,
+            totalDepositedUsd: nextTotalDep,
+            updatedAt: now,
+          }),
+          ledgerWrite(cfg, userId, "DEPOSIT", creditUsd, {
+            depositOrderId: mirrorId,
+            note: `Verified ${provLabel} deposit ৳${Number(amountBdt).toFixed(2)} (TrxID: ${trxId})`,
+            balanceAfterUsd: nextAvail,
+          }, now),
+          makeVerifLogWrite(cfg, {
+            action: "VERIFIED_CREDIT",
+            provider,
+            trxId,
+            depositRequestId: depDoc.id,
+            userId,
+            amountBdt: Math.round(Number(amountBdt) * 100) / 100,
+            amountUsd: creditUsd,
+            verificationMethod,
+            actor: actorLabel || "SYSTEM",
+            details: notes || `Atomic credit via ${verificationMethod}`,
+          }, now),
+        ];
+        await fsCommit(cfg, accessToken, writes);
+        await notifyMarketplaceUser(cfg, accessToken, {
+          uid: userId,
+          notifId: `n_mfs_ok_${Date.now()}`,
+          title: `${provLabel} Deposit Verified`,
+          body: `৳${Number(amountBdt).toFixed(0)} ($${creditUsd.toFixed(2)}) added to your Advertiser Wallet.`,
+          targetScreen: "ADVERTISER_WALLET",
+          targetId: mirrorId,
+          now,
+        });
+        return { creditUsd, nextAvail };
+      };
+
+      // Public-to-authenticated: bKash/Nagad gateway configuration (never leaks trusted sender IDs!)
+      if (path === "/api/marketplace/deposit/mfs-info") {
+        const appCfgDoc = await fsGet(cfg, accessToken, "appConfig/public");
+        const gw = mpGatewayStatus(env, appCfgDoc?.data || {});
+        return jsonResponse({
+          ok: true,
+          usdToBdtRate: gw.usdToBdtRate,
+          methods: [
+            {
+              provider: "BKASH",
+              label: "bKash",
+              enabled: gw.depositBkashEnabled && Boolean(gw.depositBkashNumber),
+              configured: Boolean(gw.depositBkashNumber),
+              receiveNumber: gw.depositBkashNumber,
+              minAmountBdt: gw.depositMinBkashBdt,
+              minAmountUsd: usdRound(gw.depositMinBkashBdt / gw.usdToBdtRate),
+              logoUrl: gw.depositLogoBkashUrl,
+              priority: gw.depositPriorityBkash,
+              tags: ["Instant", "No Fee", "Lowest Deposit"],
+            },
+            {
+              provider: "NAGAD",
+              label: "Nagad",
+              enabled: gw.depositNagadEnabled && Boolean(gw.depositNagadNumber),
+              configured: Boolean(gw.depositNagadNumber),
+              receiveNumber: gw.depositNagadNumber,
+              minAmountBdt: gw.depositMinNagadBdt,
+              minAmountUsd: usdRound(gw.depositMinNagadBdt / gw.usdToBdtRate),
+              logoUrl: gw.depositLogoNagadUrl,
+              priority: gw.depositPriorityNagad,
+              tags: ["Instant", "No Fee", "Lowest Deposit"],
+            },
+          ],
+        });
+      }
+
+      // Create bKash/Nagad deposit request — NO expiry window per user spec!
+      if (path === "/api/marketplace/deposit/mfs-init") {
+        const provider = normalizeMfsProvider(body.provider);
+        if (!provider) return jsonResponse({ ok: false, error: "Select bKash or Nagad." }, 400);
+        const appCfgDoc = await fsGet(cfg, accessToken, "appConfig/public");
+        const gw = mpGatewayStatus(env, appCfgDoc?.data || {});
+        const enabled = provider === "BKASH" ? gw.depositBkashEnabled : gw.depositNagadEnabled;
+        const receiveNumber = provider === "BKASH" ? gw.depositBkashNumber : gw.depositNagadNumber;
+        const minBdt = provider === "BKASH" ? gw.depositMinBkashBdt : gw.depositMinNagadBdt;
+        if (!enabled || !receiveNumber) {
+          return jsonResponse({
+            ok: false,
+            error: `${provider === "BKASH" ? "bKash" : "Nagad"} deposit is temporarily unavailable. Please try another method or contact support.`,
+          }, 403);
+        }
+        const rawBdt = Number(body.amountBdt);
+        if (!Number.isFinite(rawBdt) || rawBdt < minBdt || rawBdt > 200000) {
+          return jsonResponse({
+            ok: false,
+            error: `Minimum deposit for ${provider === "BKASH" ? "bKash" : "Nagad"} is ৳${minBdt.toFixed(0)}.`,
+          }, 400);
+        }
+        const amountBdt = Math.round(rawBdt * 100) / 100;
+        const amountUsd = usdRound(amountBdt / gw.usdToBdtRate);
+        const userDoc = await fsGet(cfg, accessToken, `users/${auth.uid}`);
+        const userName = String(userDoc?.data?.displayName || auth.name || "User").slice(0, 80);
+        const userEmail = String(userDoc?.data?.email || auth.email || "").slice(0, 120);
+
+        let refCode = makeMfsRefCode();
+        for (let i = 0; i < 4; i++) {
+          const dup = await fsQuery(cfg, accessToken, "depositRequests", [fieldFilterEq("referenceCode", refCode)], 1);
+          if (!dup.length) break;
+          refCode = makeMfsRefCode();
+        }
+
+        const reqId = sanitizeDocId(`dr_${provider.toLowerCase()}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, "dr_");
+        const now = new Date();
+        const docData = {
+          id: reqId,
+          userId: auth.uid,
+          userName,
+          userEmail,
+          provider,
+          amountBdt,
+          amountUsd,
+          usdToBdtRate: gw.usdToBdtRate,
+          receiveNumber,
+          referenceCode: refCode,
+          status: "WAITING_PAYMENT",
+          verificationMethod: "",
+          trxId: "",
+          senderAddress: "",
+          note: "",
+          hasExpiry: false,
+          createdAt: now,
+          updatedAt: now,
+        };
+        await fsCommit(cfg, accessToken, [
+          fsSetWrite(cfg, `depositRequests/${reqId}`, docData),
+        ]);
+        return jsonResponse({
+          ok: true,
+          request: { ...docData, createdAtMs: now.getTime(), updatedAtMs: now.getTime() },
+        });
+      }
+
+      // User fetches own bKash/Nagad deposit requests (no expiry)
+      if (path === "/api/marketplace/deposit/mfs-status") {
+        const requestId = String(body.requestId || "").trim();
+        if (requestId) {
+          const d = await fsGet(cfg, accessToken, `depositRequests/${requestId}`);
+          if (!d || String(d.data.userId) !== auth.uid) {
+            return jsonResponse({ ok: false, error: "Deposit request not found." }, 404);
+          }
+          return jsonResponse({ ok: true, request: { id: d.id, ...d.data } });
+        }
+        const docs = await fsQuery(cfg, accessToken, "depositRequests", [fieldFilterEq("userId", auth.uid)], 30);
+        const requests = docs
+          .map((d) => ({ id: d.id, ...d.data }))
+          .sort((a, b) => String(b.updatedAt || b.createdAt || "").localeCompare(String(a.updatedAt || a.createdAt || "")));
+        return jsonResponse({ ok: true, requests });
+      }
+
+      // User taps "অটো ভেরিফাই হয়নি?" -> submits TrxID -> checks DB -> pings Admin phone if missing!
+      if (path === "/api/marketplace/deposit/mfs-verify-trxid") {
+        const reqId = String(body.requestId || "").trim();
+        const rawTrxId = normalizeTrxId(body.trxId);
+        if (!reqId || rawTrxId.length < 5) {
+          return jsonResponse({
+            ok: false,
+            error: "Please enter a valid Transaction ID (TrxID).",
+          }, 400);
+        }
+        const depDoc = await fsGet(cfg, accessToken, `depositRequests/${reqId}`);
+        if (!depDoc || String(depDoc.data.userId) !== auth.uid) {
+          return jsonResponse({ ok: false, error: "Deposit request not found." }, 404);
+        }
+        if (depDoc.data.status === "VERIFIED") {
+          return jsonResponse({ ok: true, status: "VERIFIED", request: { id: depDoc.id, ...depDoc.data } });
+        }
+        if (depDoc.data.status === "REJECTED") {
+          return jsonResponse({ ok: false, status: "REJECTED", error: "This deposit request was rejected. Please contact support." }, 400);
+        }
+
+        const provider = normalizeMfsProvider(depDoc.data.provider);
+        const txId = mfsTxDocId(provider, rawTrxId);
+        const existingTx = await fsGet(cfg, accessToken, `paymentTransactions/${txId}`);
+        const now = new Date();
+
+        if (existingTx) {
+          if (existingTx.data.status === "VERIFIED") {
+            if (String(existingTx.data.depositRequestId) === depDoc.id && String(existingTx.data.userId) === auth.uid) {
+              return jsonResponse({ ok: true, status: "VERIFIED", request: { id: depDoc.id, ...depDoc.data } });
+            }
+            // Duplicate TrxID claimed by another user/request -> log suspicious audit
+            await fsCommit(cfg, accessToken, [
+              makeVerifLogWrite(cfg, {
+                action: "DUPLICATE_TRXID_ATTEMPT",
+                provider,
+                trxId: rawTrxId,
+                depositRequestId: depDoc.id,
+                userId: auth.uid,
+                amountBdt: Number(depDoc.data.amountBdt || 0),
+                verificationMethod: "MANUAL_TRXID",
+                actor: auth.uid,
+                details: "User attempted to reuse an already verified TrxID.",
+              }, now),
+            ]);
+            return jsonResponse({
+              ok: false,
+              status: "DUPLICATE",
+              error: "এই Transaction ID টি আগেই ব্যবহৃত হয়েছে।",
+            }, 409);
+          }
+
+          // Unmatched trusted SMS already exists! Match provider + amount strictly
+          const smsAmount = Number(existingTx.data.amountBdt || 0);
+          const reqAmount = Number(depDoc.data.amountBdt || 0);
+          const sameAmount = Math.abs(smsAmount - reqAmount) <= 0.5;
+          if (existingTx.data.source === "AUTO_SMS" && sameAmount) {
+            const creditRes = await executeMfsAtomicCredit({
+              depDoc,
+              txDocId: txId,
+              provider,
+              trxId: rawTrxId,
+              amountBdt: smsAmount,
+              amountUsd: Number(depDoc.data.amountUsd || 0),
+              senderAddress: existingTx.data.senderAddress || "",
+              referenceCode: existingTx.data.referenceCode || depDoc.data.referenceCode || "",
+              verificationMethod: "MANUAL_TRXID",
+              source: "MANUAL_TRXID",
+              actorLabel: auth.uid,
+              notes: "Matched synced trusted SMS via user TrxID submission.",
+              transactionTimeMs: existingTx.data.transactionTimeMs || Date.now(),
+            });
+            return jsonResponse({
+              ok: true,
+              status: "VERIFIED",
+              amountBdt: smsAmount,
+              amountUsd: creditRes.creditUsd,
+              availableUsd: creditRes.nextAvail,
+              message: "পেমেন্ট সফলভাবে ভেরিফাই হয়েছে এবং ব্যালেন্স যোগ করা হয়েছে!",
+            });
+          } else if (existingTx.data.source === "AUTO_SMS" && !sameAmount) {
+            // Amount mismatch — mark suspicious, never auto-credit!
+            await fsCommit(cfg, accessToken, [
+              fsSetWrite(cfg, `depositRequests/${depDoc.id}`, {
+                ...depDoc.data,
+                status: "SUSPICIOUS",
+                trxId: rawTrxId,
+                verificationMethod: "MANUAL_TRXID",
+                note: `Amount mismatch: requested ৳${reqAmount}, SMS ৳${smsAmount}`,
+                updatedAt: now,
+              }),
+              makeVerifLogWrite(cfg, {
+                action: "AMOUNT_MISMATCH_SUSPICIOUS",
+                provider,
+                trxId: rawTrxId,
+                depositRequestId: depDoc.id,
+                userId: auth.uid,
+                amountBdt: reqAmount,
+                verificationMethod: "MANUAL_TRXID",
+                actor: auth.uid,
+                details: `Requested ৳${reqAmount} but SMS had ৳${smsAmount}. Flagged suspicious.`,
+              }, now),
+            ]);
+            return jsonResponse({
+              ok: false,
+              status: "SUSPICIOUS",
+              error: `টাকার পরিমাণ মিলেনি (অনুরোধকৃত ৳${reqAmount.toFixed(0)}, প্রাপ্ত ৳${smsAmount.toFixed(0)})। অনুগ্রহ করে সাপোর্টে যোগাযোগ করুন।`,
+            }, 400);
+          }
+        }
+
+        // Not in synced DB yet -> mark request PENDING with TrxID & ping Admin phone!
+        await fsCommit(cfg, accessToken, [
+          fsSetWrite(cfg, `depositRequests/${depDoc.id}`, {
+            ...depDoc.data,
+            status: "PENDING",
+            trxId: rawTrxId,
+            verificationMethod: "MANUAL_TRXID",
+            updatedAt: now,
+          }),
+          makeVerifLogWrite(cfg, {
+            action: "MANUAL_VERIFY_REQUESTED",
+            provider,
+            trxId: rawTrxId,
+            depositRequestId: depDoc.id,
+            userId: auth.uid,
+            amountBdt: Number(depDoc.data.amountBdt || 0),
+            verificationMethod: "MANUAL_TRXID",
+            actor: auth.uid,
+            details: "TrxID not in DB yet; pinging admin device for SMS sync.",
+          }, now),
+        ]);
+
+        const pingId = `ping_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        const pingAtMs = Date.now();
+        const deviceDoc = await fsGet(cfg, accessToken, "smsSyncLogs/device_state");
+        const adminFcmToken = String(deviceDoc?.data?.fcmToken || "").trim();
+
+        await fsCommit(cfg, accessToken, [
+          fsSetWrite(cfg, "smsSyncLogs/ping_state", {
+            pendingPingId: pingId,
+            pendingTrxId: rawTrxId,
+            provider,
+            depositRequestId: depDoc.id,
+            pingAtMs,
+            ackPingId: String(deviceDoc?.data?.ackPingId || ""),
+            updatedAt: now,
+          }),
+        ]);
+
+        let pingSent = false;
+        if (adminFcmToken) {
+          pingSent = await sendFcmMfsPing(adminFcmToken, {
+            type: "MFS_SMS_CHECK",
+            pingId,
+            trxId: rawTrxId,
+            provider,
+            depositRequestId: depDoc.id,
+            ts: pingAtMs,
+          });
+        }
+
+        // Wait up to ~6 seconds for Admin phone ack OR freshly synced matching SMS!
+        let phoneResponded = false;
+        if (pingSent) {
+          for (let attempt = 0; attempt < 8; attempt++) {
+            await new Promise((r) => setTimeout(r, 750));
+            const [freshDep, freshTx, freshDevice] = await Promise.all([
+              fsGet(cfg, accessToken, `depositRequests/${depDoc.id}`),
+              fsGet(cfg, accessToken, `paymentTransactions/${txId}`),
+              fsGet(cfg, accessToken, "smsSyncLogs/device_state"),
+            ]);
+            if (freshDep?.data?.status === "VERIFIED") {
+              return jsonResponse({
+                ok: true,
+                status: "VERIFIED",
+                amountBdt: Number(freshDep.data.amountBdt || depDoc.data.amountBdt || 0),
+                amountUsd: Number(freshDep.data.amountUsd || depDoc.data.amountUsd || 0),
+                message: "পেমেন্ট সফলভাবে ভেরিফাই হয়েছে এবং ব্যালেন্স যোগ করা হয়েছে!",
+              });
+            }
+            if (freshTx && freshTx.data.status !== "VERIFIED" && freshTx.data.source === "AUTO_SMS") {
+              const smsAmt = Number(freshTx.data.amountBdt || 0);
+              const reqAmt = Number(depDoc.data.amountBdt || 0);
+              if (Math.abs(smsAmt - reqAmt) <= 0.5) {
+                const creditRes = await executeMfsAtomicCredit({
+                  depDoc,
+                  txDocId: txId,
+                  provider,
+                  trxId: rawTrxId,
+                  amountBdt: smsAmt,
+                  amountUsd: Number(depDoc.data.amountUsd || 0),
+                  senderAddress: freshTx.data.senderAddress || "",
+                  referenceCode: freshTx.data.referenceCode || depDoc.data.referenceCode || "",
+                  verificationMethod: "MANUAL_TRXID",
+                  source: "MANUAL_TRXID",
+                  actorLabel: auth.uid,
+                  notes: "Matched after on-demand Admin phone sync ping.",
+                  transactionTimeMs: freshTx.data.transactionTimeMs || Date.now(),
+                });
+                return jsonResponse({
+                  ok: true,
+                  status: "VERIFIED",
+                  amountBdt: smsAmt,
+                  amountUsd: creditRes.creditUsd,
+                  availableUsd: creditRes.nextAvail,
+                  message: "পেমেন্ট সফলভাবে ভেরিফাই হয়েছে এবং ব্যালেন্স যোগ করা হয়েছে!",
+                });
+              }
+            }
+            if (freshDevice?.data?.ackPingId === pingId) {
+              phoneResponded = true;
+              break;
+            }
+          }
+        }
+
+        // Notify Admin gently that a manual check is pending
+        return jsonResponse({
+          ok: true,
+          status: "PENDING",
+          phoneOnline: phoneResponded,
+          message: phoneResponded
+            ? "আপনার Transaction ID গ্রহণ করা হয়েছে এবং পেন্ডিং অবস্থায় আছে। SMS পৌঁছানো মাত্রই ব্যালেন্স অটোমেটিক অ্যাড হবে।"
+            : MFS_OFFLINE_MESSAGE_BN,
+        });
+      }
+
+      // Admin device heartbeat + FCM token registration + ping ack
+      if (path === "/api/admin/mfs/heartbeat") {
+        if (!isOwner) return jsonResponse({ error: "Owner only" }, 403);
+        const now = new Date();
+        const prev = await fsGet(cfg, accessToken, "smsSyncLogs/device_state");
+        const fcmToken = String(body.fcmToken || prev?.data?.fcmToken || "").trim();
+        const ackPingId = String(body.pingId || prev?.data?.ackPingId || "").trim();
+        const pendingCount = Math.max(0, Number(body.pendingQueueCount ?? prev?.data?.pendingQueueCount ?? 0));
+        const syncedCount = Math.max(0, Number(body.syncedQueueCount ?? prev?.data?.syncedQueueCount ?? 0));
+        const failedCount = Math.max(0, Number(body.failedQueueCount ?? prev?.data?.failedQueueCount ?? 0));
+        const monitoringEnabled = typeof body.monitoringEnabled === "boolean"
+          ? body.monitoringEnabled
+          : Boolean(prev?.data?.monitoringEnabled ?? false);
+        await fsCommit(cfg, accessToken, [
+          fsSetWrite(cfg, "smsSyncLogs/device_state", {
+            fcmToken,
+            lastHeartbeatMs: Date.now(),
+            ackPingId,
+            pendingQueueCount: pendingCount,
+            syncedQueueCount: syncedCount,
+            failedQueueCount: failedCount,
+            monitoringEnabled,
+            updatedAt: now,
+          }),
+        ]);
+        return jsonResponse({ ok: true, serverTimeMs: Date.now() });
+      }
+
+      // Admin App SMS Batch Ingest (strict server-side trusted sender check; untrusted SMS IGNORED without storing!)
+      if (path === "/api/admin/mfs/sms-ingest") {
+        if (!isOwner) return jsonResponse({ error: "Owner only" }, 403);
+        const events = Array.isArray(body.events) ? body.events.slice(0, 50) : [];
+        const pingId = String(body.pingId || "").trim();
+        const now = new Date();
+        const senderDocs = await fsQuery(cfg, accessToken, "trustedSenders", [], 100);
+        const activeSenderMap = new Map(); // provider -> Set(senderId.toUpperCase())
+        for (const sd of senderDocs) {
+          if (sd.data?.enabled === false) continue;
+          const prov = normalizeMfsProvider(sd.data?.provider);
+          const sid = String(sd.data?.senderId || "").trim().toUpperCase();
+          if (!prov || !sid) continue;
+          if (!activeSenderMap.has(prov)) activeSenderMap.set(prov, new Set());
+          activeSenderMap.get(prov).add(sid);
+        }
+
+        let syncedCount = 0;
+        let autoMatchedCount = 0;
+        let ignoredUntrustedCount = 0;
+        let duplicateCount = 0;
+
+        for (const ev of events) {
+          const provider = normalizeMfsProvider(ev?.provider);
+          const senderAddress = String(ev?.senderAddress || "").trim();
+          const trxId = normalizeTrxId(ev?.trxId);
+          const amountBdt = Math.round(Number(ev?.amountBdt || 0) * 100) / 100;
+          const referenceCode = normalizeRefCode(ev?.referenceCode);
+          const receivedAtMs = Number(ev?.receivedAtMs || Date.now());
+
+          // STRICT trusted sender check: if empty or mismatch -> IGNORE completely, do NOT store!
+          const allowedSet = activeSenderMap.get(provider);
+          if (!provider || !trxId || amountBdt <= 0 || !allowedSet || !allowedSet.has(senderAddress.toUpperCase())) {
+            ignoredUntrustedCount++;
+            continue;
+          }
+
+          const txId = mfsTxDocId(provider, trxId);
+          const existingTx = await fsGet(cfg, accessToken, `paymentTransactions/${txId}`);
+          if (existingTx) {
+            duplicateCount++;
+            continue;
+          }
+
+          // Try automatic match against open depositRequests:
+          // 1) Exact user-submitted TrxID match on PENDING request
+          let matchedDep = null;
+          let matchMethod = "AUTO_SMS";
+          const byTrx = await fsQuery(cfg, accessToken, "depositRequests", [fieldFilterEq("trxId", trxId)], 5);
+          matchedDep = byTrx.find((d) =>
+            normalizeMfsProvider(d.data.provider) === provider &&
+            (d.data.status === "PENDING" || d.data.status === "WAITING_PAYMENT") &&
+            Math.abs(Number(d.data.amountBdt || 0) - amountBdt) <= 0.5
+          ) || null;
+
+          if (matchedDep) {
+            matchMethod = matchedDep.data.verificationMethod === "MANUAL_TRXID" ? "MANUAL_TRXID" : "AUTO_SMS";
+          } else if (referenceCode) {
+            // 2) Exact referenceCode + provider + amount match (NO expiry window!)
+            const byRef = await fsQuery(cfg, accessToken, "depositRequests", [fieldFilterEq("referenceCode", referenceCode)], 5);
+            matchedDep = byRef.find((d) =>
+              normalizeMfsProvider(d.data.provider) === provider &&
+              (d.data.status === "WAITING_PAYMENT" || d.data.status === "PENDING") &&
+              Math.abs(Number(d.data.amountBdt || 0) - amountBdt) <= 0.5
+            ) || null;
+          }
+
+          if (matchedDep) {
+            await executeMfsAtomicCredit({
+              depDoc: matchedDep,
+              txDocId: txId,
+              provider,
+              trxId,
+              amountBdt,
+              amountUsd: Number(matchedDep.data.amountUsd || 0),
+              senderAddress,
+              referenceCode: referenceCode || matchedDep.data.referenceCode || "",
+              verificationMethod: matchMethod,
+              source: "AUTO_SMS",
+              actorLabel: "AUTO_SMS_MONITOR",
+              notes: "Auto-verified from Admin trusted SMS monitor.",
+              transactionTimeMs: receivedAtMs,
+            });
+            autoMatchedCount++;
+            syncedCount++;
+          } else {
+            // Store valid trusted payment SMS waiting for a user TrxID claim (no unmatched personal SMS ever reaches here!)
+            await fsCommit(cfg, accessToken, [
+              fsSetWrite(cfg, `paymentTransactions/${txId}`, {
+                id: txId,
+                provider,
+                trxId,
+                amountBdt,
+                amountUsd: 0,
+                referenceCode,
+                senderAddress,
+                transactionTimeMs: receivedAtMs,
+                receivedAtMs: Date.now(),
+                source: "AUTO_SMS",
+                verificationMethod: "AUTO_SMS",
+                status: "WAITING_SYNC",
+                depositRequestId: "",
+                userId: "",
+                userName: "",
+                notes: "Trusted SMS received; awaiting matching deposit request or TrxID claim.",
+                createdAt: now,
+                updatedAt: now,
+              }),
+            ]);
+            syncedCount++;
+          }
+        }
+
+        const logId = sanitizeDocId(`sl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, "sl_");
+        const prevDev = await fsGet(cfg, accessToken, "smsSyncLogs/device_state");
+        const devWrites = [
+          fsSetWrite(cfg, "smsSyncLogs/device_state", {
+            ...(prevDev?.data || {}),
+            lastHeartbeatMs: Date.now(),
+            ackPingId: pingId || String(prevDev?.data?.ackPingId || ""),
+            pendingQueueCount: Math.max(0, Number(body.pendingQueueCount ?? prevDev?.data?.pendingQueueCount ?? 0)),
+            syncedQueueCount: Math.max(0, Number(body.syncedQueueCount ?? prevDev?.data?.syncedQueueCount ?? 0)),
+            failedQueueCount: Math.max(0, Number(body.failedQueueCount ?? prevDev?.data?.failedQueueCount ?? 0)),
+            updatedAt: now,
+          }),
+        ];
+        if (events.length > 0 || pingId) {
+          devWrites.push(
+            fsSetWrite(cfg, `smsSyncLogs/${logId}`, {
+              id: logId,
+              receivedEvents: events.length,
+              syncedCount,
+              autoMatchedCount,
+              duplicateCount,
+              ignoredUntrustedCount,
+              pingId,
+              createdAt: now,
+            })
+          );
+        }
+        await fsCommit(cfg, accessToken, devWrites);
+
+        return jsonResponse({
+          ok: true,
+          syncedCount,
+          autoMatchedCount,
+          duplicateCount,
+          ignoredUntrustedCount,
+        });
+      }
+
+      // Admin Payment Verification Overview (all 9 stats + senders + transactions + requests + sync logs)
+      if (path === "/api/admin/mfs/overview") {
+        if (!isOwner) return jsonResponse({ error: "Owner only" }, 403);
+        const [senderDocs, txDocs, reqDocs, syncDocs, deviceDoc] = await Promise.all([
+          fsQuery(cfg, accessToken, "trustedSenders", [], 100),
+          fsQuery(cfg, accessToken, "paymentTransactions", [], 200),
+          fsQuery(cfg, accessToken, "depositRequests", [], 150),
+          fsQuery(cfg, accessToken, "smsSyncLogs", [], 40),
+          fsGet(cfg, accessToken, "smsSyncLogs/device_state"),
+        ]);
+
+        const transactions = txDocs
+          .map((d) => ({ id: d.id, ...d.data }))
+          .sort((a, b) => Number(b.receivedAtMs || b.transactionTimeMs || 0) - Number(a.receivedAtMs || a.transactionTimeMs || 0));
+        const depositRequests = reqDocs
+          .map((d) => ({ id: d.id, ...d.data }))
+          .sort((a, b) => String(b.updatedAt || b.createdAt || "").localeCompare(String(a.updatedAt || a.createdAt || "")));
+        const trustedSenders = senderDocs
+          .map((d) => ({ id: d.id, ...d.data }))
+          .sort((a, b) => String(a.provider || "").localeCompare(String(b.provider || "")));
+        const syncLogs = syncDocs
+          .filter((d) => d.id !== "device_state" && d.id !== "ping_state")
+          .map((d) => ({ id: d.id, ...d.data }))
+          .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")))
+          .slice(0, 20);
+
+        const verifiedTxs = transactions.filter((t) => t.status === "VERIFIED");
+        const autoVerified = verifiedTxs.filter((t) => t.verificationMethod === "AUTO_SMS").length;
+        const manualRequests = depositRequests.filter((r) => r.verificationMethod === "MANUAL_TRXID").length;
+        const pending = depositRequests.filter((r) => r.status === "PENDING").length;
+        const rejected = transactions.filter((t) => t.status === "REJECTED").length + depositRequests.filter((r) => r.status === "REJECTED").length;
+        const suspicious = transactions.filter((t) => t.status === "SUSPICIOUS").length + depositRequests.filter((r) => r.status === "SUSPICIOUS").length;
+        const waitingForSync = transactions.filter((t) => t.status === "WAITING_SYNC").length;
+        const totalDepositAmountBdt = Math.round(verifiedTxs.reduce((s, t) => s + Number(t.amountBdt || 0), 0) * 100) / 100;
+        const totalDepositAmountUsd = usdRound(verifiedTxs.reduce((s, t) => s + Number(t.amountUsd || 0), 0));
+
+        return jsonResponse({
+          ok: true,
+          stats: {
+            totalTransactions: transactions.length,
+            verified: verifiedTxs.length,
+            pending,
+            autoVerified,
+            manualRequests,
+            rejected,
+            suspicious,
+            waitingForSync,
+            totalDepositAmountBdt,
+            totalDepositAmountUsd,
+          },
+          deviceHealth: deviceDoc?.data || {
+            lastHeartbeatMs: 0,
+            pendingQueueCount: 0,
+            syncedQueueCount: 0,
+            failedQueueCount: 0,
+            monitoringEnabled: false,
+          },
+          trustedSenders,
+          transactions,
+          depositRequests,
+          syncLogs,
+        });
+      }
+
+      if (path === "/api/admin/mfs/senders/save") {
+        if (!isOwner) return jsonResponse({ error: "Owner only" }, 403);
+        const provider = normalizeMfsProvider(body.provider);
+        const senderId = String(body.senderId || "").trim().slice(0, 40);
+        const label = String(body.label || "").trim().slice(0, 60);
+        const enabled = body.enabled !== false;
+        if (!provider || senderId.length < 2) {
+          return jsonResponse({ error: "Provider and valid Sender ID are required." }, 400);
+        }
+        const docId = sanitizeDocId(`ts_${provider.toLowerCase()}_${senderId.toLowerCase()}`, "ts_");
+        const now = new Date();
+        const prev = await fsGet(cfg, accessToken, `trustedSenders/${docId}`);
+        const payload = {
+          id: docId,
+          provider,
+          senderId,
+          label: label || `${provider === "BKASH" ? "bKash" : "Nagad"} Official`,
+          enabled,
+          createdAt: prev?.data?.createdAt || now,
+          updatedAt: now,
+        };
+        await fsCommit(cfg, accessToken, [
+          fsSetWrite(cfg, `trustedSenders/${docId}`, payload),
+          makeVerifLogWrite(cfg, {
+            action: prev ? "SENDER_UPDATED" : "SENDER_ADDED",
+            provider,
+            trxId: "",
+            depositRequestId: "",
+            userId: auth.uid,
+            amountBdt: 0,
+            verificationMethod: "ADMIN_CONFIG",
+            actor: auth.email || "OWNER",
+            details: `${enabled ? "Enabled" : "Disabled"} trusted sender: ${senderId}`,
+          }, now),
+        ]);
+        return jsonResponse({ ok: true, sender: payload });
+      }
+
+      if (path === "/api/admin/mfs/senders/delete") {
+        if (!isOwner) return jsonResponse({ error: "Owner only" }, 403);
+        const id = String(body.id || "").trim();
+        if (!id) return jsonResponse({ error: "Missing sender id." }, 400);
+        await fsCommit(cfg, accessToken, [
+          fsDeleteWrite(cfg, `trustedSenders/${id}`),
+        ]);
+        return jsonResponse({ ok: true, id });
+      }
+
+      // Admin Approve / Reject / Flag pending or suspicious request/transaction
+      if (path === "/api/admin/mfs/transaction/action") {
+        if (!isOwner) return jsonResponse({ error: "Owner only" }, 403);
+        const action = String(body.action || "").trim().toUpperCase();
+        const depositRequestId = String(body.depositRequestId || "").trim();
+        const note = String(body.note || "").trim().slice(0, 300);
+        if (!depositRequestId || !["APPROVE", "REJECT", "SUSPICIOUS"].includes(action)) {
+          return jsonResponse({ error: "Invalid request or action." }, 400);
+        }
+        const depDoc = await fsGet(cfg, accessToken, `depositRequests/${depositRequestId}`);
+        if (!depDoc) return jsonResponse({ error: "Deposit request not found." }, 404);
+        if (depDoc.data.status === "VERIFIED") {
+          return jsonResponse({ error: "Deposit request is already verified." }, 409);
+        }
+        const now = new Date();
+        const provider = normalizeMfsProvider(depDoc.data.provider);
+        const trxId = normalizeTrxId(body.trxId || depDoc.data.trxId || `ADM${Date.now()}`);
+        if (action === "APPROVE") {
+          const txId = mfsTxDocId(provider, trxId);
+          const dupTx = await fsGet(cfg, accessToken, `paymentTransactions/${txId}`);
+          if (dupTx && dupTx.data.status === "VERIFIED") {
+            return jsonResponse({ error: "This TrxID is already verified on another deposit." }, 409);
+          }
+          const res = await executeMfsAtomicCredit({
+            depDoc,
+            txDocId: txId,
+            provider,
+            trxId,
+            amountBdt: Number(body.amountBdt || depDoc.data.amountBdt || 0),
+            amountUsd: Number(depDoc.data.amountUsd || 0),
+            senderAddress: String(depDoc.data.senderAddress || "ADMIN_APPROVED"),
+            referenceCode: String(depDoc.data.referenceCode || ""),
+            verificationMethod: "ADMIN_MANUAL",
+            source: "ADMIN_MANUAL",
+            actorLabel: auth.email || "OWNER",
+            notes: note || "Approved manually by Admin.",
+          });
+          return jsonResponse({ ok: true, status: "VERIFIED", amountUsd: res.creditUsd, availableUsd: res.nextAvail });
+        }
+        const nextStatus = action === "REJECT" ? "REJECTED" : "SUSPICIOUS";
+        await fsCommit(cfg, accessToken, [
+          fsSetWrite(cfg, `depositRequests/${depDoc.id}`, {
+            ...depDoc.data,
+            status: nextStatus,
+            note,
+            updatedAt: now,
+          }),
+          makeVerifLogWrite(cfg, {
+            action: `ADMIN_${nextStatus}`,
+            provider,
+            trxId,
+            depositRequestId: depDoc.id,
+            userId: String(depDoc.data.userId || ""),
+            amountBdt: Number(depDoc.data.amountBdt || 0),
+            verificationMethod: "ADMIN_MANUAL",
+            actor: auth.email || "OWNER",
+            details: note || `Marked ${nextStatus} by Admin.`,
+          }, now),
+        ]);
+        return jsonResponse({ ok: true, status: nextStatus });
+      }
+
+      // Admin Manual Transaction Creation (full duplicate TrxID protection + atomic credit + audit log)
+      if (path === "/api/admin/mfs/transaction/manual-create") {
+        if (!isOwner) return jsonResponse({ error: "Owner only" }, 403);
+        const userId = String(body.userId || "").trim();
+        const provider = normalizeMfsProvider(body.provider);
+        const amountBdt = Math.round(Number(body.amountBdt || 0) * 100) / 100;
+        const trxId = normalizeTrxId(body.trxId);
+        const referenceCode = normalizeRefCode(body.referenceCode);
+        const notes = String(body.notes || "").trim().slice(0, 300);
+
+        if (!userId || !provider || amountBdt <= 0 || trxId.length < 4) {
+          return jsonResponse({ error: "User, Provider, valid Amount (BDT), and TrxID are required." }, 400);
+        }
+        const txId = mfsTxDocId(provider, trxId);
+        const existingTx = await fsGet(cfg, accessToken, `paymentTransactions/${txId}`);
+        if (existingTx && existingTx.data.status === "VERIFIED") {
+          return jsonResponse({ error: "Duplicate TrxID! This transaction was already credited." }, 409);
+        }
+        const userDoc = await fsGet(cfg, accessToken, `users/${userId}`);
+        if (!userDoc) return jsonResponse({ error: "Selected user not found." }, 404);
+        const appCfgDoc = await fsGet(cfg, accessToken, "appConfig/public");
+        const gw = mpGatewayStatus(env, appCfgDoc?.data || {});
+        const amountUsd = usdRound(amountBdt / gw.usdToBdtRate);
+        const reqId = sanitizeDocId(`dr_adm_${provider.toLowerCase()}_${Date.now()}`, "dr_adm_");
+        const depDoc = {
+          id: reqId,
+          data: {
+            id: reqId,
+            userId,
+            userName: String(userDoc.data.displayName || "User"),
+            userEmail: String(userDoc.data.email || ""),
+            provider,
+            amountBdt,
+            amountUsd,
+            usdToBdtRate: gw.usdToBdtRate,
+            receiveNumber: provider === "BKASH" ? gw.depositBkashNumber : gw.depositNagadNumber,
+            referenceCode: referenceCode || "ADMIN",
+            status: "PENDING",
+            hasExpiry: false,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          },
+        };
+        const res = await executeMfsAtomicCredit({
+          depDoc,
+          txDocId: txId,
+          provider,
+          trxId,
+          amountBdt,
+          amountUsd,
+          senderAddress: "ADMIN_MANUAL_ENTRY",
+          referenceCode: referenceCode || "ADMIN",
+          verificationMethod: "ADMIN_MANUAL",
+          source: "ADMIN_MANUAL",
+          actorLabel: auth.email || "OWNER",
+          notes: notes || "Manually recorded by Admin.",
+        });
+        return jsonResponse({ ok: true, txId, amountUsd: res.creditUsd, availableUsd: res.nextAvail });
+      }
+
+      if (path === "/api/admin/mfs/users/search") {
+        if (!isOwner) return jsonResponse({ error: "Owner only" }, 403);
+        const q = String(body.query || "").trim().toLowerCase();
+        const docs = await fsQuery(cfg, accessToken, "users", [], 100);
+        const users = docs
+          .map((d) => ({
+            userId: d.id,
+            displayName: String(d.data?.displayName || "User"),
+            email: String(d.data?.email || ""),
+          }))
+          .filter((u) => !q || u.displayName.toLowerCase().includes(q) || u.email.toLowerCase().includes(q) || u.userId.toLowerCase().includes(q))
+          .slice(0, 20);
+        return jsonResponse({ ok: true, users });
       }
 
       return jsonResponse({ error: "Not found" }, 404);

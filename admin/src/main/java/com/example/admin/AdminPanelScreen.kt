@@ -42,15 +42,20 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.admin.mfs.AdminMfsVerificationScreen
+import com.example.admin.mfs.MfsSmsPreferences
+import com.example.admin.mfs.MfsSmsSyncWorker
 import com.example.core.ThemeMode
 import com.example.data.model.ContentSubmissionStatus
 import com.example.data.model.TicketStatus
@@ -60,6 +65,8 @@ import com.example.data.model.WithdrawStatus
 import com.example.ui.components.AmbientGlassBackground
 import com.example.ui.components.NotificationsSheet
 import com.example.ui.theme.RoseError
+import com.google.firebase.messaging.FirebaseMessaging
+import kotlinx.coroutines.launch
 
 @Composable
 fun AdminPanelScreen(
@@ -76,6 +83,8 @@ fun AdminPanelScreen(
     var activeTicketId by remember { mutableStateOf<String?>(null) }
     var selectedUserDetailId by remember { mutableStateOf<String?>(null) }
     val snackbarHost = remember { SnackbarHostState() }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     val activeTicket = remember(activeTicketId, state.tickets) {
         activeTicketId?.let { id -> state.tickets.firstOrNull { it.id == id } }
@@ -112,12 +121,25 @@ fun AdminPanelScreen(
         state.errorMessage?.let { snackbarHost.showSnackbar(it); vm.clearMessages() }
     }
 
+    LaunchedEffect(state.config.workerUrl) {
+        if (state.config.workerUrl.isNotBlank()) {
+            MfsSmsPreferences.saveWorkerUrl(context, state.config.workerUrl)
+        }
+        FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
+            if (!token.isNullOrBlank()) {
+                MfsSmsPreferences.saveFcmToken(context, token)
+                MfsSmsSyncWorker.enqueueNow(context)
+            }
+        }
+    }
+
     // 1) Full-screen Ticket Chatbox
     if (activeTicket != null) {
         BackHandler { activeTicketId = null }
         AmbientGlassBackground {
             Scaffold(
                 containerColor = Color.Transparent,
+                contentColor = MaterialTheme.colorScheme.onBackground,
                 snackbarHost = { SnackbarHost(snackbarHost) },
             ) { innerPadding ->
                 Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
@@ -148,6 +170,7 @@ fun AdminPanelScreen(
         AmbientGlassBackground {
             Scaffold(
                 containerColor = Color.Transparent,
+                contentColor = MaterialTheme.colorScheme.onBackground,
                 snackbarHost = { SnackbarHost(snackbarHost) },
             ) { innerPadding ->
                 Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
@@ -201,6 +224,7 @@ fun AdminPanelScreen(
     AmbientGlassBackground {
         Scaffold(
             containerColor = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onBackground,
             snackbarHost = { SnackbarHost(snackbarHost) },
             bottomBar = {
                 if (isTopLevel) {
@@ -420,6 +444,12 @@ fun AdminPanelScreen(
                         config = state.config,
                         isBusy = state.isBusy,
                         onSaveConfig = vm::saveConfig,
+                    )
+                    AdminRoute.PAYMENT_VERIFICATION -> AdminMfsVerificationScreen(
+                        workerUrl = state.config.workerUrl,
+                        onShowMessage = { msg ->
+                            scope.launch { snackbarHost.showSnackbar(msg) }
+                        },
                     )
                     AdminRoute.BROADCAST -> AdminBroadcastScreen(
                         isBusy = state.isBusy,

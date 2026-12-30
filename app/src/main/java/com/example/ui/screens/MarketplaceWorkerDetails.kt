@@ -770,7 +770,7 @@ internal fun WorkerTaskPage(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TextButton(onClick = onBack, modifier = Modifier.height(48.dp)) {
-                    Text(if (isBn) "ফিরে যান" else "Back", color = MpDeepEmerald)
+                    Text(if (isBn) "ফিরে যান" else "Back", color = mpAccentText(dark))
                 }
                 TextButton(
                     onClick = onCancelTask,
@@ -879,7 +879,7 @@ internal fun WorkerTaskPage(
             errorMsg?.let { Text(it, color = RoseError, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold) }
 
             TextButton(onClick = onBack, modifier = Modifier.height(48.dp)) {
-                Text(if (isBn) "ফিরে যান" else "Back", color = MpDeepEmerald)
+                Text(if (isBn) "ফিরে যান" else "Back", color = mpAccentText(dark))
             }
         }
 

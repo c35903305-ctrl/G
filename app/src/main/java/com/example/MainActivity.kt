@@ -625,6 +625,7 @@ private fun UserAppShell(
     AmbientGlassBackground {
         Scaffold(
             containerColor = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onBackground,
             snackbarHost = { SnackbarHost(snackbarHost) },
             bottomBar = {
                 if (!isExpanded) {

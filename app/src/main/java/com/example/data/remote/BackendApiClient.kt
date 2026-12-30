@@ -23,8 +23,8 @@ object BackendApiClient {
 
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
     private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
         .build()
 
@@ -46,6 +46,30 @@ object BackendApiClient {
     private suspend fun idToken(): String? = runCatching {
         Firebase.auth.currentUser?.getIdToken(false)?.await()?.token
     }.getOrNull()
+
+    private fun sanitizeClientError(rawMsg: String): String {
+        val lower = rawMsg.lowercase()
+        return when {
+            rawMsg.isBlank() -> "Service temporarily unavailable. Please try again."
+            lower.contains("unable to resolve host") ||
+                lower.contains("unknownhost") ||
+                lower.contains("no address associated") ||
+                lower.contains("failed to connect") ||
+                lower.contains("econnrefused") ||
+                lower.contains("workers.dev") ||
+                lower.contains("hostname") -> "Could not connect to server. Please check your internet connection and try again."
+            lower.contains("timeout") || lower.contains("timed out") -> "Server is taking longer than usual. Please try again."
+            lower.contains("worker") ||
+                lower.contains("cloudflare") ||
+                lower.contains("secret") ||
+                lower.contains("api key") ||
+                lower.contains("api_key") ||
+                lower.contains("token not configured") ||
+                lower.contains("not configured") ||
+                lower.contains("imgbb") -> "Service temporarily unavailable. Please try again later."
+            else -> rawMsg
+        }
+    }
 
     suspend fun post(path: String, body: JSONObject): Result<JSONObject> = withContext(Dispatchers.IO) {
         if (!isConfigured()) {
@@ -70,22 +94,20 @@ object BackendApiClient {
                 val json = if (raw.isNotBlank()) runCatching { JSONObject(raw) }.getOrNull() else null
                 if (!resp.isSuccessful) {
                     val rawMsg = json?.optString("error").orEmpty()
-                    val safeMsg = when {
-                        rawMsg.isBlank() -> "Service temporarily unavailable. Please try again."
-                        rawMsg.contains("worker", true) ||
-                            rawMsg.contains("cloudflare", true) ||
-                            rawMsg.contains("secret", true) ||
-                            rawMsg.contains("api key", true) ||
-                            rawMsg.contains("api_key", true) ||
-                            rawMsg.contains("token not configured", true) ||
-                            rawMsg.contains("not configured", true) ||
-                            rawMsg.contains("imgbb", true) -> "Service temporarily unavailable. Please try again later."
-                        else -> rawMsg
-                    }
-                    error(safeMsg)
+                    error(sanitizeClientError(rawMsg))
                 }
                 json ?: JSONObject().put("ok", true)
             }
+        }.recoverCatching { err ->
+            val friendly = when (err) {
+                is java.net.UnknownHostException -> "Could not reach server. Please check your internet connection and retry."
+                is java.net.SocketTimeoutException -> "Connection timed out. Please try again."
+                is java.net.ConnectException -> "Server is temporarily unreachable. Please try again shortly."
+                is javax.net.ssl.SSLException -> "Secure connection interrupted. Please check your connection and retry."
+                is java.io.IOException -> "Network error. Please check your internet connection and try again."
+                else -> sanitizeClientError(err.message.orEmpty())
+            }
+            throw IllegalStateException(friendly)
         }
     }
 

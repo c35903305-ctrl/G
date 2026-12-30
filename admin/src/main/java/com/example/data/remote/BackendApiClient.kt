@@ -41,10 +41,10 @@ object BackendApiClient {
     suspend fun post(path: String, body: JSONObject): Result<JSONObject> = withContext(Dispatchers.IO) {
         val base = normalizedBaseUrl()
         if (!base.startsWith("https://") && !base.startsWith("http://")) {
-            return@withContext Result.failure(IllegalStateException("Worker URL not configured"))
+            return@withContext Result.failure(IllegalStateException("Server URL not ready yet. Please open Settings."))
         }
         val token = idToken()
-            ?: return@withContext Result.failure(IllegalStateException("Not authenticated"))
+            ?: return@withContext Result.failure(IllegalStateException("Please sign in again."))
 
         val req = Request.Builder()
             .url("$base$path")
@@ -62,6 +62,16 @@ object BackendApiClient {
                 }
                 json ?: JSONObject().put("ok", true)
             }
+        }.recoverCatching { err ->
+            val friendly = when (err) {
+                is java.net.UnknownHostException -> "Could not reach server. Please check your internet connection."
+                is java.net.SocketTimeoutException -> "Connection timed out. Please try again."
+                is java.net.ConnectException -> "Server is temporarily unreachable."
+                is javax.net.ssl.SSLException -> "Secure connection interrupted. Retry."
+                is java.io.IOException -> "Network error. Check internet connection."
+                else -> err.message ?: "Request failed."
+            }
+            throw IllegalStateException(friendly)
         }
     }
 

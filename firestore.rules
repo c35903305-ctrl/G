@@ -758,5 +758,31 @@ service cloud.firestore {
       allow get, list: if true;
       allow create, update, delete: if isOwner();
     }
+
+    // 17. bKash & Nagad Automated SMS Payment Verification (Zero-trust: ALL writes strictly via Cloudflare Worker Admin SDK)
+    match /depositRequests/{reqId} {
+      allow get, list: if isSignedIn() && (resource.data.userId == request.auth.uid || isOwner());
+      allow create, update, delete: if false;
+    }
+
+    match /paymentTransactions/{txId} {
+      allow get, list: if isSignedIn() && (resource.data.userId == request.auth.uid || isOwner());
+      allow create, update, delete: if false;
+    }
+
+    match /trustedSenders/{senderId} {
+      allow get, list: if isOwner();
+      allow create, update, delete: if false;
+    }
+
+    match /smsSyncLogs/{logId} {
+      allow get, list: if isOwner();
+      allow create, update, delete: if false;
+    }
+
+    match /verificationLogs/{logId} {
+      allow get, list: if isOwner();
+      allow create, update, delete: if false;
+    }
   }
 }

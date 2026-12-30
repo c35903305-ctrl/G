@@ -191,7 +191,7 @@ fun AdminMarketplaceTab(
                 Triple(0, "Review", mp.pendingSubmissions.size),
                 Triple(1, "Disputes", mp.disputeCounts.totalOpen),
                 Triple(2, "Tasks", mp.campaignCounts.active),
-                Triple(3, "Deposits", mp.depositCounts.pendingCount),
+                Triple(3, "Deposits", 0),
                 Triple(4, "Reports", mp.reportCounts.open),
             )
             items.forEach { (idx, label, count) ->
@@ -949,22 +949,24 @@ private fun CampaignsSection(
 
 @Composable
 private fun DepositsSection(deposits: List<AdminDepositItem>) {
+    val completedDeposits = remember(deposits) {
+        deposits.filter { it.status.uppercase() in setOf("PAID", "COMPLETED", "CREDITED", "VERIFIED") }
+    }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (deposits.isEmpty()) {
+        if (completedDeposits.isEmpty()) {
             item {
                 EmptyStateCard(
                     icon = Icons.Filled.Gavel,
-                    message = "No deposits yet. Crypto (Instant) and Binance Pay deposits appear here.",
+                    message = "No completed deposits yet. Verified Crypto & Binance Pay deposits appear here.",
                 )
             }
         } else {
-            items(deposits, key = { it.id }) { dep ->
-                val paid = dep.status in listOf("PAID", "COMPLETED", "CREDITED", "VERIFIED")
-                val accent = if (paid) ElectricEmerald else AmberGold
+            items(completedDeposits, key = { it.id }) { dep ->
+                val accent = ElectricEmerald
                 val gatewayLabel = when (dep.gateway) {
                     "CRYPTAPI_LTC" -> "LTC (Litecoin)"
                     "CRYPTAPI_BEP20" -> "USDT BEP20"

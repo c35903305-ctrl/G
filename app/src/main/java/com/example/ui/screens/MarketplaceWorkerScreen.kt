@@ -556,7 +556,7 @@ fun MarketplaceWorkerScreen(
                                 onClick = { activeTab = 1 },
                                 modifier = Modifier.height(48.dp).testTag("mp_go_active_task_btn"),
                             ) {
-                                Text(if (isBn) "দেখুন" else "Open", fontWeight = FontWeight.Bold, color = MpDeepEmerald)
+                                Text(if (isBn) "দেখুন" else "Open", fontWeight = FontWeight.Bold, color = mpAccentText(dark))
                             }
                         }
                     }

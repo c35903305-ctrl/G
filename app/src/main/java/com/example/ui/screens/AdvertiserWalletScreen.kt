@@ -25,9 +25,12 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -39,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -51,6 +55,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -61,6 +66,7 @@ import com.example.ui.components.isAppDarkTheme
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.RoseError
 import com.example.ui.viewmodel.MainUiState
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.util.Locale
@@ -69,6 +75,7 @@ private enum class DepositSubPage {
     NONE,
     CRYPTO_INSTANT,
     BINANCE,
+    MOBILE_BANKING,
 }
 
 @Composable
@@ -93,9 +100,29 @@ fun AdvertiserWalletScreen(
 
     var depositPage by remember { mutableStateOf(DepositSubPage.NONE) }
     var activeCryptApiDeposit by remember { mutableStateOf<MarketplaceDeposit?>(null) }
+    var activeMfsRequest by remember { mutableStateOf<MfsDepositRequest?>(null) }
+    var mfsRequests by remember { mutableStateOf<List<MfsDepositRequest>>(emptyList()) }
     var amountText by remember { mutableStateOf("1.00") }
     var binanceMinUsd by remember { mutableStateOf(0.10) }
+    var binanceLogoUrl by remember { mutableStateOf("") }
     var binanceOrderId by remember { mutableStateOf("") }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    fun loadMfsRequests() {
+        scope.launch {
+            BackendApiClient.post("/api/marketplace/deposit/mfs-status", JSONObject())
+                .onSuccess { resp ->
+                    val arr = resp.optJSONArray("requests")
+                    if (resp.optBoolean("ok", false) && arr != null) {
+                        val list = mutableListOf<MfsDepositRequest>()
+                        for (i in 0 until arr.length()) {
+                            arr.optJSONObject(i)?.let { list.add(parseMfsDepositRequest(it)) }
+                        }
+                        mfsRequests = list
+                    }
+                }
+        }
+    }
 
     fun loadOverview() {
         loading = true
@@ -106,6 +133,7 @@ fun AdvertiserWalletScreen(
                 .onFailure { errorMsg = it.message ?: "Failed to load wallet" }
             loading = false
         }
+        loadMfsRequests()
     }
 
     val cardContentColor = MaterialTheme.colorScheme.onSurface
@@ -121,6 +149,7 @@ fun AdvertiserWalletScreen(
     BackHandler(enabled = depositPage != DepositSubPage.NONE) {
         depositPage = DepositSubPage.NONE
         activeCryptApiDeposit = null
+        activeMfsRequest = null
         errorMsg = null
         feedbackMsg = null
     }
@@ -133,25 +162,60 @@ fun AdvertiserWalletScreen(
     val parsedAmount = amountText.trim().toDoubleOrNull() ?: 0.0
     val cardColor = if (dark) Color(0xFF1D2824) else Color.White
 
-    // Unified Crypto (Instant) Deposit Sub-Page (Amount -> Suggested Methods -> Exact Payment)
+    val hasActivePendingCrypto = remember(overview?.deposits, nowMs) {
+        overview?.deposits.orEmpty().any { dep ->
+            dep.isCryptApi && dep.status == "PENDING" && !dep.isSessionExpired(nowMs)
+        }
+    }
+    LaunchedEffect(hasActivePendingCrypto, depositPage) {
+        if (depositPage == DepositSubPage.NONE && hasActivePendingCrypto) {
+            while (true) {
+                nowMs = System.currentTimeMillis()
+                delay(1_000L)
+            }
+        }
+    }
+
+    // Unified Crypto (Instant) Deposit Sub-Page (Coin Amount -> Est. Receive -> Suggested Methods -> Exact Payment)
     if (depositPage == DepositSubPage.CRYPTO_INSTANT) {
         AdvertiserCryptoInstantPage(
             gateways = gw,
             config = state.config,
             initialDeposit = activeCryptApiDeposit,
             initialAmountText = amountText,
+            usdToBdtRate = usdRate,
             isBn = isBn,
             onBack = {
                 depositPage = DepositSubPage.NONE
                 activeCryptApiDeposit = null
                 loadOverview()
             },
-            onSelectBinance = { enteredAmount, minUsd ->
+            onSelectBinance = { enteredAmount, minUsd, logoUrl ->
                 amountText = enteredAmount.ifBlank { amountText }
                 binanceMinUsd = maxOf(0.10, minUsd)
+                if (logoUrl.isNotBlank()) binanceLogoUrl = logoUrl
                 errorMsg = null
                 feedbackMsg = null
                 depositPage = DepositSubPage.BINANCE
+            },
+            onVerified = { loadOverview() },
+            onOpenSupport = onOpenSupport,
+        )
+        return
+    }
+
+    // Separate Mobile Banking (bKash & Nagad) Deposit Sub-Page (no expiry window)
+    if (depositPage == DepositSubPage.MOBILE_BANKING) {
+        AdvertiserMfsDepositPage(
+            gateways = gw,
+            config = state.config,
+            usdToBdtRate = usdRate,
+            initialRequest = activeMfsRequest,
+            isBn = isBn,
+            onBack = {
+                depositPage = DepositSubPage.NONE
+                activeMfsRequest = null
+                loadOverview()
             },
             onVerified = { loadOverview() },
             onOpenSupport = onOpenSupport,
@@ -171,6 +235,7 @@ fun AdvertiserWalletScreen(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 IconButton(
                     onClick = {
@@ -182,22 +247,55 @@ fun AdvertiserWalletScreen(
                 ) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                 }
+                DepositMethodAvatar(
+                    logoUrl = binanceLogoUrl.ifBlank { state.config.depositLogoBinanceUrl.ifBlank { gw.depositLogoBinanceUrl } },
+                    fallbackText = "BNB",
+                    badgeColor = Color(0xFFF0B90B),
+                    sizeDp = 38.dp,
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isBn) "Binance Pay ডিপোজিট" else "Binance Pay Deposit",
+                        text = if (isBn) "Binance Pay" else "Binance Pay",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = if (isBn) "Pay ID তে USDT সেন্ড করে যাচাই করুন" else "Send USDT to Pay ID & verify",
+                        text = if (isBn) "ইনস্ট্যান্ট + নো ফি • শুধুমাত্র USDT" else "Instant • No Fee • USDT ONLY",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (dark) Color(0xFFF0B90B) else Color(0xFF8A6500),
                     )
                 }
                 MpSoftTagChip(
                     if (binanceEnabled && gw.binanceConfigured) (if (isBn) "চালু" else "Available") else (if (isBn) "বন্ধ" else "Unavailable"),
                     if (binanceEnabled && gw.binanceConfigured) MpDeepEmerald else AmberGold,
                 )
+            }
+
+            // Explicit USDT ONLY warning banner
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = RoseError.copy(alpha = if (dark) 0.18f else 0.10f),
+                border = BorderStroke(1.dp, RoseError.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(Icons.Filled.Warning, contentDescription = null, tint = RoseError, modifier = Modifier.size(20.dp))
+                    Text(
+                        text = if (isBn) {
+                            "শুধুমাত্র USDT পাঠান (USDT ONLY)! অন্য কোনো কয়েন পাঠালে ভেরিফাই করা যাবে না। Binance Pay তে কোনো ফি কাটা হয় না।"
+                        } else {
+                            "Send USDT ONLY via Binance Pay! Other coins cannot be verified. Zero processing fee ($0.00 fee)."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold,
+                        color = cardContentColor,
+                    )
+                }
             }
 
             if (!binanceEnabled || !gw.binanceConfigured) {
@@ -222,11 +320,13 @@ fun AdvertiserWalletScreen(
                 }
             }
 
-            // Personal Pay ID Card
+            // Personal Pay ID Card (clean standard style)
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = MpDeepEmerald.copy(alpha = if (dark) 0.24f else 0.08f),
-                border = BorderStroke(1.2.dp, MpDeepEmerald.copy(alpha = 0.45f)),
+                color = cardColor,
+                contentColor = cardContentColor,
+                shadowElevation = 2.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -321,13 +421,38 @@ fun AdvertiserWalletScreen(
                             ) {
                                 Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 16.dp)) {
                                     Text(
-                                        text = "$$preset",
+                                        text = "$preset USDT",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
                                     )
                                 }
                             }
+                        }
+                    }
+
+                    // Estimated Receive preview (Zero fee)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MpDeepEmerald.copy(alpha = if (dark) 0.22f else 0.08f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = if (isBn) "আপনি পাবেন (কোনো ফি নেই)" else "Est. You Receive ($0 Fee)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = "$${String.format(Locale.US, "%.2f", parsedAmount)} USD",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,
+                            )
                         }
                     }
 
@@ -373,7 +498,10 @@ fun AdvertiserWalletScreen(
                                         .put("orderId", binanceOrderId.trim()),
                                 ).onSuccess { resp ->
                                     if (!resp.optBoolean("ok", false)) {
-                                        errorMsg = resp.optString("error").ifBlank { "could not verify please contact support" }
+                                        errorMsg = resp.optString("error").ifBlank {
+                                            if (isBn) "পেমেন্টটি এখন যাচাই করা যায়নি। আপনার Order ID ও পরিমাণ মিলিয়ে আবার চেষ্টা করুন।"
+                                            else "Could not verify right now. Please check your Order ID and USDT amount and try again."
+                                        }
                                     } else {
                                         val credited = resp.optDouble("amountUsd", parsedAmount)
                                         feedbackMsg = if (isBn) {
@@ -384,7 +512,13 @@ fun AdvertiserWalletScreen(
                                         binanceOrderId = ""
                                         loadOverview()
                                     }
-                                }.onFailure { errorMsg = it.message ?: "could not verify please contact support" }
+                                }.onFailure {
+                                    errorMsg = it.message ?: if (isBn) {
+                                        "পেমেন্টটি এখন যাচাই করা যায়নি। অনুগ্রহ করে একটু পর আবার চেষ্টা করুন।"
+                                    } else {
+                                        "Could not verify right now. Please try again shortly."
+                                    }
+                                }
                                 submitting = false
                             }
                         },
@@ -512,6 +646,56 @@ fun AdvertiserWalletScreen(
             )
         }
 
+        // Separate Mobile Banking (bKash / Nagad) Deposit Card
+        val bkashOn = state.config.depositBkashEnabled && gw.depositBkashEnabled
+        val nagadOn = state.config.depositNagadEnabled && gw.depositNagadEnabled
+        if (bkashOn || nagadOn) {
+            Surface(
+                onClick = {
+                    errorMsg = null
+                    feedbackMsg = null
+                    activeMfsRequest = null
+                    depositPage = DepositSubPage.MOBILE_BANKING
+                },
+                shape = RoundedCornerShape(18.dp),
+                color = cardColor,
+                contentColor = cardContentColor,
+                shadowElevation = 2.dp,
+                border = BorderStroke(1.dp, Color(0xFFE2136E).copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth().testTag("adv_open_mfs_deposit_btn"),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFFE2136E).copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Filled.PhoneAndroid, contentDescription = "Mobile Banking", tint = Color(0xFFE2136E), modifier = Modifier.size(22.dp))
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            text = if (isBn) "মোবাইল ব্যাংকিং (bKash / Nagad)" else "Mobile Banking (bKash / Nagad)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = if (isBn) "নো ফি • সর্বনিম্ন ডিপোজিট • ইনস্ট্যান্ট" else "No Fee • Lowest Deposit • Instant",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (dark) Color(0xFFFF6CA8) else Color(0xFFE2136E),
+                        )
+                    }
+                    MpSoftTagChip(if (isBn) "BDT" else "BDT", Color(0xFFE2136E))
+                }
+            }
+        }
+
         androidx.compose.material3.TextButton(
             onClick = onOpenSupport,
             modifier = Modifier
@@ -537,12 +721,79 @@ fun AdvertiserWalletScreen(
             }
         }
 
-        // Deposit History
+        // Mobile Banking (bKash / Nagad) Deposit Requests — NO expiry timer!
+        if (mfsRequests.isNotEmpty()) {
+            Text(
+                if (isBn) "bKash / Nagad ডিপোজিট অনুরোধ" else "bKash / Nagad Requests",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+            mfsRequests.take(10).forEach { req ->
+                val isBkash = req.provider == "BKASH"
+                val brand = if (isBkash) "bKash" else "Nagad"
+                val stColor = when (req.status) {
+                    "VERIFIED" -> MpDeepEmerald
+                    "PENDING" -> AmberGold
+                    "REJECTED", "SUSPICIOUS" -> RoseError
+                    else -> if (isBkash) Color(0xFFE2136E) else Color(0xFFF37021)
+                }
+                val stLabel = when (req.status) {
+                    "VERIFIED" -> if (isBn) "ভেরিফাইড" else "Verified"
+                    "PENDING" -> if (isBn) "পেন্ডিং" else "Pending"
+                    "REJECTED" -> if (isBn) "রিজেক্টেড" else "Rejected"
+                    "SUSPICIOUS" -> if (isBn) "পর্যালোচনাধীন" else "Review"
+                    else -> if (isBn) "অপেক্ষায়" else "Waiting"
+                }
+                Surface(
+                    onClick = {
+                        activeMfsRequest = req
+                        depositPage = DepositSubPage.MOBILE_BANKING
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    color = cardColor,
+                    contentColor = cardContentColor,
+                    border = BorderStroke(1.dp, stColor.copy(alpha = 0.40f)),
+                    modifier = Modifier.fillMaxWidth().testTag("adv_mfs_request_${req.id}"),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "$brand • ৳${String.format(Locale.US, "%.2f", req.amountBdt)} (${formatUsd(req.amountUsd, 2)})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "Ref: ${req.referenceCode}" + if (req.trxId.isNotBlank()) " • TrxID: ${req.trxId}" else "",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        MpSoftTagChip(stLabel, stColor)
+                    }
+                }
+            }
+        }
+
+        // Deposit History (User App shows pending crypto sessions with live countdown timer)
         val deposits = overview?.deposits.orEmpty()
         if (deposits.isNotEmpty()) {
             Text(if (isBn) "ডিপোজিট ইতিহাস" else "Deposit History", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             deposits.take(10).forEach { dep ->
-                val reopenable = dep.isCryptApi && dep.addressIn.isNotBlank() && dep.status != "VERIFIED"
+                val effStatus = dep.effectiveStatus(nowMs)
+                val isPendingSession = dep.isCryptApi && effStatus == "PENDING"
+                val isDetected = dep.isCryptApi && effStatus == "DETECTED"
+                val isExpired = dep.isCryptApi && effStatus == "EXPIRED"
+                val reopenable = dep.isCryptApi && dep.addressIn.isNotBlank() && (isPendingSession || isDetected)
+                val expMs = dep.effectiveExpiresAtMs()
+                val remMs = (expMs - nowMs).coerceAtLeast(0L)
+                val timerLow = isPendingSession && remMs in 1L..(5L * 60L * 1000L)
+
                 Surface(
                     onClick = {
                         if (reopenable) {
@@ -556,7 +807,11 @@ fun AdvertiserWalletScreen(
                     contentColor = cardContentColor,
                     border = BorderStroke(
                         1.dp,
-                        if (reopenable) MpDeepEmerald.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                        when {
+                            isPendingSession && timerLow -> RoseError.copy(alpha = 0.55f)
+                            reopenable -> MpDeepEmerald.copy(alpha = 0.5f)
+                            else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                        },
                     ),
                     modifier = Modifier.fillMaxWidth().testTag("adv_deposit_item_${dep.id}"),
                 ) {
@@ -565,7 +820,7 @@ fun AdvertiserWalletScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(
                                 text = "${dep.displayProvider()} • ${formatUsd(dep.amountUsd, 2)}",
                                 style = MaterialTheme.typography.titleSmall,
@@ -575,6 +830,7 @@ fun AdvertiserWalletScreen(
                                 text = when {
                                     dep.provider == "EPS" -> "৳${String.format(Locale.US, "%.2f", dep.amountBdt)} • ${dep.id.takeLast(10)}"
                                     dep.isCryptApi && reopenable -> if (isBn) "ট্যাপ করে QR দেখুন • ${dep.id.takeLast(8)}" else "Tap to view QR • ${dep.id.takeLast(8)}"
+                                    dep.isCryptApi && isExpired -> if (isBn) "সেশনের সময় শেষ • ${dep.id.takeLast(8)}" else "Session expired • ${dep.id.takeLast(8)}"
                                     dep.isCryptApi -> "${if (dep.provider == "CRYPTAPI_LTC") "LTC" else "USDT"} • ${dep.gatewayTxId.ifBlank { dep.id }.take(12)}"
                                     else -> "${dep.currency} • Order: ${dep.gatewayTxId.ifBlank { dep.id.takeLast(10) }}"
                                 },
@@ -583,8 +839,29 @@ fun AdvertiserWalletScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            if (isPendingSession && expMs > 0L) {
+                                val tColor = if (timerLow) RoseError else AmberGold
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = tColor.copy(alpha = if (dark) 0.24f else 0.14f),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(Icons.Filled.Timer, contentDescription = null, tint = tColor, modifier = Modifier.size(12.dp))
+                                        Text(
+                                            text = (if (isBn) "সময় বাকি " else "Expires in ") + formatCountdownMmSs(expMs, nowMs),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = tColor,
+                                        )
+                                    }
+                                }
+                            }
                         }
-                        MpSoftTagChip(marketplaceStatusLabel(dep.status, isBn), marketplaceStatusColor(dep.status))
+                        MpSoftTagChip(marketplaceStatusLabel(effStatus, isBn), marketplaceStatusColor(effStatus))
                     }
                 }
             }

@@ -1,6 +1,11 @@
 package com.example.admin
 
+import android.util.Base64
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -28,15 +33,19 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CurrencyExchange
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -51,20 +60,25 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.core.AppConstants
 import com.example.data.model.AdNetworkType
 import com.example.data.model.AppConfig
 import com.example.data.model.WithdrawOption
+import com.example.data.remote.BackendApiClient
 import com.example.ui.components.GlassCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.ShadowDropdownSelector
@@ -72,7 +86,12 @@ import com.example.ui.components.SoftTextField
 import com.example.ui.components.StatusChip
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.CyberCyan
+import com.example.ui.theme.ElectricEmerald
 import com.example.ui.theme.RoseError
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import kotlin.math.max
 import kotlin.math.roundToLong
 
@@ -88,7 +107,7 @@ private enum class SettingsSection(
     EXCHANGE("Exchange Rate", "Leaves per $1 & fallback BDT rate", Icons.Filled.CurrencyExchange, "exchange"),
     REFERRAL("Referral Rewards", "Signup bonus & commission %", Icons.Filled.GroupAdd, "referral"),
     WITHDRAW_LIMITS("Withdraw Limits", "Mins, daily cap & payout networks", Icons.Filled.AccountBalanceWallet, "withdraw_limits"),
-    DEPOSIT_METHODS("Crypto (Instant) Deposits", "Enable/disable & set min USD per network", Icons.Filled.AccountBalance, "deposit_methods"),
+    DEPOSIT_METHODS("Deposit Methods", "Crypto & bKash/Nagad logos, numbers & mins", Icons.Filled.AccountBalance, "deposit_methods"),
     WATCH_ADS("Watch & Earn Video", "Daily limit, cooldown, reset & reward %", Icons.Filled.PlayCircle, "watch_ads"),
     AD_NETWORK("Ad Network", "Active rewarded ad SDK & unit IDs", Icons.Filled.Tv, "ad_network"),
     OFFERWALL("Offerwall.me", "Enable offerwall (1:1 exact points)", Icons.Filled.MonetizationOn, "offerwall"),
@@ -131,6 +150,95 @@ fun AdminSettingsTab(
     var depositMinErc20 by remember(config.depositMinErc20Usd) { mutableStateOf(config.depositMinErc20Usd.toString()) }
     var depositMinLtc by remember(config.depositMinLtcUsd) { mutableStateOf(config.depositMinLtcUsd.toString()) }
     var depositMinBinance by remember(config.depositMinBinanceUsd) { mutableStateOf(config.depositMinBinanceUsd.toString()) }
+
+    var depositLogoBep20 by remember(config.depositLogoBep20Url) { mutableStateOf(config.depositLogoBep20Url) }
+    var depositLogoPolygon by remember(config.depositLogoPolygonUrl) { mutableStateOf(config.depositLogoPolygonUrl) }
+    var depositLogoErc20 by remember(config.depositLogoErc20Url) { mutableStateOf(config.depositLogoErc20Url) }
+    var depositLogoLtc by remember(config.depositLogoLtcUrl) { mutableStateOf(config.depositLogoLtcUrl) }
+    var depositLogoBinance by remember(config.depositLogoBinanceUrl) { mutableStateOf(config.depositLogoBinanceUrl) }
+
+    var depositPriorityBep20 by remember(config.depositPriorityBep20) { mutableStateOf(config.depositPriorityBep20) }
+    var depositPriorityPolygon by remember(config.depositPriorityPolygon) { mutableStateOf(config.depositPriorityPolygon) }
+    var depositPriorityErc20 by remember(config.depositPriorityErc20) { mutableStateOf(config.depositPriorityErc20) }
+    var depositPriorityLtc by remember(config.depositPriorityLtc) { mutableStateOf(config.depositPriorityLtc) }
+    var depositPriorityBinance by remember(config.depositPriorityBinance) { mutableStateOf(config.depositPriorityBinance) }
+
+    var depositBkashEnabled by remember(config.depositBkashEnabled) { mutableStateOf(config.depositBkashEnabled) }
+    var depositNagadEnabled by remember(config.depositNagadEnabled) { mutableStateOf(config.depositNagadEnabled) }
+    var depositBkashNumber by remember(config.depositBkashNumber) { mutableStateOf(config.depositBkashNumber) }
+    var depositNagadNumber by remember(config.depositNagadNumber) { mutableStateOf(config.depositNagadNumber) }
+    var depositMinBkashBdt by remember(config.depositMinBkashBdt) { mutableStateOf(config.depositMinBkashBdt.toString()) }
+    var depositMinNagadBdt by remember(config.depositMinNagadBdt) { mutableStateOf(config.depositMinNagadBdt.toString()) }
+    var depositLogoBkash by remember(config.depositLogoBkashUrl) { mutableStateOf(config.depositLogoBkashUrl) }
+    var depositLogoNagad by remember(config.depositLogoNagadUrl) { mutableStateOf(config.depositLogoNagadUrl) }
+    var depositPriorityBkash by remember(config.depositPriorityBkash) { mutableStateOf(config.depositPriorityBkash) }
+    var depositPriorityNagad by remember(config.depositPriorityNagad) { mutableStateOf(config.depositPriorityNagad) }
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var uploadingDepositKey by remember { mutableStateOf<String?>(null) }
+    var depositUploadMsg by remember { mutableStateOf<String?>(null) }
+    var depositUploadIsError by remember { mutableStateOf(false) }
+
+    val depositLogoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        val target = uploadingDepositKey
+        if (uri == null || target == null) {
+            uploadingDepositKey = null
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            depositUploadMsg = "Uploading logo..."
+            depositUploadIsError = false
+            val base64 = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        val bytes = stream.readBytes()
+                        if (bytes.size > 4 * 1024 * 1024) return@use null
+                        Base64.encodeToString(bytes, Base64.NO_WRAP)
+                    }
+                }.getOrNull()
+            }
+            if (base64.isNullOrBlank()) {
+                depositUploadMsg = "Could not read image (max 4 MB)."
+                depositUploadIsError = true
+                uploadingDepositKey = null
+                return@launch
+            }
+            BackendApiClient.post(
+                "/api/marketplace/upload-image",
+                JSONObject().put("imageBase64", base64),
+            ).onSuccess { resp ->
+                val url = resp.optString("url").ifBlank { resp.optString("imageUrl") }
+                if (url.startsWith("http")) {
+                    when (target) {
+                        "BEP20" -> depositLogoBep20 = url
+                        "POLYGON" -> depositLogoPolygon = url
+                        "ERC20" -> depositLogoErc20 = url
+                        "LTC" -> depositLogoLtc = url
+                        "BINANCE" -> depositLogoBinance = url
+                        "BKASH" -> depositLogoBkash = url
+                        "NAGAD" -> depositLogoNagad = url
+                    }
+                    depositUploadMsg = "Logo uploaded! Tap Save below."
+                    depositUploadIsError = false
+                } else {
+                    depositUploadMsg = resp.optString("error").ifBlank { "Upload failed. Paste URL instead." }
+                    depositUploadIsError = true
+                }
+            }.onFailure { err ->
+                depositUploadMsg = err.message ?: "Upload failed. Paste URL instead."
+                depositUploadIsError = true
+            }
+            uploadingDepositKey = null
+        }
+    }
+
+    fun pickDepositLogo(key: String) {
+        uploadingDepositKey = key
+        depositLogoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }
 
     var watchAdDailyLimit by remember(config.watchAdDailyLimit) { mutableStateOf(config.watchAdDailyLimit.toString()) }
     var watchAdCooldownSec by remember(config.watchAdCooldownSeconds) { mutableStateOf(config.watchAdCooldownSeconds.toString()) }
@@ -195,6 +303,26 @@ fun AdminSettingsTab(
                 depositMinErc20Usd = (depositMinErc20.toDoubleOrNull() ?: 2.0).coerceIn(0.10, 5000.0),
                 depositMinLtcUsd = (depositMinLtc.toDoubleOrNull() ?: 0.25).coerceIn(0.10, 5000.0),
                 depositMinBinanceUsd = (depositMinBinance.toDoubleOrNull() ?: 0.10).coerceIn(0.10, 5000.0),
+                depositLogoBep20Url = depositLogoBep20.trim().take(600),
+                depositLogoPolygonUrl = depositLogoPolygon.trim().take(600),
+                depositLogoErc20Url = depositLogoErc20.trim().take(600),
+                depositLogoLtcUrl = depositLogoLtc.trim().take(600),
+                depositLogoBinanceUrl = depositLogoBinance.trim().take(600),
+                depositPriorityBep20 = depositPriorityBep20,
+                depositPriorityPolygon = depositPriorityPolygon,
+                depositPriorityErc20 = depositPriorityErc20,
+                depositPriorityLtc = depositPriorityLtc,
+                depositPriorityBinance = depositPriorityBinance,
+                depositBkashEnabled = depositBkashEnabled,
+                depositNagadEnabled = depositNagadEnabled,
+                depositBkashNumber = depositBkashNumber.trim().take(24),
+                depositNagadNumber = depositNagadNumber.trim().take(24),
+                depositMinBkashBdt = (depositMinBkashBdt.toDoubleOrNull() ?: 20.0).coerceIn(10.0, 200000.0),
+                depositMinNagadBdt = (depositMinNagadBdt.toDoubleOrNull() ?: 20.0).coerceIn(10.0, 200000.0),
+                depositLogoBkashUrl = depositLogoBkash.trim().take(600),
+                depositLogoNagadUrl = depositLogoNagad.trim().take(600),
+                depositPriorityBkash = depositPriorityBkash,
+                depositPriorityNagad = depositPriorityNagad,
                 watchAdDailyLimit = (watchAdDailyLimit.toLongOrNull() ?: 10L).coerceIn(1L, 50L),
                 watchAdCooldownSeconds = (watchAdCooldownSec.toLongOrNull() ?: 30L).coerceIn(0L, 600L),
                 watchAdResetHours = (watchAdResetHours.toLongOrNull() ?: 24L).coerceIn(1L, 168L),
@@ -247,8 +375,8 @@ fun AdminSettingsTab(
                     SettingsSection.REFERRAL -> "${refCommissionPct.roundToLong()}%"
                     SettingsSection.WITHDRAW_LIMITS -> "${withdrawList.count { it.enabled }} active"
                     SettingsSection.DEPOSIT_METHODS -> {
-                        val cnt = listOf(depositBep20Enabled, depositPolygonEnabled, depositErc20Enabled, depositLtcEnabled, depositBinanceEnabled).count { it }
-                        "$cnt/5 on"
+                        val cnt = listOf(depositBep20Enabled, depositPolygonEnabled, depositErc20Enabled, depositLtcEnabled, depositBinanceEnabled, depositBkashEnabled, depositNagadEnabled).count { it }
+                        "$cnt/7 on"
                     }
                     SettingsSection.WATCH_ADS -> "${watchAdDailyLimit.ifBlank { "10" }}/day"
                     SettingsSection.OFFERWALL -> if (offerwallEnabled) "1:1 On" else "Off"
@@ -455,75 +583,175 @@ fun AdminSettingsTab(
                         GlassCard(accentBorder = AmberGold, elevation = 6.dp) {
                             SectionHeader(
                                 title = "Crypto (Instant) Deposit Controls",
-                                subtitle = "Enable/disable networks & set minimum deposit USD (hard floor: $0.10)",
+                                subtitle = "Logos, Priority (Recommended), enable/disable & min USD ($0.10 floor)",
                             )
+                            depositUploadMsg?.let { msg ->
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    text = msg,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (depositUploadIsError) RoseError else ElectricEmerald,
+                                )
+                            }
                             Spacer(Modifier.height(10.dp))
-                            ToggleRow("USDT BEP20 (BNB Smart Chain)", depositBep20Enabled) { depositBep20Enabled = it }
-                            SoftTextField(
-                                value = depositMinBep20,
-                                onValueChange = { depositMinBep20 = it.filter { c -> c.isDigit() || c == '.' }.take(8) },
-                                label = "Min Deposit USD (BEP20)",
-                                placeholder = "1.0",
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                singleLine = true,
-                                testTag = "admin_min_bep20_input",
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            ToggleRow("USDT Polygon (Polygon PoS)", depositPolygonEnabled) { depositPolygonEnabled = it }
-                            SoftTextField(
-                                value = depositMinPolygon,
-                                onValueChange = { depositMinPolygon = it.filter { c -> c.isDigit() || c == '.' }.take(8) },
-                                label = "Min Deposit USD (Polygon)",
-                                placeholder = "0.5",
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                singleLine = true,
-                                testTag = "admin_min_polygon_input",
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            ToggleRow("USDT ERC20 (Ethereum Mainnet)", depositErc20Enabled) { depositErc20Enabled = it }
-                            SoftTextField(
-                                value = depositMinErc20,
-                                onValueChange = { depositMinErc20 = it.filter { c -> c.isDigit() || c == '.' }.take(8) },
-                                label = "Min Deposit USD (ERC20)",
-                                placeholder = "2.0",
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                singleLine = true,
-                                testTag = "admin_min_erc20_input",
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            ToggleRow("Litecoin (LTC)", depositLtcEnabled) { depositLtcEnabled = it }
-                            SoftTextField(
-                                value = depositMinLtc,
-                                onValueChange = { depositMinLtc = it.filter { c -> c.isDigit() || c == '.' }.take(8) },
-                                label = "Min Deposit USD (LTC)",
-                                placeholder = "0.25",
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                singleLine = true,
-                                testTag = "admin_min_ltc_input",
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            ToggleRow("Binance Pay (USDT)", depositBinanceEnabled) { depositBinanceEnabled = it }
-                            SoftTextField(
-                                value = depositMinBinance,
-                                onValueChange = { depositMinBinance = it.filter { c -> c.isDigit() || c == '.' }.take(8) },
-                                label = "Min Deposit USD (Binance Pay)",
-                                placeholder = "0.10",
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                singleLine = true,
-                                testTag = "admin_min_binance_input",
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Spacer(Modifier.height(8.dp))
                             Text(
-                                text = "The server enforces the highest of: $0.10 hard floor, your Admin minimum above, and CryptAPI's live blockchain minimum.",
+                                text = "Priority methods appear pinned at the top as Recommended in the User App. Pending deposit sessions are hidden in Admin.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        Spacer(Modifier.height(10.dp))
+                        DepositMethodControlCard(
+                            key = "BINANCE",
+                            title = "Binance Pay",
+                            subtitle = "USDT ONLY • Instant • No Fee",
+                            highlightBadge = "INSTANT • NO FEE",
+                            accent = AmberGold,
+                            enabled = depositBinanceEnabled,
+                            onEnabledChange = { depositBinanceEnabled = it },
+                            priority = depositPriorityBinance,
+                            onPriorityChange = { depositPriorityBinance = it },
+                            minUsd = depositMinBinance,
+                            onMinUsdChange = { depositMinBinance = it.filter { c -> c.isDigit() || c == '.' }.take(8) },
+                            logoUrl = depositLogoBinance,
+                            onLogoUrlChange = { depositLogoBinance = it.take(600) },
+                            uploading = uploadingDepositKey == "BINANCE",
+                            onPickLogo = { pickDepositLogo("BINANCE") },
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        DepositMethodControlCard(
+                            key = "BEP20",
+                            title = "USDT (BEP20)",
+                            subtitle = "BNB Smart Chain • CryptAPI",
+                            accent = ElectricEmerald,
+                            enabled = depositBep20Enabled,
+                            onEnabledChange = { depositBep20Enabled = it },
+                            priority = depositPriorityBep20,
+                            onPriorityChange = { depositPriorityBep20 = it },
+                            minUsd = depositMinBep20,
+                            onMinUsdChange = { depositMinBep20 = it.filter { c -> c.isDigit() || c == '.' }.take(8) },
+                            logoUrl = depositLogoBep20,
+                            onLogoUrlChange = { depositLogoBep20 = it.take(600) },
+                            uploading = uploadingDepositKey == "BEP20",
+                            onPickLogo = { pickDepositLogo("BEP20") },
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        DepositMethodControlCard(
+                            key = "POLYGON",
+                            title = "USDT (Polygon)",
+                            subtitle = "Polygon PoS • CryptAPI",
+                            accent = CyberCyan,
+                            enabled = depositPolygonEnabled,
+                            onEnabledChange = { depositPolygonEnabled = it },
+                            priority = depositPriorityPolygon,
+                            onPriorityChange = { depositPriorityPolygon = it },
+                            minUsd = depositMinPolygon,
+                            onMinUsdChange = { depositMinPolygon = it.filter { c -> c.isDigit() || c == '.' }.take(8) },
+                            logoUrl = depositLogoPolygon,
+                            onLogoUrlChange = { depositLogoPolygon = it.take(600) },
+                            uploading = uploadingDepositKey == "POLYGON",
+                            onPickLogo = { pickDepositLogo("POLYGON") },
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        DepositMethodControlCard(
+                            key = "ERC20",
+                            title = "USDT (ERC20)",
+                            subtitle = "Ethereum Mainnet • CryptAPI",
+                            accent = AmberGold,
+                            enabled = depositErc20Enabled,
+                            onEnabledChange = { depositErc20Enabled = it },
+                            priority = depositPriorityErc20,
+                            onPriorityChange = { depositPriorityErc20 = it },
+                            minUsd = depositMinErc20,
+                            onMinUsdChange = { depositMinErc20 = it.filter { c -> c.isDigit() || c == '.' }.take(8) },
+                            logoUrl = depositLogoErc20,
+                            onLogoUrlChange = { depositLogoErc20 = it.take(600) },
+                            uploading = uploadingDepositKey == "ERC20",
+                            onPickLogo = { pickDepositLogo("ERC20") },
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        DepositMethodControlCard(
+                            key = "LTC",
+                            title = "Litecoin (LTC)",
+                            subtitle = "Litecoin Network • CryptAPI",
+                            accent = Color(0xFF4B83C5),
+                            enabled = depositLtcEnabled,
+                            onEnabledChange = { depositLtcEnabled = it },
+                            priority = depositPriorityLtc,
+                            onPriorityChange = { depositPriorityLtc = it },
+                            minUsd = depositMinLtc,
+                            onMinUsdChange = { depositMinLtc = it.filter { c -> c.isDigit() || c == '.' }.take(8) },
+                            logoUrl = depositLogoLtc,
+                            onLogoUrlChange = { depositLogoLtc = it.take(600) },
+                            uploading = uploadingDepositKey == "LTC",
+                            onPickLogo = { pickDepositLogo("LTC") },
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "The server enforces the highest of: $0.10 hard floor, your Admin minimum above, and CryptAPI's live blockchain minimum (in both USD and coin).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        GlassCard(accentBorder = Color(0xFFE2136E), elevation = 6.dp) {
+                            SectionHeader(
+                                title = "Mobile Banking (bKash & Nagad)",
+                                subtitle = "No Fee • Lowest Deposit • Instant via Admin SMS Verification",
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Configure receiving numbers and minimums here. Manage Trusted Sender IDs and live SMS monitoring in More → Payment Verification.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        DepositMethodControlCard(
+                            key = "BKASH",
+                            title = "bKash",
+                            subtitle = "Mobile Banking • BDT",
+                            highlightBadge = "NO FEE • INSTANT",
+                            accent = Color(0xFFE2136E),
+                            enabled = depositBkashEnabled,
+                            onEnabledChange = { depositBkashEnabled = it },
+                            priority = depositPriorityBkash,
+                            onPriorityChange = { depositPriorityBkash = it },
+                            minUsd = depositMinBkashBdt,
+                            onMinUsdChange = { depositMinBkashBdt = it.filter { c -> c.isDigit() || c == '.' }.take(8) },
+                            minLabel = "Min Deposit BDT (৳)",
+                            minPlaceholder = "20",
+                            extraNumber = depositBkashNumber,
+                            onExtraNumberChange = { depositBkashNumber = it.filter { c -> c.isDigit() || c == '+' }.take(20) },
+                            extraNumberLabel = "bKash Receive Number",
+                            logoUrl = depositLogoBkash,
+                            onLogoUrlChange = { depositLogoBkash = it.take(600) },
+                            uploading = uploadingDepositKey == "BKASH",
+                            onPickLogo = { pickDepositLogo("BKASH") },
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        DepositMethodControlCard(
+                            key = "NAGAD",
+                            title = "Nagad",
+                            subtitle = "Mobile Banking • BDT",
+                            highlightBadge = "NO FEE • INSTANT",
+                            accent = Color(0xFFF37021),
+                            enabled = depositNagadEnabled,
+                            onEnabledChange = { depositNagadEnabled = it },
+                            priority = depositPriorityNagad,
+                            onPriorityChange = { depositPriorityNagad = it },
+                            minUsd = depositMinNagadBdt,
+                            onMinUsdChange = { depositMinNagadBdt = it.filter { c -> c.isDigit() || c == '.' }.take(8) },
+                            minLabel = "Min Deposit BDT (৳)",
+                            minPlaceholder = "20",
+                            extraNumber = depositNagadNumber,
+                            onExtraNumberChange = { depositNagadNumber = it.filter { c -> c.isDigit() || c == '+' }.take(20) },
+                            extraNumberLabel = "Nagad Receive Number",
+                            logoUrl = depositLogoNagad,
+                            onLogoUrlChange = { depositLogoNagad = it.take(600) },
+                            uploading = uploadingDepositKey == "NAGAD",
+                            onPickLogo = { pickDepositLogo("NAGAD") },
+                        )
                     }
 
                     SettingsSection.WATCH_ADS -> {
@@ -754,5 +982,157 @@ private fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
     Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
         Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+@Composable
+private fun DepositMethodControlCard(
+    key: String,
+    title: String,
+    subtitle: String,
+    highlightBadge: String? = null,
+    accent: Color,
+    enabled: Boolean,
+    onEnabledChange: (Boolean) -> Unit,
+    priority: Boolean,
+    onPriorityChange: (Boolean) -> Unit,
+    minUsd: String,
+    onMinUsdChange: (String) -> Unit,
+    minLabel: String = "Min Deposit USD",
+    minPlaceholder: String = "0.10",
+    extraNumber: String? = null,
+    onExtraNumberChange: ((String) -> Unit)? = null,
+    extraNumberLabel: String = "Receive Number",
+    logoUrl: String,
+    onLogoUrlChange: (String) -> Unit,
+    uploading: Boolean,
+    onPickLogo: () -> Unit,
+) {
+    val borderColor = when {
+        priority && enabled -> AmberGold
+        enabled -> accent.copy(alpha = 0.45f)
+        else -> RoseError.copy(alpha = 0.3f)
+    }
+    GlassCard(accentBorder = borderColor, elevation = 5.dp) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(54.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(accent.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (logoUrl.startsWith("http")) {
+                    AsyncImage(
+                        model = logoUrl,
+                        contentDescription = title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Icon(Icons.Filled.Image, contentDescription = null, tint = accent, modifier = Modifier.size(24.dp))
+                }
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!highlightBadge.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = AmberGold.copy(alpha = 0.18f),
+                        border = BorderStroke(0.5.dp, AmberGold.copy(alpha = 0.55f)),
+                    ) {
+                        Text(
+                            text = highlightBadge,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = AmberGold,
+                        )
+                    }
+                }
+            }
+            Switch(
+                checked = enabled,
+                onCheckedChange = onEnabledChange,
+                modifier = Modifier.testTag("admin_dep_toggle_${key.lowercase()}"),
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(
+                    Icons.Filled.Star,
+                    contentDescription = null,
+                    tint = if (priority) AmberGold else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = "Priority (Recommended at top)",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (priority) FontWeight.Bold else FontWeight.Normal,
+                )
+            }
+            Switch(
+                checked = priority,
+                onCheckedChange = onPriorityChange,
+                modifier = Modifier.testTag("admin_dep_priority_${key.lowercase()}"),
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(
+                onClick = onPickLogo,
+                enabled = !uploading,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.height(48.dp).testTag("admin_dep_pick_logo_${key.lowercase()}"),
+            ) {
+                if (uploading) CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                else Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Pick Logo", maxLines = 1)
+            }
+            SoftTextField(
+                value = minUsd,
+                onValueChange = onMinUsdChange,
+                label = minLabel,
+                placeholder = minPlaceholder,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                singleLine = true,
+                testTag = "admin_min_${key.lowercase()}_input",
+                modifier = Modifier.weight(1f),
+            )
+        }
+        if (extraNumber != null && onExtraNumberChange != null) {
+            Spacer(Modifier.height(8.dp))
+            SoftTextField(
+                value = extraNumber,
+                onValueChange = onExtraNumberChange,
+                label = extraNumberLabel,
+                placeholder = "01XXXXXXXXX",
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                singleLine = true,
+                testTag = "admin_dep_number_${key.lowercase()}",
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        SoftTextField(
+            value = logoUrl,
+            onValueChange = onLogoUrlChange,
+            label = "Logo Image URL (optional)",
+            placeholder = "https://...",
+            singleLine = true,
+            testTag = "admin_dep_logo_url_${key.lowercase()}",
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }

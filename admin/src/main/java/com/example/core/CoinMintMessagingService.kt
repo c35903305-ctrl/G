@@ -12,6 +12,12 @@ class CoinMintMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
+        val type = message.data["type"].orEmpty().uppercase()
+        if (type == "MFS_SMS_CHECK") {
+            val pingId = message.data["pingId"].orEmpty()
+            com.example.admin.mfs.MfsSmsSyncWorker.enqueueNow(applicationContext, pingId = pingId)
+            return
+        }
         val category = message.data["category"].orEmpty().uppercase()
         if (category == "SECURITY") return
 
@@ -28,5 +34,13 @@ class CoinMintMessagingService : FirebaseMessagingService() {
             targetActivityClass = MainActivity::class.java,
             important = true,
         )
+    }
+
+    override fun onNewToken(token: String) {
+        super.onNewToken(token)
+        if (token.isNotBlank()) {
+            com.example.admin.mfs.MfsSmsPreferences.saveFcmToken(applicationContext, token)
+            com.example.admin.mfs.MfsSmsSyncWorker.enqueueNow(applicationContext, pingId = "")
+        }
     }
 }

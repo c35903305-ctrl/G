@@ -158,6 +158,26 @@ data class MarketplaceGateways(
     val depositMinErc20Usd: Double = 2.0,
     val depositMinLtcUsd: Double = 0.25,
     val depositMinBinanceUsd: Double = 0.10,
+    val depositLogoBep20Url: String = "",
+    val depositLogoPolygonUrl: String = "",
+    val depositLogoErc20Url: String = "",
+    val depositLogoLtcUrl: String = "",
+    val depositLogoBinanceUrl: String = "",
+    val depositPriorityBep20: Boolean = false,
+    val depositPriorityPolygon: Boolean = false,
+    val depositPriorityErc20: Boolean = false,
+    val depositPriorityLtc: Boolean = false,
+    val depositPriorityBinance: Boolean = true,
+    val depositBkashEnabled: Boolean = true,
+    val depositNagadEnabled: Boolean = true,
+    val depositBkashNumber: String = "",
+    val depositNagadNumber: String = "",
+    val depositMinBkashBdt: Double = 20.0,
+    val depositMinNagadBdt: Double = 20.0,
+    val depositLogoBkashUrl: String = "",
+    val depositLogoNagadUrl: String = "",
+    val depositPriorityBkash: Boolean = false,
+    val depositPriorityNagad: Boolean = false,
     val binanceMode: String = "PERSONAL_ID",
     val binancePayId: String = "886757149",
     val imgbbConfigured: Boolean = false,
@@ -180,7 +200,10 @@ data class CryptApiNetworkInfo(
     val decimals: Int = 4,
     val enabled: Boolean,
     val configured: Boolean,
+    val logoUrl: String = "",
+    val priority: Boolean = false,
     val priceUsd: Double = 1.0,
+    val cryptApiMinCoin: Double = 0.0,
     val minimumCoin: Double,
     val minimumUsd: Double = 0.10,
     val estimatedFeeUsd: Double,
@@ -422,9 +445,32 @@ data class MarketplaceDeposit(
     val confirmations: Int = 0,
     val txidIn: String = "",
     val txidOut: String = "",
+    val expiresAtMs: Long = 0L,
 ) {
     val isCryptApi: Boolean
         get() = provider.uppercase().startsWith("CRYPTAPI_")
+
+    fun effectiveExpiresAtMs(): Long {
+        if (expiresAtMs > 0L) return expiresAtMs
+        if (!isCryptApi || createdAt.isBlank()) return 0L
+        val createdMs = runCatching {
+            val clean = createdAt.replace(Regex("\\.\\d+Z$"), "Z")
+            val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
+            sdf.timeZone = TimeZone.getTimeZone("UTC")
+            sdf.parse(clean)?.time ?: 0L
+        }.getOrDefault(0L)
+        return if (createdMs > 0L) createdMs + 30L * 60L * 1000L else 0L
+    }
+
+    fun isSessionExpired(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (status == "EXPIRED") return true
+        if (!isCryptApi || status != "PENDING") return false
+        val exp = effectiveExpiresAtMs()
+        return exp > 0L && nowMs >= exp
+    }
+
+    fun effectiveStatus(nowMs: Long = System.currentTimeMillis()): String =
+        if (isSessionExpired(nowMs)) "EXPIRED" else status
 
     fun displayProvider(): String = when (provider.uppercase()) {
         "EPS" -> "EPS Pay"
@@ -530,6 +576,26 @@ fun parseMarketplaceOverview(json: JSONObject): MarketplaceOverview {
             depositMinErc20Usd = g.optDouble("depositMinErc20Usd", 2.0).coerceAtLeast(0.10),
             depositMinLtcUsd = g.optDouble("depositMinLtcUsd", 0.25).coerceAtLeast(0.10),
             depositMinBinanceUsd = g.optDouble("depositMinBinanceUsd", 0.10).coerceAtLeast(0.10),
+            depositLogoBep20Url = g.optString("depositLogoBep20Url").trim(),
+            depositLogoPolygonUrl = g.optString("depositLogoPolygonUrl").trim(),
+            depositLogoErc20Url = g.optString("depositLogoErc20Url").trim(),
+            depositLogoLtcUrl = g.optString("depositLogoLtcUrl").trim(),
+            depositLogoBinanceUrl = g.optString("depositLogoBinanceUrl").trim(),
+            depositPriorityBep20 = g.optBoolean("depositPriorityBep20", false),
+            depositPriorityPolygon = g.optBoolean("depositPriorityPolygon", false),
+            depositPriorityErc20 = g.optBoolean("depositPriorityErc20", false),
+            depositPriorityLtc = g.optBoolean("depositPriorityLtc", false),
+            depositPriorityBinance = g.optBoolean("depositPriorityBinance", true),
+            depositBkashEnabled = g.optBoolean("depositBkashEnabled", true),
+            depositNagadEnabled = g.optBoolean("depositNagadEnabled", true),
+            depositBkashNumber = g.optString("depositBkashNumber").trim(),
+            depositNagadNumber = g.optString("depositNagadNumber").trim(),
+            depositMinBkashBdt = g.optDouble("depositMinBkashBdt", 20.0).coerceAtLeast(10.0),
+            depositMinNagadBdt = g.optDouble("depositMinNagadBdt", 20.0).coerceAtLeast(10.0),
+            depositLogoBkashUrl = g.optString("depositLogoBkashUrl").trim(),
+            depositLogoNagadUrl = g.optString("depositLogoNagadUrl").trim(),
+            depositPriorityBkash = g.optBoolean("depositPriorityBkash", false),
+            depositPriorityNagad = g.optBoolean("depositPriorityNagad", false),
             binanceMode = g.optString("binanceMode", "PERSONAL_ID"),
             binancePayId = g.optString("binancePayId", "886757149").ifBlank { "886757149" },
             imgbbConfigured = g.optBoolean("imgbbConfigured", false),
@@ -612,6 +678,7 @@ fun parseMarketplaceDeposit(d: JSONObject): MarketplaceDeposit = MarketplaceDepo
     confirmations = d.optInt("confirmations", 0),
     txidIn = d.optString("txidIn"),
     txidOut = d.optString("txidOut"),
+    expiresAtMs = d.optLong("expiresAtMs", 0L),
 )
 
 fun parseMarketplaceSubmission(s: JSONObject) = MarketplaceSubmission(

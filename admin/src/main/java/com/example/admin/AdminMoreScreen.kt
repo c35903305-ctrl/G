@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Newspaper
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -56,6 +57,7 @@ internal enum class AdminRoute(val label: String) {
     NEWS("News & Updates"),
     ROADMAP("Roadmap"),
     WITHDRAW_METHODS("Withdraw Methods"),
+    PAYMENT_VERIFICATION("Payment Verification"),
     BROADCAST("Broadcast Push"),
     SETTINGS("System Settings"),
 }
@@ -144,6 +146,17 @@ internal fun AdminMoreScreen(
                 badgeText = null,
                 testTag = "admin_menu_roadmap",
                 onClick = { onNavigate(AdminRoute.ROADMAP) },
+            )
+        }
+        item {
+            AdminMenuTile(
+                icon = Icons.Filled.Sms,
+                accent = Color(0xFFE2136E),
+                title = "Payment Verification (bKash / Nagad)",
+                subtitle = "SMS monitoring, trusted senders, auto-match & manual entry",
+                badgeText = null,
+                testTag = "admin_menu_mfs_verify",
+                onClick = { onNavigate(AdminRoute.PAYMENT_VERIFICATION) },
             )
         }
         item {

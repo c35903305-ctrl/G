@@ -147,7 +147,11 @@ fun AmbientGlassBackground(
                     radius = 900f,
                 )
             ),
-        content = content,
+        content = {
+            CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
+                content()
+            }
+        },
     )
 }
 
