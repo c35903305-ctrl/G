@@ -465,11 +465,14 @@ function round6(val) {
   return Math.round(n * 1_000_000) / 1_000_000;
 }
 
-function fmtUsdFromLeaves(leaves, coinsPerUsd = 1000) {
-  const rate = Math.max(10, Number(coinsPerUsd || 1000) || 1000);
-  const n = Number(leaves || 0);
-  if (!Number.isFinite(n)) return "$0.000";
-  return `$${(n / rate).toFixed(3)}`;
+function fmtLeaves(leaves) {
+  const n = round6(leaves);
+  if (!Number.isFinite(n) || n === 0) return "0";
+  const sign = n < 0 ? "-" : "";
+  const [intPart, decPart] = Math.abs(n).toFixed(6).split(".");
+  const formattedInt = Number(intPart).toLocaleString("en-US");
+  const trimmedDec = (decPart || "").replace(/0+$/, "");
+  return trimmedDec ? `${sign}${formattedInt}.${trimmedDec}` : `${sign}${formattedInt}`;
 }
 
 async function addReferralCommissionWrite(cfg, accessToken, writes, {
@@ -1722,7 +1725,7 @@ async function approveSubmissionAtomic(cfg, accessToken, subDoc, appCfg, isAuto 
     }),
     fsSetWrite(cfg, `users/${sub.workerId}/notifications/n_mp_app_${nowMs}`, {
       title: isAdminFinal ? "Appeal Approved!" : isAuto ? "Task Auto-Approved!" : "Task Approved!",
-      body: `You earned +${fmtUsdFromLeaves(workerLeaves, coinsPerUsd)} from ${campDoc?.data?.name || "a task"}.`,
+      body: `You earned +${fmtLeaves(workerLeaves)} Leaves from ${campDoc?.data?.name || "a task"}.`,
       category: "GENERAL",
       read: false,
       targetScreen: "ACTIVITIES",
@@ -1786,7 +1789,7 @@ async function approveSubmissionAtomic(cfg, accessToken, subDoc, appCfg, isAuto 
     await sendFcm(cfg, accessToken, {
       token: user.fcmToken,
       title: isAdminFinal ? "Appeal Approved!" : isAuto ? "Task Auto-Approved!" : "Task Approved!",
-      body: `You earned +${fmtUsdFromLeaves(workerLeaves, coinsPerUsd)} from Tasks.`,
+      body: `You earned +${fmtLeaves(workerLeaves)} Leaves from Tasks.`,
       category: "GENERAL",
       notifId: `n_mp_app_${nowMs}`,
       targetScreen: "ACTIVITIES",
@@ -2336,7 +2339,7 @@ async function reconcileSocialSubmissions(cfg, accessToken, env, appCfg = {}) {
           }),
           fsSetWrite(cfg, `users/${userId}/notifications/n_soc_${nowMs}`, {
             title: "Social Task Approved!",
-            body: `You earned +${fmtUsdFromLeaves(leaves, 1000)} from your social task.`,
+            body: `You earned +${fmtLeaves(leaves)} Leaves from your social task.`,
             category: "GENERAL",
             read: false,
             targetScreen: "ACTIVITIES",
@@ -2568,7 +2571,7 @@ export default {
         if (coinsDelta <= 0) {
           return textResponse("OK", 200);
         }
-        const usdLabel = fmtUsdFromLeaves(coinsDelta, coinsPerUsd);
+        const leavesLabel = `${fmtLeaves(coinsDelta)} Leaves`;
         const now = new Date();
         const currentMonth = monthUtcIso(now);
 
@@ -2608,7 +2611,7 @@ export default {
             }),
             fsSetWrite(cfg, `users/${userId}/notifications/${notifId}`, {
               title: "Offerwall Adjustment",
-              body: `-${usdLabel} reversed by advertiser.`,
+              body: `-${leavesLabel} reversed by advertiser.`,
               category: "GENERAL",
               read: false,
               targetScreen: "ACTIVITIES",
@@ -2682,7 +2685,7 @@ export default {
           }),
           fsSetWrite(cfg, `users/${userId}/notifications/${notifId}`, {
             title: "Offerwall Reward Credited!",
-            body: `You earned +${usdLabel} from Offerwall.`,
+            body: `You earned +${leavesLabel} from Offerwall.`,
             category: "GENERAL",
             read: false,
             targetScreen: "ACTIVITIES",
@@ -2706,7 +2709,7 @@ export default {
           await sendFcm(cfg, accessToken, {
             token: user.fcmToken,
             title: "Offerwall Reward Credited!",
-            body: `You earned +${usdLabel} from Offerwall.`,
+            body: `You earned +${leavesLabel} from Offerwall.`,
             category: "GENERAL",
             notifId,
             targetScreen: "ACTIVITIES",
@@ -4171,7 +4174,7 @@ export default {
           }),
           fsSetWrite(cfg, `users/${auth.uid}/notifications/${notifId}`, {
             title: "Social Task Reward Credited!",
-            body: `You earned +${fmtUsdFromLeaves(leaves, appCfg.coinsPerUsd ?? 1000)} from Instagram task.`,
+            body: `You earned +${fmtLeaves(leaves)} Leaves from Instagram task.`,
             category: "GENERAL",
             read: false,
             targetScreen: "ACTIVITIES",
@@ -4195,7 +4198,7 @@ export default {
           await sendFcm(cfg, accessToken, {
             token: user.fcmToken,
             title: "Social Task Reward Credited!",
-            body: `You earned +${fmtUsdFromLeaves(leaves, appCfg.coinsPerUsd ?? 1000)} from Instagram task.`,
+            body: `You earned +${fmtLeaves(leaves)} Leaves from Instagram task.`,
             category: "GENERAL",
             notifId,
             targetScreen: "ACTIVITIES",
@@ -4208,7 +4211,7 @@ export default {
           state: "PAID",
           retryAfter: 5,
           leaves,
-          message: `Confirmed! +${fmtUsdFromLeaves(leaves, appCfg.coinsPerUsd ?? 1000)} credited to your balance.`,
+          message: `Confirmed! +${fmtLeaves(leaves)} Leaves credited to your balance.`,
           account: buildSocialAccountResponse({ ...acct, ...acctPatch }, nowMs),
         });
       }

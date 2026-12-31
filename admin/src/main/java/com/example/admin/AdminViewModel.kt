@@ -320,7 +320,7 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isBusy = false,
-                            bannerMessage = "Balance adjusted ($sign$fmtAmt) • User notified! New: $fmtBal",
+                            bannerMessage = "Balance adjusted ($sign$fmtAmt Leaves) • User notified! New: $fmtBal Leaves",
                         )
                     }
                     if (_uiState.value.userDetail?.uid == user.id) {

@@ -419,12 +419,11 @@ private fun WithdrawFormPage(
     val isBn = strings.isBengali
     val cfg = state.config
     val brand = withdrawBrandStyleFor(option)
-    val minUsdValue = AppConstants.leavesToUsd(ruleMinLeaves, cfg.coinsPerUsd)
-    val minUsdFormatted = AppConstants.formatCoins(ruleMinLeaves, cfg.coinsPerUsd)
-    val minUsdPlain = String.format(Locale.US, "%.3f", minUsdValue)
+    val minLeavesFormatted = AppConstants.formatCoins(ruleMinLeaves, cfg.coinsPerUsd)
+    val minLeavesPlain = ruleMinLeaves.toString()
 
     var accountInput by remember(option.id) { mutableStateOf(savedAccount) }
-    var usdInput by remember(option.id, ruleMinLeaves) { mutableStateOf(minUsdPlain) }
+    var leavesInput by remember(option.id, ruleMinLeaves) { mutableStateOf(minLeavesPlain) }
 
     LaunchedEffect(option.id, savedAccount) {
         if (savedAccount.isNotBlank() && accountInput.isBlank()) {
@@ -434,18 +433,17 @@ private fun WithdrawFormPage(
 
     BackHandler { onBack() }
 
-    val enteredUsd = usdInput.toDoubleOrNull() ?: 0.0
-    val safeCoinsPerUsd = cfg.coinsPerUsd.coerceAtLeast(1L)
-    val coinsDouble = enteredUsd * safeCoinsPerUsd.toDouble()
-    val coinsLong = kotlin.math.floor(coinsDouble + 1e-9).toLong()
+    val enteredLeaves = leavesInput.toDoubleOrNull() ?: 0.0
+    val coinsLong = kotlin.math.floor(enteredLeaves + 1e-9).toLong()
+    val enteredUsd = AppConstants.leavesToUsd(enteredLeaves, cfg.coinsPerUsd)
     val isBdt = option.currency.equals("BDT", ignoreCase = true)
     val estReceive = if (isBdt) {
-        "৳${ProfitCalculator.floor2(ProfitCalculator.coinsToBdt(coinsDouble, cfg.coinsPerUsd, state.usdtToBdtRate))}"
+        "৳${ProfitCalculator.floor2(ProfitCalculator.coinsToBdt(enteredLeaves, cfg.coinsPerUsd, state.usdtToBdtRate))}"
     } else {
         "${ProfitCalculator.floor4(enteredUsd)} ${option.currency}"
     }
     val isValidAcc = AppConstants.isValidWithdrawAddress(option.currency, option.network, accountInput)
-    val canSubmit = !state.isBusy && !dailyLimitReached && isValidAcc && coinsLong >= ruleMinLeaves && coinsDouble <= (balance + 1e-6)
+    val canSubmit = !state.isBusy && !dailyLimitReached && isValidAcc && coinsLong >= ruleMinLeaves && enteredLeaves <= (balance + 1e-6)
 
     Column(modifier = Modifier.fillMaxSize()) {
         Surface(
@@ -505,9 +503,9 @@ private fun WithdrawFormPage(
                             Text(
                                 text = option.description.ifBlank {
                                     if (isBn) {
-                                        "ব্যালেন্স: ${AppConstants.formatCoins(balance, cfg.coinsPerUsd)} • মিনিমাম: $minUsdFormatted"
+                                        "ব্যালেন্স: ${AppConstants.formatCoins(balance, cfg.coinsPerUsd)} • মিনিমাম: $minLeavesFormatted"
                                     } else {
-                                        "Balance: ${AppConstants.formatCoins(balance, cfg.coinsPerUsd)} • Min: $minUsdFormatted"
+                                        "Balance: ${AppConstants.formatCoins(balance, cfg.coinsPerUsd)} • Min: $minLeavesFormatted"
                                     }
                                 },
                                 style = MaterialTheme.typography.bodySmall,
@@ -523,9 +521,9 @@ private fun WithdrawFormPage(
                                 )
                                 StatusChip(
                                     text = if (isFirstWithdraw) {
-                                        if (isBn) "১ম মিনিমাম: $minUsdFormatted" else "1st Min: $minUsdFormatted"
+                                        if (isBn) "১ম মিনিমাম: $minLeavesFormatted" else "1st Min: $minLeavesFormatted"
                                     } else {
-                                        if (isBn) "মিনিমাম: $minUsdFormatted" else "Min: $minUsdFormatted"
+                                        if (isBn) "মিনিমাম: $minLeavesFormatted" else "Min: $minLeavesFormatted"
                                     },
                                     color = CyberCyan,
                                 )
@@ -612,42 +610,21 @@ private fun WithdrawFormPage(
                     )
                     Spacer(Modifier.height(12.dp))
                     SoftTextField(
-                        value = usdInput,
+                        value = leavesInput,
                         onValueChange = { raw ->
-                            val filtered = buildString {
-                                var seenDot = false
-                                var decimals = 0
-                                for (ch in raw) {
-                                    when {
-                                        ch.isDigit() -> {
-                                            if (!seenDot || decimals < 3) {
-                                                append(ch)
-                                                if (seenDot) decimals++
-                                            }
-                                        }
-                                        ch == '.' && !seenDot -> {
-                                            append(ch)
-                                            seenDot = true
-                                        }
-                                    }
-                                }
-                            }.take(10)
-                            usdInput = filtered
+                            val filtered = raw.filter(Char::isDigit).take(10)
+                            leavesInput = filtered
                         },
-                        label = "${strings.amountCoinsLabel} (${strings.minWithdrawLabel} $minUsdFormatted)",
-                        placeholder = minUsdPlain,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        label = "${strings.amountCoinsLabel} (${strings.minWithdrawLabel} $minLeavesFormatted)",
+                        placeholder = minLeavesPlain,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         trailingIcon = {
                             TextButton(
                                 onClick = {
-                                    usdInput = String.format(
-                                        Locale.US,
-                                        "%.3f",
-                                        AppConstants.leavesToUsd(balance.coerceAtLeast(0.0), cfg.coinsPerUsd),
-                                    )
+                                    leavesInput = kotlin.math.floor(balance.coerceAtLeast(0.0) + 1e-9).toLong().toString()
                                 },
-                                enabled = balance > 0.0,
+                                enabled = balance >= 1.0,
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                 modifier = Modifier.testTag("withdraw_max_btn"),
                             ) {

@@ -628,7 +628,7 @@ private fun ContestRulesSection(
                 SoftTextField(
                     value = activeRefMinEarned,
                     onValueChange = { activeRefMinEarned = it.filter(Char::isDigit).take(6) },
-                    label = "Active Ref Threshold (non-check-in units, 1000 = $1)",
+                    label = "Active Ref Threshold (non-check-in Leaves)",
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     testTag = "admin_contest_active_ref_threshold",
                 )

@@ -933,7 +933,7 @@ class FirestoreRepository(context: Context) {
     }
 
     /**
-     * Atomic Admin balance adjustment (+Add or -Deduct USD units) instead of raw data editing.
+     * Atomic Admin balance adjustment (+Add or -Deduct decimal Leaves) instead of raw data editing.
      * Automatically sends a notification (in-app + FCM push) to the affected user.
      */
     suspend fun adjustUserBalance(
@@ -942,7 +942,7 @@ class FirestoreRepository(context: Context) {
         isAdd: Boolean,
         reason: String,
     ): Result<Double> = runCatchingFirestore {
-        require(amount > 0.0) { "Amount must be greater than $0.000" }
+        require(amount > 0.0) { "Amount must be greater than 0 Leaves" }
         val safeAmount = ProfitCalculator.round6(amount)
         val cleanReason = reason.trim().take(240)
         val ref = userRef(user.id)
@@ -983,12 +983,12 @@ class FirestoreRepository(context: Context) {
 
         val formattedAmount = AppConstants.formatCoins(safeAmount)
         val formattedBalance = AppConstants.formatCoins(newBalance)
-        val title = if (isAdd) "+$formattedAmount Added" else "-$formattedAmount Deducted"
+        val title = if (isAdd) "+$formattedAmount Leaves Added" else "-$formattedAmount Leaves Deducted"
         val reasonPart = if (cleanReason.isNotBlank()) " Reason: $cleanReason" else ""
         val body = if (isAdd) {
-            "Admin added $formattedAmount to your balance. New balance: $formattedBalance.$reasonPart"
+            "Admin added $formattedAmount Leaves to your balance. New balance: $formattedBalance Leaves.$reasonPart"
         } else {
-            "Admin deducted $formattedAmount from your balance. New balance: $formattedBalance.$reasonPart"
+            "Admin deducted $formattedAmount Leaves from your balance. New balance: $formattedBalance Leaves.$reasonPart"
         }
         sendUserNotification(
             targetUid = user.id,

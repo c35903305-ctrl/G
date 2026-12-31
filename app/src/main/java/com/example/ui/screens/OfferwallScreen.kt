@@ -202,7 +202,7 @@ fun OfferwallScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = if (isBn) "কাজ শেষ হলে ডলার অটো যোগ হবে" else "Rewards auto-credit in USD on completion",
+                            text = if (isBn) "কাজ শেষ হলে পাতা অটো যোগ হবে" else "Rewards auto-credit in Leaves on completion",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,

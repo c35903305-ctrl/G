@@ -76,12 +76,22 @@ object AppConstants {
         return formatUsd(leavesToUsd(leaves, coinsPerUsd))
     }
 
+    fun formatLeaves(value: Double): String {
+        if (!value.isFinite()) return "0"
+        val rounded = kotlin.math.round(value * 1_000_000.0) / 1_000_000.0
+        if (rounded == 0.0) return "0"
+        val bd = java.math.BigDecimal.valueOf(rounded).stripTrailingZeros()
+        val symbols = java.text.DecimalFormatSymbols(Locale.US)
+        val df = java.text.DecimalFormat("#,##0.######", symbols)
+        return df.format(bd)
+    }
+
     fun formatCoins(value: Long, coinsPerUsd: Long = DEFAULT_COINS_PER_USD): String {
-        return formatUsdFromLeaves(value, coinsPerUsd)
+        return String.format(Locale.US, "%,d", value)
     }
 
     fun formatCoins(value: Double, coinsPerUsd: Long = DEFAULT_COINS_PER_USD): String {
-        return formatUsdFromLeaves(value, coinsPerUsd)
+        return formatLeaves(value)
     }
 
     fun formatUtcIso(epochMs: Long): String {

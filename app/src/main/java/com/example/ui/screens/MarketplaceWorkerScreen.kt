@@ -302,9 +302,9 @@ fun MarketplaceWorkerScreen(
                 )
                 Text(
                     text = if (activeTab == 1) {
-                        if (isBn) "আপনার টাস্ক কার্যক্রম ও আয় দেখুন" else "Track your tasks & USD earned"
+                        if (isBn) "আপনার টাস্ক কার্যক্রম ও আয় দেখুন" else "Track your tasks & Leaves earned"
                     } else {
-                        if (isBn) "টাস্ক সম্পন্ন করে USD আয় করুন" else "Complete tasks & earn USD"
+                        if (isBn) "টাস্ক সম্পন্ন করে পাতা আয় করুন" else "Complete tasks & earn Leaves"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -784,7 +784,7 @@ fun MarketplaceWorkerScreen(
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     MpTintedKpiCard(
                         icon = Icons.Filled.Eco,
-                        label = if (isBn) "পেন্ডিং (USD)" else "Pending (USD)",
+                        label = if (isBn) "পেন্ডিং (Leaves)" else "Pending (Leaves)",
                         value = AppConstants.formatCoins(stats.pendingLeaves),
                         tint = MpTealEmerald,
                         selected = subFilter == WorkerSubFilter.PENDING_LEAVES,

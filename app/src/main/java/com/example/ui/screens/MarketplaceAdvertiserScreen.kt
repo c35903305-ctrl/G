@@ -307,7 +307,7 @@ fun MarketplaceAdvertiserScreen(
                                             "/api/marketplace/submission/review",
                                             JSONObject().put("submissionId", sub.id).put("decision", "APPROVE"),
                                         ).onSuccess {
-                                            banner = if (isBn) "অনুমোদিত! ওয়ার্কারকে রিওয়ার্ড দেওয়া হয়েছে।" else "Approved! Worker credited in USD."
+                                            banner = if (isBn) "অনুমোদিত! ওয়ার্কারকে রিওয়ার্ড দেওয়া হয়েছে।" else "Approved! Worker credited in Leaves."
                                             load()
                                         }.onFailure { errorMsg = it.message ?: "Approve failed" }
                                         busy = false

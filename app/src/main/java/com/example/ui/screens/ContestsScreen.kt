@@ -196,7 +196,7 @@ private fun LeafboardContestTab(
     } else {
         listOf(
             "At least $minParticipants participants are required for this contest to be active.",
-            "Requirement: Reach Lv $minLevel (${reqLevelDef.displayName(false)}) based on Total Earned USD.",
+            "Requirement: Reach Lv $minLevel (${reqLevelDef.displayName(false)}) based on Total Earned Leaves.",
             "Top 3 on the monthly Leafboard win $${cfg.contestLbPrize1Usd}, $${cfg.contestLbPrize2Usd}, and $${cfg.contestLbPrize3Usd}.",
             "Referral bonuses and rewards count toward Total Earned and Leafboard.",
             "Fraud or multiple accounts result in immediate disqualification.",
@@ -658,7 +658,7 @@ private fun ReferralContestTab(
                 )
                 Spacer(Modifier.height(8.dp))
                 RequirementBar(
-                    label = if (strings.isBengali) "রেফারেল আয় (USD)" else "Referral Income (USD)",
+                    label = if (strings.isBengali) "রেফারেল আয় (Leaves)" else "Referral Income (Leaves)",
                     current = myRefIncome,
                     target = minIncome,
                     met = incomeMet,

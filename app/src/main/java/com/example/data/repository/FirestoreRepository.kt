@@ -1115,7 +1115,7 @@ class FirestoreRepository(context: Context) {
         require(AppConstants.isValidWithdrawAddress(option.currency, option.network, cleanAccount)) {
             "Invalid account/wallet address for ${option.label} (${option.network})"
         }
-        require(coins >= 10L) { "Minimum withdraw is ${AppConstants.formatCoins(10L, config.coinsPerUsd)}" }
+        require(coins >= 10L) { "Minimum withdraw is ${AppConstants.formatCoins(10L, config.coinsPerUsd)} Leaves" }
 
         if (com.example.data.remote.BackendApiClient.isConfigured()) {
             com.example.data.remote.BackendApiClient.post(
@@ -1149,7 +1149,7 @@ class FirestoreRepository(context: Context) {
             val effectiveMin = (if (user.withdrawCount == 0L) config.firstWithdrawMinCoins else config.subsequentWithdrawMinCoins)
                 .coerceAtLeast(10L)
             if (coins < effectiveMin) {
-                error("Minimum withdraw is ${AppConstants.formatCoins(effectiveMin, config.coinsPerUsd)}")
+                error("Minimum withdraw is ${AppConstants.formatCoins(effectiveMin, config.coinsPerUsd)} Leaves")
             }
             if (user.coins + 1e-9 < coins.toDouble()) error("Insufficient balance")
             val usedToday = user.withdrawsUsedToday(today)
@@ -1197,7 +1197,7 @@ class FirestoreRepository(context: Context) {
         }.await()
 
         createOwnerAlert(
-            title = "New Withdraw: ${option.label} (${AppConstants.formatCoins(coins, config.coinsPerUsd)})",
+            title = "New Withdraw: ${option.label} (${AppConstants.formatCoins(coins, config.coinsPerUsd)} Leaves)",
             body = "$userNameForAlert requested $fiatAmount ${option.currency} via ${option.network}.",
             category = NotificationCategory.WITHDRAW,
         )

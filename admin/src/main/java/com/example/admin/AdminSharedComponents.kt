@@ -264,12 +264,11 @@ internal fun BalanceAdjustmentDialog(
     var reason by remember(user.id) { mutableStateOf("") }
     val dark = isAppDarkTheme()
 
-    val enteredUsd = amountStr.toDoubleOrNull() ?: 0.0
-    val safeRate = if (coinsPerUsd > 0L) coinsPerUsd.toDouble() else AppConstants.DEFAULT_COINS_PER_USD.toDouble()
-    val amountUnits = com.example.core.ProfitCalculator.round6(enteredUsd * safeRate)
+    val enteredLeaves = amountStr.toDoubleOrNull() ?: 0.0
+    val amountUnits = com.example.core.ProfitCalculator.round6(enteredLeaves)
     val projectedBalance = com.example.core.ProfitCalculator.round6(if (isAdd) user.coins + amountUnits else user.coins - amountUnits)
     val canSubmit = !isBusy && amountUnits > 0.0 && projectedBalance >= 0.0 && projectedBalance <= 100_000_000.0
-    val quickUsdAmounts = listOf("0.05", "0.10", "0.50", "1.00")
+    val quickLeavesAmounts = listOf("50", "100", "500", "1000")
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         GlassCard(
@@ -308,7 +307,7 @@ internal fun BalanceAdjustmentDialog(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                             Icon(Icons.Filled.Add, contentDescription = null, tint = if (isAdd) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Add USD", fontWeight = FontWeight.Bold, color = if (isAdd) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Add Leaves", fontWeight = FontWeight.Bold, color = if (isAdd) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     Surface(
@@ -319,7 +318,7 @@ internal fun BalanceAdjustmentDialog(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                             Icon(Icons.Filled.Remove, contentDescription = null, tint = if (!isAdd) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Deduct USD", fontWeight = FontWeight.Bold, color = if (!isAdd) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Deduct Leaves", fontWeight = FontWeight.Bold, color = if (!isAdd) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -330,10 +329,10 @@ internal fun BalanceAdjustmentDialog(
                         val cleaned = raw.filter { it.isDigit() || it == '.' }
                         val parts = cleaned.split('.')
                         amountStr = if (parts.size <= 2) {
-                            if (parts.size == 2) "${parts[0].take(6)}.${parts[1].take(3)}" else cleaned.take(6)
+                            if (parts.size == 2) "${parts[0].take(7)}.${parts[1].take(4)}" else cleaned.take(7)
                         } else amountStr
                     },
-                    label = if (isAdd) "Amount to Add (USD, e.g. 0.050)" else "Amount to Deduct (USD, e.g. 0.050)",
+                    label = if (isAdd) "Amount to Add (Leaves, e.g. 12.5)" else "Amount to Deduct (Leaves, e.g. 12.5)",
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     testTag = "admin_adjust_amount_input",
@@ -341,7 +340,7 @@ internal fun BalanceAdjustmentDialog(
                 )
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    quickUsdAmounts.forEach { preset ->
+                    quickLeavesAmounts.forEach { preset ->
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = if (isAdd) ElectricEmerald.copy(alpha = if (dark) 0.2f else 0.12f) else RoseError.copy(alpha = if (dark) 0.2f else 0.12f),
@@ -349,7 +348,7 @@ internal fun BalanceAdjustmentDialog(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Text(
-                                    text = "${if (isAdd) "+" else "-"}$$preset",
+                                    text = "${if (isAdd) "+" else "-"}$preset",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
                                     color = if (isAdd) (if (dark) Color(0xFF7FE0B6) else ElectricEmerald) else RoseError,

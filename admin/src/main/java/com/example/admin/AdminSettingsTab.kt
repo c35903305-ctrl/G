@@ -104,7 +104,7 @@ private enum class SettingsSection(
     NONE("", "", Icons.Filled.Settings, "none"),
     GENERAL("General & Maintenance", "Maintenance mode & notice banner", Icons.Filled.Settings, "general"),
     VERSION("Version Control", "App version codes & force update", Icons.Filled.SystemUpdate, "version"),
-    EXCHANGE("Exchange Rate", "Units per $1 & fallback BDT rate", Icons.Filled.CurrencyExchange, "exchange"),
+    EXCHANGE("Exchange Rate", "Leaves per $1 & fallback BDT rate", Icons.Filled.CurrencyExchange, "exchange"),
     REFERRAL("Referral Rewards", "Signup bonus & commission %", Icons.Filled.GroupAdd, "referral"),
     WITHDRAW_LIMITS("Withdraw Limits", "Mins, daily cap & payout networks", Icons.Filled.AccountBalanceWallet, "withdraw_limits"),
     DEPOSIT_METHODS("Deposit Methods", "Crypto & bKash/Nagad logos, numbers & mins", Icons.Filled.AccountBalance, "deposit_methods"),
@@ -485,7 +485,7 @@ fun AdminSettingsTab(
                             SoftTextField(
                                 value = refBonusCoins,
                                 onValueChange = { refBonusCoins = it.filter(Char::isDigit).take(4) },
-                                label = "Signup Bonus (units, 1000 = $1)",
+                                label = "Signup Bonus (Leaves)",
                                 placeholder = "100",
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 singleLine = true,
@@ -560,7 +560,7 @@ fun AdminSettingsTab(
                             Spacer(Modifier.height(8.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedTextField(value = newCurrency, onValueChange = { newCurrency = it.uppercase().take(8) }, label = { Text("Currency") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
-                                OutlinedTextField(value = newMinCoins, onValueChange = { newMinCoins = it.filter(Char::isDigit).take(7) }, label = { Text("Min Units (1000=$1)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
+                                OutlinedTextField(value = newMinCoins, onValueChange = { newMinCoins = it.filter(Char::isDigit).take(7) }, label = { Text("Min Leaves") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
                             }
                             Spacer(Modifier.height(8.dp))
                             OutlinedButton(
@@ -804,7 +804,7 @@ fun AdminSettingsTab(
                                 SoftTextField(
                                     value = watchAdBaseCoins,
                                     onValueChange = { watchAdBaseCoins = it.filter(Char::isDigit).take(5) },
-                                    label = "Base Units / Video (1000=$1)",
+                                    label = "Base Leaves / Video",
                                     placeholder = "15",
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                     singleLine = true,
@@ -829,7 +829,7 @@ fun AdminSettingsTab(
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Text(
-                                    text = "Live payout preview: ${AppConstants.formatCoins(effective, coinsPerUsd.toLongOrNull() ?: 1000L)} / completed video",
+                                    text = "Live payout preview: ${AppConstants.formatCoins(effective, coinsPerUsd.toLongOrNull() ?: 1000L)} Leaves / completed video",
                                     modifier = Modifier.padding(12.dp),
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,

@@ -147,7 +147,7 @@ internal fun AdminWithdrawsScreen(
                         }
                     }
                     SummaryRow("Payout Amount", friendlyWithdrawAmount(wd))
-                    SummaryRow("Amount (USD)", AppConstants.formatCoins(wd.coins))
+                    SummaryRow("Amount (Leaves)", AppConstants.formatCoins(wd.coins))
                     SummaryRow("Requested", AppConstants.formatDateFull(wd.createdAt?.toDate()))
                     Spacer(Modifier.height(8.dp))
                     OutlinedButton(onClick = { onInspectUser(wd.userId, wd.userName.ifBlank { "User" }) }, modifier = Modifier.fillMaxWidth().height(48.dp)) {

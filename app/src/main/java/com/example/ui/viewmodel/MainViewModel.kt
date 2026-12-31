@@ -611,7 +611,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .onSuccess { credited ->
                     if (credited > 0.0) {
                         val fmt = com.example.core.AppConstants.formatCoins(credited, _uiState.value.config.coinsPerUsd)
-                        _uiState.update { it.copy(bannerMessage = "+$fmt from referrals!") }
+                        _uiState.update { it.copy(bannerMessage = "+$fmt Leaves from referrals!") }
                     }
                 }
         }
@@ -711,7 +711,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     AnalyticsTracker.logTaskEarned("CHECK_IN", earned)
                     val fmt = com.example.core.AppConstants.formatCoins(earned, state.config.coinsPerUsd)
                     _uiState.update {
-                        it.copy(isBusy = false, bannerMessage = "+$fmt added!")
+                        it.copy(isBusy = false, bannerMessage = "+$fmt Leaves added!")
                     }
                     updateCountdowns()
                 }
@@ -735,7 +735,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 AnalyticsTracker.logTaskEarned(taskType.name, credited)
                 val fmt = com.example.core.AppConstants.formatCoins(credited, state.config.coinsPerUsd)
                 _uiState.update {
-                    it.copy(isBusy = false, bannerMessage = "+$fmt earned!")
+                    it.copy(isBusy = false, bannerMessage = "+$fmt Leaves earned!")
                 }
                 updateCountdowns()
             }.onFailure { err ->

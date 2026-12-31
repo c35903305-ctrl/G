@@ -651,7 +651,7 @@ fun HomeScreen(
                                                 fontWeight = FontWeight.Bold,
                                             )
                                             Text(
-                                                text = if (isBn) "অফার ও সার্ভে সম্পন্ন করে USD আয় করুন" else "Complete offers & surveys to earn USD",
+                                                text = if (isBn) "অফার ও সার্ভে সম্পন্ন করে পাতা আয় করুন" else "Complete offers & surveys to earn Leaves",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,

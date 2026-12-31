@@ -144,14 +144,14 @@ fun EmbeddedEarningsChart(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = "+${AppConstants.formatUsd(displayUsd)}",
+                        text = "+${AppConstants.formatCoins(displayLeaves)}",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.ExtraBold,
                         color = Color.White,
                         maxLines = 1,
                     )
                     Text(
-                        text = if (isBengali) "• $displayTasks টাস্ক" else "• $displayTasks tasks",
+                        text = if (isBengali) "পাতা • $displayTasks টাস্ক" else "Leaves • $displayTasks tasks",
                         style = MaterialTheme.typography.labelMedium,
                         color = Color.White.copy(alpha = 0.75f),
                         modifier = Modifier.padding(bottom = 2.dp),

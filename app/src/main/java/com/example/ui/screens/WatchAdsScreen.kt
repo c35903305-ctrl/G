@@ -170,7 +170,7 @@ fun WatchAdsScreen(
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = if (isBn) "সম্পূর্ণ ভিডিও দেখলে সাথে সাথে USD যোগ হবে" else "Finish each video to receive your reward",
+                        text = if (isBn) "সম্পূর্ণ ভিডিও দেখলে সাথে সাথে পাতা যোগ হবে" else "Finish each video to receive your reward",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
