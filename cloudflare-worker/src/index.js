@@ -2462,8 +2462,8 @@ export default {
       return Response.redirect(landingUrl, 302);
     }
 
-    // Public S2S Postback from Offerwall.gg (/api/callback/offerwallgg — HMAC-SHA256 verified)
-    if (path === "/api/callback/offerwallgg" && (request.method === "GET" || request.method === "POST")) {
+    // Public S2S Postback from Offerwall.gg (/api/postback/offerwallgg — HMAC-SHA256 verified; keeps /api/callback/offerwallgg alias)
+    if ((path === "/api/postback/offerwallgg" || path === "/api/callback/offerwallgg") && (request.method === "GET" || request.method === "POST")) {
       const secretKey = String(env.OFFERWALL_GG_POSTBACK_SECRET || "").trim();
       if (!secretKey) {
         console.error("[offerwallgg-postback] Missing OFFERWALL_GG_POSTBACK_SECRET");
