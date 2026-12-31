@@ -33,9 +33,11 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.Warning
@@ -58,6 +60,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -96,7 +99,7 @@ private data class HomeOfferItem(
     val description: String,
     val imageUrl: String,
     val clickUrl: String,
-    val rewardLeaves: Long,
+    val rewardLeaves: Double,
     val category: String,
 )
 
@@ -112,6 +115,7 @@ fun HomeScreen(
     onNavigateToWithdraw: () -> Unit,
     onOpenOfferwall: () -> Unit = {},
     onOpenMarketplace: () -> Unit = {},
+    onOpenRoadmap: () -> Unit = {},
 ) {
     val strings = LocalStrings.current
     val isBn = strings.isBengali
@@ -124,10 +128,9 @@ fun HomeScreen(
     val cfg = state.config
     val isDark = isAppDarkTheme()
     val bgColor = MaterialTheme.colorScheme.background
-    val coins = user?.coins ?: 0L
-    val levelProgress = LeafLevels.resolve(user?.totalEarned ?: 0L)
+    val coins = user?.coins ?: 0.0
+    val levelProgress = LeafLevels.resolve(user?.totalEarned ?: 0.0)
     val bdtApprox = ProfitCalculator.round2(ProfitCalculator.coinsToBdt(coins, cfg.coinsPerUsd, state.usdtToBdtRate))
-    val usdApprox = ProfitCalculator.round2(ProfitCalculator.coinsToUsd(coins, cfg.coinsPerUsd))
 
     var offersLoading by remember { mutableStateOf(true) }
     var topOffers by remember { mutableStateOf<List<HomeOfferItem>>(emptyList()) }
@@ -154,7 +157,7 @@ fun HomeScreen(
                             description = o.optString("description"),
                             imageUrl = o.optString("imageUrl"),
                             clickUrl = o.optString("clickUrl"),
-                            rewardLeaves = o.optLong("rewardLeaves", 0L),
+                            rewardLeaves = o.optDouble("rewardLeaves", 0.0),
                             category = o.optString("category", "Offer"),
                         )
                     }
@@ -356,7 +359,7 @@ fun HomeScreen(
                             LeafTokenIcon(size = 36.dp, contentDescription = strings.coinsLabel)
                             Spacer(Modifier.width(10.dp))
                             Text(
-                                text = AppConstants.formatCoins(coins),
+                                text = AppConstants.formatCoins(coins, cfg.coinsPerUsd),
                                 style = MaterialTheme.typography.displaySmall,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White,
@@ -364,17 +367,9 @@ fun HomeScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false),
                             )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = strings.coinsLabel,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFFD5F2E5),
-                                maxLines = 1,
-                            )
                         }
                         Text(
-                            text = "${strings.approxValue}: ৳$bdtApprox  •  $$usdApprox",
+                            text = "${strings.approxValue}: ৳$bdtApprox",
                             style = MaterialTheme.typography.bodyMedium,
                             color = Color.White.copy(alpha = 0.9f),
                             maxLines = 1,
@@ -440,9 +435,9 @@ fun HomeScreen(
                                 Text(
                                     text = if (levelProgress.next != null) {
                                         if (isBn) {
-                                            "পরবর্তী লেভেল (${levelProgress.next.displayName(true)}): ${AppConstants.formatCoins(levelProgress.leavesToNext)} পাতা বাকি"
+                                            "পরবর্তী লেভেল (${levelProgress.next.displayName(true)}): ${AppConstants.formatCoins(levelProgress.leavesToNext, cfg.coinsPerUsd)} বাকি"
                                         } else {
-                                            "Next: ${levelProgress.next.displayName(false)} • ${AppConstants.formatCoins(levelProgress.leavesToNext)} leaves left"
+                                            "Next: ${levelProgress.next.displayName(false)} • ${AppConstants.formatCoins(levelProgress.leavesToNext, cfg.coinsPerUsd)} left"
                                         }
                                     } else {
                                         if (isBn) "সর্বোচ্চ লেভেল আনলক হয়েছে!" else "Max Crown Leaf unlocked!"
@@ -478,7 +473,7 @@ fun HomeScreen(
                             HeroMiniStat(
                                 icon = Icons.Filled.TrendingUp,
                                 label = strings.totalEarned,
-                                value = AppConstants.formatCoins(user?.totalEarned ?: 0L),
+                                value = AppConstants.formatCoins(user?.totalEarned ?: 0.0, cfg.coinsPerUsd),
                                 modifier = Modifier.weight(1f),
                             )
                             HeroMiniStat(
@@ -490,7 +485,7 @@ fun HomeScreen(
                             HeroMiniStat(
                                 icon = Icons.Filled.Group,
                                 label = strings.referralsLabel,
-                                value = "${user?.referralCount ?: 0L}",
+                                value = AppConstants.formatCount(user?.referralCount ?: 0L),
                                 modifier = Modifier.weight(1f),
                             )
                         }
@@ -656,7 +651,7 @@ fun HomeScreen(
                                                 fontWeight = FontWeight.Bold,
                                             )
                                             Text(
-                                                text = if (isBn) "অফার ও সার্ভে সম্পন্ন করে পাতা অর্জন করুন" else "Complete offers & surveys to earn Leaves",
+                                                text = if (isBn) "অফার ও সার্ভে সম্পন্ন করে USD আয় করুন" else "Complete offers & surveys to earn USD",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
@@ -679,6 +674,7 @@ fun HomeScreen(
                                         subtitle = offer.category.ifBlank { "Offer" },
                                         imageUrl = offer.imageUrl,
                                         rewardLeaves = offer.rewardLeaves,
+                                        coinsPerUsd = cfg.coinsPerUsd,
                                         accent = CyberCyan,
                                         fallbackIcon = Icons.Filled.Public,
                                         testTag = "home_offer_card_${offer.id}",
@@ -803,13 +799,14 @@ fun HomeScreen(
                         ) {
                             items(topTasks, key = { it.id }) { task ->
                                 val netUsd = if (task.workerNetUsd > 0.0) task.workerNetUsd else task.rewardUsd
-                                val rewardLeaves = (netUsd * coinsPerUsd).toLong().coerceAtLeast(1L)
+                                val rewardLeaves = (netUsd * coinsPerUsd).coerceAtLeast(0.0)
                                 val left = (task.totalSlots - task.usedSlots).coerceAtLeast(0)
                                 FeaturedHorizontalCard(
                                     title = task.name,
                                     subtitle = if (isBn) "$left স্লট বাকি" else "$left spots left",
                                     imageUrl = task.logoUrl,
                                     rewardLeaves = rewardLeaves,
+                                    coinsPerUsd = coinsPerUsd,
                                     accent = ElectricEmerald,
                                     fallbackIcon = Icons.Filled.TaskAlt,
                                     testTag = "home_task_card_${task.id}",
@@ -821,7 +818,184 @@ fun HomeScreen(
                 }
             }
         }
+
+        // ROW 3: BLURRED CRYPTO AIRDROP PREVIEW CARD
+        item(key = "home_airdrop_preview") {
+            AirdropPreviewCard(
+                isBn = isBn,
+                onViewRoadmap = onOpenRoadmap,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+        }
     }
+    }
+}
+
+@Composable
+private fun AirdropPreviewCard(
+    isBn: Boolean,
+    onViewRoadmap: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val dark = isAppDarkTheme()
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = if (isBn) "ক্রিপ্টো এয়ারড্রপ" else "Crypto Airdrop",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp)),
+        ) {
+            // Blurred decorative background preview (no fake claimable balances or promised dates)
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = if (dark) Color(0xFF13261C) else Color(0xFF164A36),
+                border = BorderStroke(1.dp, Color(0xFF7FE0B6).copy(alpha = 0.25f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .blur(12.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF8CE0B2).copy(alpha = 0.28f)),
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(120.dp)
+                                        .height(14.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.28f)),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .width(84.dp)
+                                        .height(10.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF8CE0B2).copy(alpha = 0.24f)),
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .width(72.dp)
+                                .height(28.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFFFD166).copy(alpha = 0.30f)),
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { 0.62f },
+                        color = Color(0xFF7FE0B6),
+                        trackColor = Color.White.copy(alpha = 0.16f),
+                        strokeCap = StrokeCap.Round,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .clip(CircleShape),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        repeat(3) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(42.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color.White.copy(alpha = 0.14f)),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Frosted overlay with lock badge, message & View Roadmap button
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0xCC0D281D),
+                                Color(0xDD0A1F16),
+                            ),
+                        )
+                    )
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF8CE0B2).copy(alpha = 0.20f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Lock,
+                            contentDescription = null,
+                            tint = Color(0xFF8CE0B2),
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    Text(
+                        text = if (isBn) "আমাদের ক্রিপ্টো এয়ারড্রপ শীঘ্রই আসছে" else "Our crypto airdrop launches soon",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Button(
+                        onClick = onViewRoadmap,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF8CE0B2),
+                            contentColor = Color(0xFF103D2B),
+                        ),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("home_airdrop_view_roadmap_btn"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.RocketLaunch,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (isBn) "রোডম্যাপ দেখুন" else "View Roadmap",
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -830,7 +1004,8 @@ private fun FeaturedHorizontalCard(
     title: String,
     subtitle: String,
     imageUrl: String,
-    rewardLeaves: Long,
+    rewardLeaves: Double,
+    coinsPerUsd: Long,
     accent: Color,
     fallbackIcon: ImageVector,
     testTag: String,
@@ -890,7 +1065,7 @@ private fun FeaturedHorizontalCard(
                     ) {
                         LeafTokenIcon(size = 13.dp)
                         Text(
-                            text = "+${AppConstants.formatCoins(rewardLeaves)}",
+                            text = "+${AppConstants.formatCoins(rewardLeaves, coinsPerUsd)}",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = if (dark) Color.White else accent,

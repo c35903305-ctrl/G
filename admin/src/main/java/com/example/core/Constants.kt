@@ -54,8 +54,34 @@ object AppConstants {
         return sdf.format(date)
     }
 
-    fun formatCoins(value: Long): String {
+    const val DEFAULT_COINS_PER_USD = 1000L
+
+    fun formatCount(value: Long): String {
         return String.format(Locale.US, "%,d", value)
+    }
+
+    fun leavesToUsd(value: Number, coinsPerUsd: Long = DEFAULT_COINS_PER_USD): Double {
+        val rate = coinsPerUsd.coerceAtLeast(10L).toDouble()
+        val raw = value.toDouble()
+        if (!raw.isFinite()) return 0.0
+        return raw / rate
+    }
+
+    fun formatUsd(usd: Double): String {
+        val safe = if (usd.isFinite()) usd else 0.0
+        return String.format(Locale.US, "$%.3f", safe)
+    }
+
+    fun formatUsdFromLeaves(leaves: Number, coinsPerUsd: Long = DEFAULT_COINS_PER_USD): String {
+        return formatUsd(leavesToUsd(leaves, coinsPerUsd))
+    }
+
+    fun formatCoins(value: Long, coinsPerUsd: Long = DEFAULT_COINS_PER_USD): String {
+        return formatUsdFromLeaves(value, coinsPerUsd)
+    }
+
+    fun formatCoins(value: Double, coinsPerUsd: Long = DEFAULT_COINS_PER_USD): String {
+        return formatUsdFromLeaves(value, coinsPerUsd)
     }
 
     fun formatUtcIso(epochMs: Long): String {

@@ -192,9 +192,9 @@ fun AdminUserDetailScreen(
                     Spacer(Modifier.height(4.dp))
                     Text(
                         text = if (levelProg.isMax) {
-                            "MAX LEVEL REACHED (${AppConstants.formatCoins(user.totalEarned)} total leaves)"
+                            "MAX LEVEL REACHED (${AppConstants.formatCoins(user.totalEarned)} total earned)"
                         } else {
-                            "${AppConstants.formatCoins(levelProg.leavesToNext)} leaves to Lv ${levelProg.next?.level}"
+                            "${AppConstants.formatCoins(levelProg.leavesToNext)} to Lv ${levelProg.next?.level}"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -311,7 +311,7 @@ fun AdminUserDetailScreen(
                         ) {
                             Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Adjust Leaves")
+                            Text("Adjust USD")
                         }
                         OutlinedButton(
                             onClick = onNotify,
@@ -404,7 +404,7 @@ fun AdminUserDetailScreen(
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(log.taskType, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
                                             Text(
-                                                "${AppConstants.formatDateTime(log.createdAt?.toDate())} • Profit +${log.ownerProfitCoins}",
+                                                "${AppConstants.formatDateTime(log.createdAt?.toDate())} • Profit +${AppConstants.formatCoins(log.ownerProfitCoins)}",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
@@ -429,7 +429,7 @@ fun AdminUserDetailScreen(
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = if (isAdd) "Added Leaves" else "Deducted Leaves",
+                                                text = if (isAdd) "Added Balance" else "Deducted Balance",
                                                 fontWeight = FontWeight.Bold,
                                                 color = if (isAdd) ElectricEmerald else RoseError,
                                             )
@@ -469,7 +469,7 @@ fun AdminUserDetailScreen(
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text("${wd.method} • ${wd.network}", fontWeight = FontWeight.Bold)
-                                            Text("$fiat (${AppConstants.formatCoins(wd.coins)} leaves)", style = MaterialTheme.typography.bodySmall)
+                                            Text("$fiat (${AppConstants.formatCoins(wd.coins)})", style = MaterialTheme.typography.bodySmall)
                                             Text(wd.accountDetails, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                             Text(AppConstants.formatDateTime(wd.createdAt?.toDate()), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }

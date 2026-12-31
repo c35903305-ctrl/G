@@ -506,7 +506,7 @@ class FirestoreRepository(context: Context) {
             "Invalid account/wallet address for ${option.label} (${option.network})"
         }
         val minAllowed = maxOf(option.minCoins, 10L)
-        require(coins >= minAllowed) { "Minimum withdraw is $minAllowed coins" }
+        require(coins >= minAllowed) { "Minimum withdraw is ${AppConstants.formatCoins(minAllowed, config.coinsPerUsd)}" }
 
         val fiatAmount = if (option.currency.equals("BDT", ignoreCase = true)) {
             ProfitCalculator.round2(ProfitCalculator.coinsToBdt(coins, config.coinsPerUsd, usdtToBdtRate))
@@ -523,7 +523,7 @@ class FirestoreRepository(context: Context) {
             val snap = tx.get(uRef)
             val user = snap.toObject(UserProfile::class.java) ?: error("Profile not found")
             if (user.banned) error("Account is suspended")
-            if (user.coins < coins) error("Insufficient balance")
+            if (user.coins + 1e-9 < coins.toDouble()) error("Insufficient balance")
             userNameForAlert = user.displayName
 
             val nextSaved = user.savedAccounts.toMutableMap().apply {
@@ -533,7 +533,7 @@ class FirestoreRepository(context: Context) {
             tx.update(
                 uRef,
                 mapOf(
-                    "coins" to (user.coins - coins),
+                    "coins" to ProfitCalculator.round6((user.coins - coins.toDouble()).coerceAtLeast(0.0)),
                     "savedAccounts" to nextSaved,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 ),
@@ -548,7 +548,7 @@ class FirestoreRepository(context: Context) {
                     "method" to option.label.take(40),
                     "network" to option.network.take(40),
                     "accountDetails" to cleanAccount,
-                    "coins" to coins,
+                    "coins" to coins.toDouble(),
                     "fiatAmount" to fiatAmount,
                     "currency" to option.currency.take(12),
                     "status" to WithdrawStatus.PENDING.name,
@@ -559,8 +559,9 @@ class FirestoreRepository(context: Context) {
             )
         }.await()
 
+        val wdUsd = AppConstants.formatCoins(coins, config.coinsPerUsd)
         createOwnerAlert(
-            title = "New Withdraw: ${option.label} ($coins coins)",
+            title = "New Withdraw: ${option.label} ($wdUsd)",
             body = "$userNameForAlert requested $fiatAmount ${option.currency} via ${option.network}.",
             category = NotificationCategory.WITHDRAW,
         )
@@ -887,20 +888,21 @@ class FirestoreRepository(context: Context) {
                 val user = uSnap.toObject(UserProfile::class.java)
                 if (user != null) {
                     val refundUpdates = buildLegacyUserMigrationFields(uSnap.data.orEmpty())
-                    refundUpdates["coins"] = user.coins + current.coins
+                    refundUpdates["coins"] = ProfitCalculator.round6(user.coins + current.coins)
                     refundUpdates["updatedAt"] = FieldValue.serverTimestamp()
                     tx.update(uRef, refundUpdates)
                 }
             }
         }.await()
 
+        val formattedWd = AppConstants.formatCoins(request.coins)
         val (notifTitle, notifBody) = when {
             approve -> "Withdraw Approved" to
-                "Your ${request.method} (${request.network}) withdrawal of ${request.coins} leaves was approved! $cleanNote".trim()
+                "Your ${request.method} (${request.network}) withdrawal of $formattedWd was approved! $cleanNote".trim()
             refundOnReject -> "Withdraw Rejected & Refunded" to
-                "Your ${request.method} withdrawal of ${request.coins} leaves was rejected and refunded to your balance. $cleanNote".trim()
+                "Your ${request.method} withdrawal of $formattedWd was rejected and refunded to your balance. $cleanNote".trim()
             else -> "Withdraw Rejected" to
-                "Your ${request.method} withdrawal of ${request.coins} leaves was rejected without refund. $cleanNote".trim()
+                "Your ${request.method} withdrawal of $formattedWd was rejected without refund. $cleanNote".trim()
         }
         sendUserNotification(
             targetUid = request.userId,
@@ -931,16 +933,17 @@ class FirestoreRepository(context: Context) {
     }
 
     /**
-     * Atomic Admin balance adjustment (+Add or -Deduct Leaves) instead of raw data editing.
+     * Atomic Admin balance adjustment (+Add or -Deduct USD units) instead of raw data editing.
      * Automatically sends a notification (in-app + FCM push) to the affected user.
      */
     suspend fun adjustUserBalance(
         user: UserProfile,
-        amount: Long,
+        amount: Double,
         isAdd: Boolean,
         reason: String,
-    ): Result<Long> = runCatchingFirestore {
-        require(amount > 0L) { "Amount must be greater than 0 leaves" }
+    ): Result<Double> = runCatchingFirestore {
+        require(amount > 0.0) { "Amount must be greater than $0.000" }
+        val safeAmount = ProfitCalculator.round6(amount)
         val cleanReason = reason.trim().take(240)
         val ref = userRef(user.id)
 
@@ -951,15 +954,15 @@ class FirestoreRepository(context: Context) {
             val snap = tx.get(ref)
             val current = snap.toObject(UserProfile::class.java) ?: error("User profile not found")
             val nextCoins = if (isAdd) {
-                (current.coins + amount).coerceAtMost(100_000_000L)
+                ProfitCalculator.round6((current.coins + safeAmount).coerceAtMost(100_000_000.0))
             } else {
-                if (current.coins < amount) error("User only has ${current.coins} leaves")
-                (current.coins - amount).coerceAtLeast(0L)
+                if (current.coins + 1e-9 < safeAmount) error("User only has ${AppConstants.formatCoins(current.coins)}")
+                ProfitCalculator.round6((current.coins - safeAmount).coerceAtLeast(0.0))
             }
             val updates = buildLegacyUserMigrationFields(snap.data.orEmpty())
             updates["coins"] = nextCoins
             if (isAdd) {
-                updates["totalEarned"] = (current.totalEarned + amount).coerceAtMost(100_000_000L)
+                updates["totalEarned"] = ProfitCalculator.round6((current.totalEarned + safeAmount).coerceAtMost(100_000_000.0))
             }
             updates["updatedAt"] = FieldValue.serverTimestamp()
             tx.update(ref, updates)
@@ -968,7 +971,7 @@ class FirestoreRepository(context: Context) {
                 hashMapOf<String, Any>(
                     "userId" to user.id,
                     "type" to if (isAdd) "ADD" else "DEDUCT",
-                    "amount" to amount,
+                    "amount" to safeAmount,
                     "balanceBefore" to current.coins,
                     "balanceAfter" to nextCoins,
                     "reason" to cleanReason,
@@ -978,14 +981,14 @@ class FirestoreRepository(context: Context) {
             nextCoins
         }.await()
 
-        val formattedAmount = AppConstants.formatCoins(amount)
+        val formattedAmount = AppConstants.formatCoins(safeAmount)
         val formattedBalance = AppConstants.formatCoins(newBalance)
-        val title = if (isAdd) "+$formattedAmount Leaves Added" else "-$formattedAmount Leaves Deducted"
+        val title = if (isAdd) "+$formattedAmount Added" else "-$formattedAmount Deducted"
         val reasonPart = if (cleanReason.isNotBlank()) " Reason: $cleanReason" else ""
         val body = if (isAdd) {
-            "Admin added $formattedAmount leaves to your balance. New balance: $formattedBalance leaves.$reasonPart"
+            "Admin added $formattedAmount to your balance. New balance: $formattedBalance.$reasonPart"
         } else {
-            "Admin deducted $formattedAmount leaves from your balance. New balance: $formattedBalance leaves.$reasonPart"
+            "Admin deducted $formattedAmount from your balance. New balance: $formattedBalance.$reasonPart"
         }
         sendUserNotification(
             targetUid = user.id,

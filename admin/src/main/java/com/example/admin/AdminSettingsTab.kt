@@ -104,7 +104,7 @@ private enum class SettingsSection(
     NONE("", "", Icons.Filled.Settings, "none"),
     GENERAL("General & Maintenance", "Maintenance mode & notice banner", Icons.Filled.Settings, "general"),
     VERSION("Version Control", "App version codes & force update", Icons.Filled.SystemUpdate, "version"),
-    EXCHANGE("Exchange Rate", "Leaves per $1 & fallback BDT rate", Icons.Filled.CurrencyExchange, "exchange"),
+    EXCHANGE("Exchange Rate", "Units per $1 & fallback BDT rate", Icons.Filled.CurrencyExchange, "exchange"),
     REFERRAL("Referral Rewards", "Signup bonus & commission %", Icons.Filled.GroupAdd, "referral"),
     WITHDRAW_LIMITS("Withdraw Limits", "Mins, daily cap & payout networks", Icons.Filled.AccountBalanceWallet, "withdraw_limits"),
     DEPOSIT_METHODS("Deposit Methods", "Crypto & bKash/Nagad logos, numbers & mins", Icons.Filled.AccountBalance, "deposit_methods"),
@@ -373,7 +373,7 @@ fun AdminSettingsTab(
                 val statusLabel = when (sec) {
                     SettingsSection.GENERAL -> if (maintenance) "Maintenance" else "Live"
                     SettingsSection.VERSION -> "v$latestVerName"
-                    SettingsSection.EXCHANGE -> "${coinsPerUsd.ifBlank { "1000" }} L / $1"
+                    SettingsSection.EXCHANGE -> "${coinsPerUsd.ifBlank { "1000" }} / $1"
                     SettingsSection.REFERRAL -> "${refCommissionPct.roundToLong()}%"
                     SettingsSection.WITHDRAW_LIMITS -> "${withdrawList.count { it.enabled }} active"
                     SettingsSection.DEPOSIT_METHODS -> {
@@ -469,7 +469,7 @@ fun AdminSettingsTab(
                             SectionHeader(title = "Exchange Rate & Valuation", subtitle = "Rewards credit 100% of manual amounts")
                             Spacer(Modifier.height(10.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedTextField(value = coinsPerUsd, onValueChange = { coinsPerUsd = it.filter(Char::isDigit) }, label = { Text("Leaves / $1 USDT") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
+                                OutlinedTextField(value = coinsPerUsd, onValueChange = { coinsPerUsd = it.filter(Char::isDigit) }, label = { Text("Internal Units / $1 USD") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
                                 OutlinedTextField(value = fallbackBdt, onValueChange = { fallbackBdt = it.filter(Char::isDigit) }, label = { Text("Fallback BDT") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
                             }
                         }
@@ -485,7 +485,7 @@ fun AdminSettingsTab(
                             SoftTextField(
                                 value = refBonusCoins,
                                 onValueChange = { refBonusCoins = it.filter(Char::isDigit).take(4) },
-                                label = "Signup Bonus (leaves per friend)",
+                                label = "Signup Bonus (units, 1000 = $1)",
                                 placeholder = "100",
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 singleLine = true,
@@ -504,7 +504,7 @@ fun AdminSettingsTab(
 
                     SettingsSection.WITHDRAW_LIMITS -> {
                         GlassCard(elevation = 6.dp) {
-                            SectionHeader(title = "Withdraw Leaves & Networks", subtitle = "Manage logos, details & policies in More → Withdraw Methods")
+                            SectionHeader(title = "Withdraw Limits & Networks", subtitle = "Manage logos, details & policies in More → Withdraw Methods")
                             Spacer(Modifier.height(10.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 SoftTextField(
@@ -544,7 +544,7 @@ fun AdminSettingsTab(
                                 Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text("${opt.label} • ${opt.network} (${opt.currency})", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-                                        Text("Min (legacy): ${AppConstants.formatCoins(opt.minCoins)} leaves", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("Min (legacy): ${AppConstants.formatCoins(opt.minCoins)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     Switch(checked = opt.enabled, onCheckedChange = { checked -> withdrawList[idx] = opt.copy(enabled = checked) })
                                     IconButton(onClick = { if (withdrawList.size > 1) withdrawList.removeAt(idx) }, enabled = withdrawList.size > 1) {
@@ -560,7 +560,7 @@ fun AdminSettingsTab(
                             Spacer(Modifier.height(8.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedTextField(value = newCurrency, onValueChange = { newCurrency = it.uppercase().take(8) }, label = { Text("Currency") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
-                                OutlinedTextField(value = newMinCoins, onValueChange = { newMinCoins = it.filter(Char::isDigit).take(7) }, label = { Text("Min Leaves") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
+                                OutlinedTextField(value = newMinCoins, onValueChange = { newMinCoins = it.filter(Char::isDigit).take(7) }, label = { Text("Min Units (1000=$1)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
                             }
                             Spacer(Modifier.height(8.dp))
                             OutlinedButton(
@@ -804,7 +804,7 @@ fun AdminSettingsTab(
                                 SoftTextField(
                                     value = watchAdBaseCoins,
                                     onValueChange = { watchAdBaseCoins = it.filter(Char::isDigit).take(5) },
-                                    label = "Base Leaves / Video",
+                                    label = "Base Units / Video (1000=$1)",
                                     placeholder = "15",
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                     singleLine = true,
@@ -829,7 +829,7 @@ fun AdminSettingsTab(
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Text(
-                                    text = "Live payout preview: $effective leaves / completed video",
+                                    text = "Live payout preview: ${AppConstants.formatCoins(effective, coinsPerUsd.toLongOrNull() ?: 1000L)} / completed video",
                                     modifier = Modifier.padding(12.dp),
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
@@ -891,7 +891,7 @@ fun AdminSettingsTab(
                             SoftTextField(
                                 value = prSocialMultiplier,
                                 onValueChange = { prSocialMultiplier = it.filter(Char::isDigit).take(6) },
-                                label = "Reward Multiplier (1000 = \$0.001 → 1 leaf)",
+                                label = "Reward Multiplier (1000 = \$1.000)",
                                 placeholder = "1000",
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 singleLine = true,

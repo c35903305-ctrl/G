@@ -300,7 +300,7 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
 
     fun adjustUserBalance(
         user: UserProfile,
-        amount: Long,
+        amount: Double,
         isAdd: Boolean,
         reason: String,
         onDone: () -> Unit = {},
@@ -315,10 +315,12 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
             )
                 .onSuccess { newBal ->
                     val sign = if (isAdd) "+" else "-"
+                    val fmtAmt = com.example.core.AppConstants.formatCoins(amount, _uiState.value.config.coinsPerUsd)
+                    val fmtBal = com.example.core.AppConstants.formatCoins(newBal, _uiState.value.config.coinsPerUsd)
                     _uiState.update {
                         it.copy(
                             isBusy = false,
-                            bannerMessage = "Balance adjusted ($sign$amount leaves) • User notified! New: $newBal",
+                            bannerMessage = "Balance adjusted ($sign$fmtAmt) • User notified! New: $fmtBal",
                         )
                     }
                     if (_uiState.value.userDetail?.uid == user.id) {

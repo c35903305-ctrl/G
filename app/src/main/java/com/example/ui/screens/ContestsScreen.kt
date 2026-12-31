@@ -154,7 +154,7 @@ private fun LeafboardContestTab(
     val strings = LocalStrings.current
     val cfg = state.config
     val myUid = state.user?.userId.orEmpty()
-    val myTotalEarned = state.user?.totalEarned ?: 0L
+    val myTotalEarned = state.user?.totalEarned ?: 0.0
     val minLevel = cfg.contestLeaderboardMinLevel.coerceIn(1L, 10L).toInt()
     val minParticipants = cfg.contestLeaderboardMinParticipants.coerceAtLeast(1L)
     val reqLevelDef = LeafLevels.ALL.firstOrNull { it.level == minLevel } ?: LeafLevels.ALL.last()
@@ -175,8 +175,8 @@ private fun LeafboardContestTab(
                     parsed += LeaderboardEntry(
                         userId = o.optString("userId"),
                         maskedName = o.optString("maskedName"),
-                        monthlyCoins = o.optLong("monthlyCoins", 0L),
-                        totalEarned = o.optLong("totalEarned", 0L),
+                        monthlyCoins = o.optDouble("monthlyCoins", 0.0),
+                        totalEarned = o.optDouble("totalEarned", 0.0),
                     )
                 }
                 contestEntries = parsed
@@ -196,7 +196,7 @@ private fun LeafboardContestTab(
     } else {
         listOf(
             "At least $minParticipants participants are required for this contest to be active.",
-            "Requirement: Reach Lv $minLevel (${reqLevelDef.displayName(false)}) based on Total Earned leaves.",
+            "Requirement: Reach Lv $minLevel (${reqLevelDef.displayName(false)}) based on Total Earned USD.",
             "Top 3 on the monthly Leafboard win $${cfg.contestLbPrize1Usd}, $${cfg.contestLbPrize2Usd}, and $${cfg.contestLbPrize3Usd}.",
             "Referral bonuses and rewards count toward Total Earned and Leafboard.",
             "Fraud or multiple accounts result in immediate disqualification.",
@@ -337,7 +337,7 @@ private fun LeafboardContestTab(
                             val effectiveEarned = if (entry.userId == myUid) {
                                 maxOf(entry.totalEarned, myTotalEarned)
                             } else {
-                                if (entry.totalEarned > 0L) entry.totalEarned else entry.monthlyCoins
+                                if (entry.totalEarned > 0.0) entry.totalEarned else entry.monthlyCoins
                             }
                             val level = LeafLevels.resolve(effectiveEarned).current
                             val rankColor = when (rank) {
@@ -540,11 +540,13 @@ private fun ReferralContestTab(
     val strings = LocalStrings.current
     val cfg = state.config
     val myUid = state.user?.userId.orEmpty()
-    val myTotalEarned = state.user?.totalEarned ?: 0L
+    val myTotalEarned = state.user?.totalEarned ?: 0.0
     val minActive = cfg.contestReferralMinActive.coerceAtLeast(1L)
-    val minIncome = cfg.contestReferralMinIncome.coerceAtLeast(0L)
+    val minIncome = cfg.contestReferralMinIncome.coerceAtLeast(0L).toDouble()
     val activeRefThreshold = cfg.contestActiveRefMinEarned.coerceAtLeast(1L)
     val minParticipants = cfg.contestReferralMinParticipants.coerceAtLeast(1L)
+    val minIncomeFmt = AppConstants.formatCoins(minIncome, cfg.coinsPerUsd)
+    val activeThresholdFmt = AppConstants.formatCoins(activeRefThreshold, cfg.coinsPerUsd)
 
     val nowMs = rememberContestClockMs()
     val phase = resolveContestPhase(cfg.contestRefStartMs, cfg.contestRefEndMs, nowMs)
@@ -563,8 +565,8 @@ private fun ReferralContestTab(
                         userId = o.optString("userId"),
                         maskedName = o.optString("maskedName"),
                         activeReferrals = o.optLong("activeReferrals", 0L),
-                        referralIncome = o.optLong("referralIncome", 0L),
-                        totalEarned = o.optLong("totalEarned", 0L),
+                        referralIncome = o.optDouble("referralIncome", 0.0),
+                        totalEarned = o.optDouble("totalEarned", 0.0),
                         qualified = true,
                     )
                 }
@@ -573,7 +575,7 @@ private fun ReferralContestTab(
     }
 
     val myActive = maxOf(serverMyActive ?: 0L, state.verifiedActiveReferrals, state.user?.activeReferralCount ?: 0L)
-    val myRefIncome = state.user?.referralIncome ?: 0L
+    val myRefIncome = state.user?.referralIncome ?: 0.0
     val activeMet = myActive >= minActive
     val incomeMet = myRefIncome >= minIncome
     val enrolled = activeMet && incomeMet
@@ -584,16 +586,16 @@ private fun ReferralContestTab(
     val infoBullets = if (strings.isBengali) {
         listOf(
             "এই কনটেস্ট কার্যকর হতে কমপক্ষে $minParticipants জন পার্টিসিপেন্ট থাকতে হবে।",
-            "যোগ্যতা: কমপক্ষে $minActive জন অ্যাক্টিভ রেফারেল ও $minIncome পাতা রেফারেল আয়।",
-            "অ্যাক্টিভ রেফারেল: আপনার রেফারে জয়েন করা বন্ধু ডেইলি চেক-ইন ছাড়া কমপক্ষে $activeRefThreshold পাতা আয় করলে গণ্য হবে।",
+            "যোগ্যতা: কমপক্ষে $minActive জন অ্যাক্টিভ রেফারেল ও $minIncomeFmt রেফারেল আয়।",
+            "অ্যাক্টিভ রেফারেল: আপনার রেফারে জয়েন করা বন্ধু ডেইলি চেক-ইন ছাড়া কমপক্ষে $activeThresholdFmt আয় করলে গণ্য হবে।",
             "শীর্ষ ৩ জন রেফারার যথাক্রমে $${cfg.contestRefPrize1Usd}, $${cfg.contestRefPrize2Usd}, $${cfg.contestRefPrize3Usd} প্রাইজ পাবেন।",
             "ভুয়া বা নিজের অ্যাকাউন্ট দিয়ে রেফার করলে কনটেস্ট থেকে বাদ দেওয়া হবে।",
         )
     } else {
         listOf(
             "At least $minParticipants participants are required for this contest to be active.",
-            "Requirement: At least $minActive active referrals and $minIncome leaves in referral income.",
-            "Active referral = referred friend earns at least $activeRefThreshold leaves excluding daily check-in.",
+            "Requirement: At least $minActive active referrals and $minIncomeFmt in referral income.",
+            "Active referral = referred friend earns at least $activeThresholdFmt excluding daily check-in.",
             "Top 3 referrers win $${cfg.contestRefPrize1Usd}, $${cfg.contestRefPrize2Usd}, and $${cfg.contestRefPrize3Usd}.",
             "Fake or self-referrals lead to immediate disqualification.",
         )
@@ -649,16 +651,19 @@ private fun ReferralContestTab(
                 Spacer(Modifier.height(10.dp))
                 RequirementBar(
                     label = if (strings.isBengali) "অ্যাক্টিভ রেফারেল" else "Active Referrals",
-                    current = myActive,
-                    target = minActive,
+                    current = myActive.toDouble(),
+                    target = minActive.toDouble(),
                     met = activeMet,
+                    isUsd = false,
                 )
                 Spacer(Modifier.height(8.dp))
                 RequirementBar(
-                    label = if (strings.isBengali) "রেফারেল আয় (পাতা)" else "Referral Income (leaves)",
+                    label = if (strings.isBengali) "রেফারেল আয় (USD)" else "Referral Income (USD)",
                     current = myRefIncome,
                     target = minIncome,
                     met = incomeMet,
+                    isUsd = true,
+                    coinsPerUsd = cfg.coinsPerUsd,
                 )
             }
         }
@@ -683,9 +688,9 @@ private fun ReferralContestTab(
                 },
                 lockSubtitle = when {
                     !enrolled -> if (strings.isBengali) {
-                        "প্রয়োজন: $minActive সক্রিয় রেফারেল ও ${AppConstants.formatCoins(minIncome)} পাতা আয়।"
+                        "প্রয়োজন: $minActive সক্রিয় রেফারেল ও $minIncomeFmt আয়।"
                     } else {
-                        "Need $minActive active referrals & ${AppConstants.formatCoins(minIncome)} leaves referral income."
+                        "Need $minActive active referrals & $minIncomeFmt referral income."
                     }
                     cfg.contestRefStartMs > nowMs -> formatCountdownShort(cfg.contestRefStartMs - nowMs, strings.isBengali)
                     else -> if (strings.isBengali) "শুরু হলেই র‍্যাংকিং আনলক হবে" else "Rankings unlock when contest starts"
@@ -739,7 +744,7 @@ private fun ReferralContestTab(
                                             StatusChip(text = if (strings.isBengali) "যোগ্য" else "Qualified", color = ElectricEmerald)
                                         }
                                         Text(
-                                            text = "${entry.activeReferrals} active • ${AppConstants.formatCoins(entry.referralIncome)} ${strings.coinsLabel}",
+                                            text = "${entry.activeReferrals} active • ${AppConstants.formatCoins(entry.referralIncome, cfg.coinsPerUsd)}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
@@ -904,12 +909,19 @@ private fun ContestInfoDialog(
 @Composable
 private fun RequirementBar(
     label: String,
-    current: Long,
-    target: Long,
+    current: Double,
+    target: Double,
     met: Boolean,
+    isUsd: Boolean = false,
+    coinsPerUsd: Long = AppConstants.DEFAULT_COINS_PER_USD,
 ) {
-    val safeTarget = target.coerceAtLeast(1L)
-    val frac = (current.toFloat() / safeTarget.toFloat()).coerceIn(0f, 1f)
+    val safeTarget = target.coerceAtLeast(1.0)
+    val frac = (current / safeTarget).toFloat().coerceIn(0f, 1f)
+    val textValue = if (isUsd) {
+        "${AppConstants.formatCoins(current, coinsPerUsd)} / ${AppConstants.formatCoins(target, coinsPerUsd)}"
+    } else {
+        "${AppConstants.formatCount(current.toLong())} / ${AppConstants.formatCount(target.toLong())}"
+    }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -917,7 +929,7 @@ private fun RequirementBar(
         ) {
             Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
             Text(
-                text = "${AppConstants.formatCoins(current)} / ${AppConstants.formatCoins(target)}",
+                text = textValue,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
                 color = if (met) ElectricEmerald else MaterialTheme.colorScheme.onSurfaceVariant,

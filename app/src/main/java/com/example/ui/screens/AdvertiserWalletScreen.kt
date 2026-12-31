@@ -307,12 +307,12 @@ fun AdvertiserWalletScreen(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        if (isBn) "Leaves ওয়ালেট থেকে আলাদা" else "Separate from Leaves Wallet",
+                        if (isBn) "আর্নিং ওয়ালেট থেকে আলাদা" else "Separate from Earning Wallet",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        if (isBn) "ডিপোজিট করা অর্থ উইথড্র করা যায় না ও Leaves এখানে ব্যবহার করা যায় না।" else "Deposited funds cannot be withdrawn and Leaves cannot be used here.",
+                        if (isBn) "ডিপোজিট করা অর্থ উইথড্র করা যায় না ও আর্নিং ব্যালেন্স এখানে ব্যবহার করা যায় না।" else "Deposited funds cannot be withdrawn and Earning Balance cannot be used here.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

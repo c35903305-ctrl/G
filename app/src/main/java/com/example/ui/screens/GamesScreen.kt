@@ -197,7 +197,7 @@ fun GamesScreen(
                 } else {
                     strings.checkInReady
                 },
-                badgeText = "+$checkInUserCoins ${strings.coinsLabel}",
+                badgeText = "+${AppConstants.formatCoins(checkInUserCoins, cfg.coinsPerUsd)}",
                 actionText = if (checkedInToday) strings.checkInDone else strings.checkInClaimBtn,
                 icon = if (checkedInToday) Icons.Filled.CheckCircle else Icons.Filled.VerifiedUser,
                 drawableRes = R.drawable.img_earn_checkin_bg,
@@ -212,7 +212,7 @@ fun GamesScreen(
             if (cfg.socialEnabled) {
                 EarnSectionGraphicCard(
                     title = if (isBn) "সোশ্যাল (Instagram)" else "Social (Instagram)",
-                    description = if (isBn) "লাইক ও ফলো করে দ্রুত পাতা আয় করুন" else "Instagram Like & Follow tasks",
+                    description = if (isBn) "লাইক ও ফলো করে দ্রুত আয় করুন" else "Instagram Like & Follow tasks",
                     badgeText = if (isBn) "শুধু Instagram" else "Instagram Only",
                     actionText = if (isBn) "খুলুন" else "Open",
                     icon = Icons.Filled.Favorite,
@@ -344,6 +344,7 @@ fun GamesScreen(
                 TaskType.CAPTCHA -> CaptchaGameCard(
                     canPlay = canPlay,
                     rewardCoins = cfg.captchaCoins.coerceAtLeast(1L),
+                    coinsPerUsd = cfg.coinsPerUsd,
                     onSolved = {
                         val exact = cfg.captchaCoins.coerceAtLeast(1L)
                         pendingReward = PendingReward(TaskType.CAPTCHA, exact, exact)
@@ -352,6 +353,7 @@ fun GamesScreen(
                 TaskType.QUIZ -> MathQuizCard(
                     canPlay = canPlay,
                     rewardCoins = cfg.quizCoins.coerceAtLeast(1L),
+                    coinsPerUsd = cfg.coinsPerUsd,
                     onSolved = {
                         val exact = cfg.quizCoins.coerceAtLeast(1L)
                         pendingReward = PendingReward(TaskType.QUIZ, exact, exact)
@@ -854,7 +856,7 @@ private fun GameSelectionCard(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Surface(shape = CircleShape, color = Color(0xE6332A19)) {
                         Text(
-                            text = "$rewardText ${strings.coinsLabel}",
+                            text = rewardText,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
@@ -956,7 +958,7 @@ private fun GameArtworkBanner(drawableRes: Int, title: String, used: Long, limit
 }
 
 @Composable
-private fun CaptchaGameCard(canPlay: Boolean, rewardCoins: Long, onSolved: () -> Unit) {
+private fun CaptchaGameCard(canPlay: Boolean, rewardCoins: Long, coinsPerUsd: Long, onSolved: () -> Unit) {
     val strings = LocalStrings.current
     var code by remember { mutableStateOf(randomCaptchaCode()) }
     var input by remember { mutableStateOf("") }
@@ -969,7 +971,7 @@ private fun CaptchaGameCard(canPlay: Boolean, rewardCoins: Long, onSolved: () ->
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(strings.gameCaptcha, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            CoinPill("+$rewardCoins")
+            CoinPill("+${AppConstants.formatCoins(rewardCoins, coinsPerUsd)}")
         }
         Spacer(Modifier.height(14.dp))
         Box(
@@ -1037,7 +1039,7 @@ private fun CaptchaGameCard(canPlay: Boolean, rewardCoins: Long, onSolved: () ->
 }
 
 @Composable
-private fun MathQuizCard(canPlay: Boolean, rewardCoins: Long, onSolved: () -> Unit) {
+private fun MathQuizCard(canPlay: Boolean, rewardCoins: Long, coinsPerUsd: Long, onSolved: () -> Unit) {
     val strings = LocalStrings.current
     val dark = isAppDarkTheme()
     var question by remember { mutableStateOf(randomMathQuestion()) }
@@ -1050,7 +1052,7 @@ private fun MathQuizCard(canPlay: Boolean, rewardCoins: Long, onSolved: () -> Un
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(strings.gameQuiz, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            CoinPill("+$rewardCoins")
+            CoinPill("+${AppConstants.formatCoins(rewardCoins, coinsPerUsd)}")
         }
         Spacer(Modifier.height(12.dp))
         Box(

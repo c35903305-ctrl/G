@@ -59,12 +59,12 @@ fun WalletScreen(
         return
     }
     val cfg = state.config
-    val balance = state.user?.coins ?: 0L
+    val balance = state.user?.coins ?: 0.0
     val bdtApprox = ProfitCalculator.round2(ProfitCalculator.coinsToBdt(balance, cfg.coinsPerUsd, state.usdtToBdtRate))
-    val usdApprox = ProfitCalculator.round2(ProfitCalculator.coinsToUsd(balance, cfg.coinsPerUsd))
     val isFirstWithdraw = (state.user?.withdrawCount ?: 0L) == 0L
     val ruleMinLeaves = (if (isFirstWithdraw) cfg.firstWithdrawMinCoins else cfg.subsequentWithdrawMinCoins)
         .coerceAtLeast(10L)
+    val ruleMinFormatted = AppConstants.formatCoins(ruleMinLeaves, cfg.coinsPerUsd)
     val maxPerDay = cfg.maxWithdrawPerDay.coerceIn(1L, 20L)
     val usedToday = state.user?.withdrawsUsedToday(ServerTimeProvider.todayUtcIso()) ?: 0L
     val dailyLimitReached = usedToday >= maxPerDay
@@ -96,14 +96,14 @@ fun WalletScreen(
                             LeafTokenIcon(size = 28.dp, contentDescription = strings.coinsLabel)
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "${AppConstants.formatCoins(balance)} ${strings.coinsLabel}",
+                                text = AppConstants.formatCoins(balance, cfg.coinsPerUsd),
                                 style = MaterialTheme.typography.headlineMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                         }
                         Text(
-                            text = "${strings.approxValue}: ৳$bdtApprox  •  $$usdApprox",
+                            text = "${strings.approxValue}: ৳$bdtApprox",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -134,9 +134,9 @@ fun WalletScreen(
                     )
                     StatusChip(
                         text = if (isFirstWithdraw) {
-                            if (isBn) "১ম মিনিমাম: $ruleMinLeaves" else "1st Min: $ruleMinLeaves"
+                            if (isBn) "১ম মিনিমাম: $ruleMinFormatted" else "1st Min: $ruleMinFormatted"
                         } else {
-                            if (isBn) "পরবর্তী মিনিমাম: $ruleMinLeaves" else "Repeat Min: $ruleMinLeaves"
+                            if (isBn) "পরবর্তী মিনিমাম: $ruleMinFormatted" else "Repeat Min: $ruleMinFormatted"
                         },
                         color = CyberCyan,
                     )
@@ -195,7 +195,7 @@ fun WalletScreen(
                             )
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            CoinPill(AppConstants.formatCoins(wd.coins))
+                            CoinPill(AppConstants.formatCoins(wd.coins, cfg.coinsPerUsd))
                             Spacer(Modifier.height(4.dp))
                             WithdrawStatusBadge(wd.status)
                         }

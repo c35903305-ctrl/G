@@ -854,6 +854,7 @@ private fun UserAppShell(
                                     onNavigateToWithdraw = { currentTab = 3 },
                                     onOpenOfferwall = { overlayPage = OverlayPage.OFFERWALL },
                                     onOpenMarketplace = { overlayPage = OverlayPage.MARKETPLACE_WORKER },
+                                    onOpenRoadmap = { overlayPage = OverlayPage.ROADMAP },
                                 )
                                 1 -> ContestsScreen(
                                     state = state,

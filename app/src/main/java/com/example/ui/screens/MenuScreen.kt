@@ -88,7 +88,7 @@ fun MenuScreen(
     val dark = isAppDarkTheme()
     val user = state.user
     val hasOpenTicket = state.tickets.any { it.status == "OPEN" || it.status == "REPLIED" }
-    val levelProgress = LeafLevels.resolve(user?.totalEarned ?: 0L)
+    val levelProgress = LeafLevels.resolve(user?.totalEarned ?: 0.0)
 
     Column(
         modifier = Modifier
@@ -146,7 +146,7 @@ fun MenuScreen(
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "${AppConstants.formatCoins(user?.coins ?: 0L)} ${strings.coinsLabel}  •  ${user?.referralCount ?: 0L} ${strings.referralsLabel}",
+                        text = "${AppConstants.formatCoins(user?.coins ?: 0.0, state.config.coinsPerUsd)}  •  ${AppConstants.formatCount(user?.referralCount ?: 0L)} ${strings.referralsLabel}",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary,
@@ -305,9 +305,9 @@ fun MenuScreen(
             tint = AmberGold,
             title = strings.referralProgram,
             subtitle = if (strings.isBengali) {
-                "আয়: ${AppConstants.formatCoins(user?.referralIncome ?: 0L)} ${strings.coinsLabel} • রেফারেল বোনাস"
+                "আয়: ${AppConstants.formatCoins(user?.referralIncome ?: 0.0, state.config.coinsPerUsd)} • রেফারেল বোনাস"
             } else {
-                "Earned: ${AppConstants.formatCoins(user?.referralIncome ?: 0L)} ${strings.coinsLabel} • Referral bonus"
+                "Earned: ${AppConstants.formatCoins(user?.referralIncome ?: 0.0, state.config.coinsPerUsd)} • Referral bonus"
             },
             onClick = onOpenProfile,
             testTag = "menu_item_referral",

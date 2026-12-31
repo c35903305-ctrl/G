@@ -170,7 +170,7 @@ fun WatchAdsScreen(
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = if (isBn) "সম্পূর্ণ ভিডিও দেখলে সাথে সাথে পাতা যোগ হবে" else "Finish each video to receive your Leaves",
+                        text = if (isBn) "সম্পূর্ণ ভিডিও দেখলে সাথে সাথে USD যোগ হবে" else "Finish each video to receive your reward",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -223,7 +223,7 @@ fun WatchAdsScreen(
                             LeafTokenIcon(size = 16.dp)
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = "+$rewardLeaves ${strings.coinsLabel}",
+                                text = "+${AppConstants.formatCoins(rewardLeaves)}",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFFF3D9A4),
@@ -251,16 +251,16 @@ fun WatchAdsScreen(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (isBn) "ভিডিও দেখে পাতা অর্জন করুন" else "Watch Short Videos",
+                                text = if (isBn) "ভিডিও দেখে আয় করুন" else "Watch Short Videos",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White,
                             )
                             Text(
                                 text = if (isBn) {
-                                    "প্রতিটি সম্পূর্ণ ভিডিওর জন্য +$rewardLeaves ${strings.coinsLabel}"
+                                    "প্রতিটি সম্পূর্ণ ভিডিওর জন্য +${AppConstants.formatCoins(rewardLeaves)}"
                                 } else {
-                                    "Earn +$rewardLeaves ${strings.coinsLabel} per completed video"
+                                    "Earn +${AppConstants.formatCoins(rewardLeaves)} per completed video"
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = Color(0xFFD9F3E7),
@@ -364,9 +364,9 @@ fun WatchAdsScreen(
                         }
                         Text(
                             text = if (isBn) {
-                                "• প্রতিটি ভিডিও সম্পূর্ণ শেষ না করলে কোনো পাতা যোগ হবে না।\n• মাঝপথে বন্ধ করলে রিওয়ার্ড বাতিল হবে।\n• প্রতিটি ভিডিওর পর নির্দিষ্ট সময় বিরতি থাকবে ও সময়মতো রিসেট হবে।"
+                                "• প্রতিটি ভিডিও সম্পূর্ণ শেষ না করলে কোনো রিওয়ার্ড যোগ হবে না।\n• মাঝপথে বন্ধ করলে রিওয়ার্ড বাতিল হবে।\n• প্রতিটি ভিডিওর পর নির্দিষ্ট সময় বিরতি থাকবে ও সময়মতো রিসেট হবে।"
                             } else {
-                                "• You must finish the entire video ad to receive Leaves.\n• Closing or skipping early pays no reward.\n• Cooldown and daily reset apply automatically."
+                                "• You must finish the entire video ad to receive your reward.\n• Closing or skipping early pays no reward.\n• Cooldown and daily reset apply automatically."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -398,7 +398,7 @@ fun WatchAdsScreen(
                                     text = when {
                                         limitReached -> if (isBn) "আজকের সব ভিডিও শেষ" else "Daily Limit Reached"
                                         inCooldown -> if (isBn) "${cooldownSec}s অপেক্ষা করুন" else "Wait ${cooldownSec}s"
-                                        else -> if (isBn) "ভিডিও দেখুন (+$rewardLeaves পাতা)" else "Watch Video (+$rewardLeaves Leaves)"
+                                        else -> if (isBn) "ভিডিও দেখুন (+${AppConstants.formatCoins(rewardLeaves)})" else "Watch Video (+${AppConstants.formatCoins(rewardLeaves)})"
                                     },
                                     fontWeight = FontWeight.Bold,
                                 )
@@ -469,9 +469,9 @@ fun WatchAdsScreen(
             onDismissCancelled = {
                 showAdGate = false
                 errorMsg = if (isBn) {
-                    "ভিডিও সম্পূর্ণ দেখেননি — কোনো পাতা যোগ হয়নি।"
+                    "ভিডিও সম্পূর্ণ দেখেননি — কোনো রিওয়ার্ড যোগ হয়নি।"
                 } else {
-                    "Video ad was not completed — no Leaves credited."
+                    "Video ad was not completed — no reward credited."
                 }
             },
             onAdCompleted = {
@@ -493,9 +493,9 @@ fun WatchAdsScreen(
                                 cooldownSec = json.optLong("cooldownRemainingSec", 0L).coerceAtLeast(0L)
                                 resetRemainingSec = json.optLong("resetRemainingSec", resetRemainingSec).coerceAtLeast(0L)
                                 successMsg = if (isBn) {
-                                    "ধন্যবাদ! +$gained ${strings.coinsLabel} আপনার ব্যালেন্সে যোগ হয়েছে।"
+                                    "ধন্যবাদ! +${AppConstants.formatCoins(gained)} আপনার ব্যালেন্সে যোগ হয়েছে।"
                                 } else {
-                                    "Completed! +$gained ${strings.coinsLabel} credited to your balance."
+                                    "Completed! +${AppConstants.formatCoins(gained)} credited to your balance."
                                 }
                             } else {
                                 errorMsg = json.optString("error").ifBlank {

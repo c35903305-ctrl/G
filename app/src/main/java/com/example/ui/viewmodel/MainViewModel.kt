@@ -240,7 +240,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update { it.copy(isLoadingProfile = false, errorMessage = err.toUserFriendlyMessage()) }
                 }
                 .collect { profile ->
-                    val prevTotal = _uiState.value.user?.totalEarned ?: -1L
+                    val prevTotal = _uiState.value.user?.totalEarned ?: -1.0
                     _uiState.update { it.copy(user = profile, isLoadingProfile = false) }
                     updateCountdowns()
                     if (profile != null) {
@@ -261,7 +261,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 )
                             }
                         }
-                        if (profile.totalEarned > 0L && profile.totalEarned != prevTotal) {
+                        if (profile.totalEarned > 0.0 && profile.totalEarned != prevTotal) {
                             val monthIso = _uiState.value.currentMonthIso
                             viewModelScope.launch {
                                 repository.syncMyLeaderboardEntry(profile, monthIso)
@@ -609,8 +609,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.claimPendingReferralRewards(uid)
                 .onSuccess { credited ->
-                    if (credited > 0L) {
-                        _uiState.update { it.copy(bannerMessage = "+$credited Coins from referrals!") }
+                    if (credited > 0.0) {
+                        val fmt = com.example.core.AppConstants.formatCoins(credited, _uiState.value.config.coinsPerUsd)
+                        _uiState.update { it.copy(bannerMessage = "+$fmt from referrals!") }
                     }
                 }
         }
@@ -708,8 +709,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.claimDailyCheckIn(state.config)
                 .onSuccess { earned ->
                     AnalyticsTracker.logTaskEarned("CHECK_IN", earned)
+                    val fmt = com.example.core.AppConstants.formatCoins(earned, state.config.coinsPerUsd)
                     _uiState.update {
-                        it.copy(isBusy = false, bannerMessage = "+$earned Coins added!")
+                        it.copy(isBusy = false, bannerMessage = "+$fmt added!")
                     }
                     updateCountdowns()
                 }
@@ -731,8 +733,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 adVerified = true,
             ).onSuccess { credited ->
                 AnalyticsTracker.logTaskEarned(taskType.name, credited)
+                val fmt = com.example.core.AppConstants.formatCoins(credited, state.config.coinsPerUsd)
                 _uiState.update {
-                    it.copy(isBusy = false, bannerMessage = "+$credited Coins earned!")
+                    it.copy(isBusy = false, bannerMessage = "+$fmt earned!")
                 }
                 updateCountdowns()
             }.onFailure { err ->

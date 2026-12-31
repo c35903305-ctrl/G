@@ -376,7 +376,7 @@ fun LeafLevelProgressBar(
             Text(
                 text = if (next != null) {
                     if (isBengali) {
-                        "পরবর্তী: ${AppConstants.formatCoins(progress.leavesToNext)} পাতা"
+                        "পরবর্তী: ${AppConstants.formatCoins(progress.leavesToNext)}"
                     } else {
                         "${AppConstants.formatCoins(progress.leavesToNext)} to Lv ${next.level}"
                     }

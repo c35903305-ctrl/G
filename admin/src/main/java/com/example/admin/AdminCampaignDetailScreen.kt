@@ -54,6 +54,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.AppConstants
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.GlassCard
 import com.example.ui.components.StatusChip
@@ -376,7 +377,7 @@ private fun AdminCampaignSubmissionCard(
                 }
             }
             Text(
-                text = "+${sub.workerLeaves} L • $${String.format(Locale.US, "%.2f", sub.rewardUsd)}",
+                text = "+${AppConstants.formatCoins(sub.workerLeaves)} • $${String.format(Locale.US, "%.2f", sub.rewardUsd)}",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
                 color = accent,
@@ -637,7 +638,7 @@ private fun AdminCampaignSubmissionCard(
                 TimingBanner(msg, ElectricEmerald)
             }
             sub.status == "CHARGEBACK_APPROVED" -> {
-                TimingBanner("Chargeback approved — Leaves reversed & slot reopened", RoseError)
+                TimingBanner("Chargeback approved — Balance reversed & slot reopened", RoseError)
             }
             sub.status == "FINAL_REJECTED" -> {
                 TimingBanner("Final rejected — closed", RoseError)

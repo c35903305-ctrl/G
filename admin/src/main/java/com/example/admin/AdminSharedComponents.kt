@@ -174,7 +174,7 @@ internal fun RejectWithdrawDialog(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Reject Withdrawal", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                         Text(
-                            text = "${request.userName.ifBlank { "Player" }} • ${request.method} • $leavesFmt leaves",
+                            text = "${request.userName.ifBlank { "Player" }} • ${request.method} • $leavesFmt",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -194,8 +194,8 @@ internal fun RejectWithdrawDialog(
                         RadioButton(selected = refundLeaves, onClick = { refundLeaves = true }, colors = RadioButtonDefaults.colors(selectedColor = ElectricEmerald))
                         Spacer(Modifier.width(6.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Refund Leaves to User", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                            Text("Return $leavesFmt leaves back to the user's wallet balance.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Refund Balance to User", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                            Text("Return $leavesFmt back to the user's wallet balance.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -214,7 +214,7 @@ internal fun RejectWithdrawDialog(
                                 Icon(Icons.Filled.DeleteForever, contentDescription = null, tint = RoseError, modifier = Modifier.size(16.dp))
                                 Text("Reject & Discard (No Refund)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = RoseError)
                             }
-                            Text("Permanently cancel without returning $leavesFmt leaves.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Permanently cancel without returning $leavesFmt.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -256,17 +256,20 @@ internal fun BalanceAdjustmentDialog(
     user: UserProfile,
     isBusy: Boolean,
     onDismiss: () -> Unit,
-    onConfirm: (amount: Long, isAdd: Boolean, reason: String) -> Unit,
+    onConfirm: (amount: Double, isAdd: Boolean, reason: String) -> Unit,
+    coinsPerUsd: Long = AppConstants.DEFAULT_COINS_PER_USD,
 ) {
     var isAdd by remember(user.id) { mutableStateOf(true) }
     var amountStr by remember(user.id) { mutableStateOf("") }
     var reason by remember(user.id) { mutableStateOf("") }
     val dark = isAppDarkTheme()
 
-    val amount = amountStr.toLongOrNull() ?: 0L
-    val projectedBalance = if (isAdd) user.coins + amount else user.coins - amount
-    val canSubmit = !isBusy && amount > 0L && projectedBalance >= 0L && projectedBalance <= 100_000_000L
-    val quickAmounts = listOf(50L, 100L, 500L, 1000L)
+    val enteredUsd = amountStr.toDoubleOrNull() ?: 0.0
+    val safeRate = if (coinsPerUsd > 0L) coinsPerUsd.toDouble() else AppConstants.DEFAULT_COINS_PER_USD.toDouble()
+    val amountUnits = com.example.core.ProfitCalculator.round6(enteredUsd * safeRate)
+    val projectedBalance = com.example.core.ProfitCalculator.round6(if (isAdd) user.coins + amountUnits else user.coins - amountUnits)
+    val canSubmit = !isBusy && amountUnits > 0.0 && projectedBalance >= 0.0 && projectedBalance <= 100_000_000.0
+    val quickUsdAmounts = listOf("0.05", "0.10", "0.50", "1.00")
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         GlassCard(
@@ -291,7 +294,7 @@ internal fun BalanceAdjustmentDialog(
                         Text("Current Balance", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             LeafTokenIcon(size = 20.dp)
-                            Text("${AppConstants.formatCoins(user.coins)} leaves", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                            Text(AppConstants.formatCoins(user.coins, coinsPerUsd), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                         }
                     }
                 }
@@ -305,7 +308,7 @@ internal fun BalanceAdjustmentDialog(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                             Icon(Icons.Filled.Add, contentDescription = null, tint = if (isAdd) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Add Leaves", fontWeight = FontWeight.Bold, color = if (isAdd) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Add USD", fontWeight = FontWeight.Bold, color = if (isAdd) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     Surface(
@@ -316,31 +319,37 @@ internal fun BalanceAdjustmentDialog(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                             Icon(Icons.Filled.Remove, contentDescription = null, tint = if (!isAdd) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Deduct Leaves", fontWeight = FontWeight.Bold, color = if (!isAdd) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Deduct USD", fontWeight = FontWeight.Bold, color = if (!isAdd) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
 
                 SoftTextField(
                     value = amountStr,
-                    onValueChange = { amountStr = it.filter(Char::isDigit).take(9) },
-                    label = if (isAdd) "Amount to Add (Leaves)" else "Amount to Deduct (Leaves)",
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    onValueChange = { raw ->
+                        val cleaned = raw.filter { it.isDigit() || it == '.' }
+                        val parts = cleaned.split('.')
+                        amountStr = if (parts.size <= 2) {
+                            if (parts.size == 2) "${parts[0].take(6)}.${parts[1].take(3)}" else cleaned.take(6)
+                        } else amountStr
+                    },
+                    label = if (isAdd) "Amount to Add (USD, e.g. 0.050)" else "Amount to Deduct (USD, e.g. 0.050)",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     testTag = "admin_adjust_amount_input",
                     modifier = Modifier.fillMaxWidth(),
                 )
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    quickAmounts.forEach { preset ->
+                    quickUsdAmounts.forEach { preset ->
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = if (isAdd) ElectricEmerald.copy(alpha = if (dark) 0.2f else 0.12f) else RoseError.copy(alpha = if (dark) 0.2f else 0.12f),
-                            modifier = Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(10.dp)).clickable { amountStr = preset.toString() },
+                            modifier = Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(10.dp)).clickable { amountStr = preset },
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Text(
-                                    text = "${if (isAdd) "+" else "-"}$preset",
+                                    text = "${if (isAdd) "+" else "-"}$$preset",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
                                     color = if (isAdd) (if (dark) Color(0xFF7FE0B6) else ElectricEmerald) else RoseError,
@@ -350,16 +359,16 @@ internal fun BalanceAdjustmentDialog(
                     }
                 }
 
-                if (amount > 0L) {
-                    val invalid = projectedBalance < 0L
+                if (amountUnits > 0.0) {
+                    val invalid = projectedBalance < 0.0
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = if (invalid) RoseError.copy(alpha = 0.14f) else if (isAdd) ElectricEmerald.copy(alpha = 0.12f) else AmberGold.copy(alpha = 0.16f),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            text = if (invalid) "Insufficient balance! User only has ${AppConstants.formatCoins(user.coins)} leaves."
-                            else "New Balance Preview: ${AppConstants.formatCoins(user.coins)} → ${AppConstants.formatCoins(projectedBalance)} leaves",
+                            text = if (invalid) "Insufficient balance! User only has ${AppConstants.formatCoins(user.coins, coinsPerUsd)}."
+                            else "New Balance Preview: ${AppConstants.formatCoins(user.coins, coinsPerUsd)} → ${AppConstants.formatCoins(projectedBalance, coinsPerUsd)}",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = if (invalid) RoseError else MaterialTheme.colorScheme.onSurface,
@@ -382,7 +391,7 @@ internal fun BalanceAdjustmentDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f).height(48.dp)) { Text("Cancel") }
                     Button(
-                        onClick = { onConfirm(amount, isAdd, reason) },
+                        onClick = { onConfirm(amountUnits, isAdd, reason) },
                         enabled = canSubmit,
                         colors = ButtonDefaults.buttonColors(containerColor = if (isAdd) ElectricEmerald else RoseError),
                         shape = RoundedCornerShape(14.dp),

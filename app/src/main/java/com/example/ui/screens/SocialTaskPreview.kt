@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.AppConstants
 import com.example.core.LocalStrings
 import com.example.data.remote.BackendApiClient
 import com.example.ui.components.CoinPill
@@ -60,7 +61,7 @@ internal data class SocialServiceItem(
     val action: String = "",
     val description: String = "",
     val rate: Double,
-    val rewardLeaves: Long,
+    val rewardLeaves: Double,
     val available: Long,
     val delaySec: Long,
     val holdDays: Long = 0L,
@@ -87,7 +88,7 @@ internal fun parseSocialServicesJson(json: JSONObject): List<SocialServiceItem> 
             action = o.optString("action", ""),
             description = o.optString("description", ""),
             rate = o.optDouble("rate", 0.0),
-            rewardLeaves = o.optLong("rewardLeaves", 1L),
+            rewardLeaves = o.optDouble("rewardLeaves", 0.0),
             available = o.optLong("available", 0L),
             delaySec = o.optLong("delaySec", 0L),
             holdDays = o.optLong("holdDays", 0L),
@@ -335,7 +336,7 @@ fun HomeSocialTasksSection(
                                     )
                                 }
                             }
-                            CoinPill("+${svc.rewardLeaves}")
+                            CoinPill("+${AppConstants.formatCoins(svc.rewardLeaves)}")
                         }
                     }
                 }

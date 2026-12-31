@@ -78,10 +78,10 @@ fun LeaderboardScreen(
     val earners = state.leaderboard.take(100)
     val referrers = state.referralContest.take(100)
     val myUid = state.user?.userId.orEmpty()
-    val myMonthlyCoins = if (state.user?.earnedMonth == state.currentMonthIso) state.user.monthlyEarned else 0L
+    val myMonthlyCoins = if (state.user?.earnedMonth == state.currentMonthIso) state.user.monthlyEarned else 0.0
     val myActiveRefs = maxOf(state.verifiedActiveReferrals, state.user?.activeReferralCount ?: 0L)
-    val myRefIncome = state.user?.referralIncome ?: 0L
-    val myLevel = LeafLevels.resolve(state.user?.totalEarned ?: 0L).current
+    val myRefIncome = state.user?.referralIncome ?: 0.0
+    val myLevel = LeafLevels.resolve(state.user?.totalEarned ?: 0.0).current
     val myBdt = ProfitCalculator.round2(
         ProfitCalculator.coinsToBdt(myMonthlyCoins, state.config.coinsPerUsd, state.usdtToBdtRate)
     )
@@ -227,7 +227,7 @@ fun LeaderboardScreen(
                                     LeafTokenIcon(size = 18.dp)
                                     Spacer(Modifier.width(5.dp))
                                     Text(
-                                        text = AppConstants.formatCoins(myMonthlyCoins),
+                                        text = AppConstants.formatCoins(myMonthlyCoins, state.config.coinsPerUsd),
                                         style = MaterialTheme.typography.titleLarge,
                                         fontWeight = FontWeight.Bold,
                                         color = Color.White,
@@ -237,13 +237,13 @@ fun LeaderboardScreen(
                             } else {
                                 Text(if (isBn) "অ্যাক্টিভ রেফার" else "Active Refs", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.85f))
                                 Text(
-                                    text = "$myActiveRefs",
+                                    text = AppConstants.formatCount(myActiveRefs),
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White,
                                 )
                                 Text(
-                                    text = "${AppConstants.formatCoins(myRefIncome)} ${strings.coinsLabel}",
+                                    text = AppConstants.formatCoins(myRefIncome, state.config.coinsPerUsd),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = Color(0xFFDDF8E9),
                                 )
@@ -265,7 +265,7 @@ fun LeaderboardScreen(
                             coinsPerUsd = state.config.coinsPerUsd,
                             usdtToBdtRate = state.usdtToBdtRate,
                             myUid = myUid,
-                            myTotalEarned = state.user?.totalEarned ?: 0L,
+                            myTotalEarned = state.user?.totalEarned ?: 0.0,
                         )
                     }
                     itemsIndexed(earners, key = { _, item -> "e_${item.userId}" }) { idx, entry ->
@@ -273,7 +273,7 @@ fun LeaderboardScreen(
                             rank = idx + 1,
                             entry = entry,
                             isMe = entry.userId == myUid,
-                            myTotalEarned = state.user?.totalEarned ?: 0L,
+                            myTotalEarned = state.user?.totalEarned ?: 0.0,
                             coinsPerUsd = state.config.coinsPerUsd,
                             usdtToBdtRate = state.usdtToBdtRate,
                             isBn = isBn,
@@ -295,7 +295,7 @@ fun LeaderboardScreen(
                             rank = idx + 1,
                             entry = entry,
                             isMe = entry.userId == myUid,
-                            myTotalEarned = state.user?.totalEarned ?: 0L,
+                            myTotalEarned = state.user?.totalEarned ?: 0.0,
                             isBn = isBn,
                             dark = dark,
                         )
@@ -312,13 +312,13 @@ private fun EarnerLeaderboardRow(
     rank: Int,
     entry: LeaderboardEntry,
     isMe: Boolean,
-    myTotalEarned: Long,
+    myTotalEarned: Double,
     coinsPerUsd: Long,
     usdtToBdtRate: Double,
     isBn: Boolean,
     dark: Boolean,
 ) {
-    val effectiveEarned = if (isMe) maxOf(entry.totalEarned, myTotalEarned) else if (entry.totalEarned > 0L) entry.totalEarned else entry.monthlyCoins
+    val effectiveEarned = if (isMe) maxOf(entry.totalEarned, myTotalEarned) else if (entry.totalEarned > 0.0) entry.totalEarned else entry.monthlyCoins
     val entryLevel = LeafLevels.resolve(effectiveEarned).current
     val bdtVal = ProfitCalculator.round2(ProfitCalculator.coinsToBdt(entry.monthlyCoins, coinsPerUsd, usdtToBdtRate))
     val badgeColor = when (rank) {
@@ -381,7 +381,7 @@ private fun ReferrerLeaderboardRow(
     rank: Int,
     entry: ReferralContestEntry,
     isMe: Boolean,
-    myTotalEarned: Long,
+    myTotalEarned: Double,
     isBn: Boolean,
     dark: Boolean,
 ) {
@@ -429,7 +429,7 @@ private fun ReferrerLeaderboardRow(
                     if (isMe) StatusChip(text = if (isBn) "আপনি" else "You", color = MaterialTheme.colorScheme.primary)
                 }
                 Text(
-                    text = if (isBn) "আয়: ${AppConstants.formatCoins(entry.referralIncome)} পাতা" else "Income: ${AppConstants.formatCoins(entry.referralIncome)} leaves",
+                    text = if (isBn) "আয়: ${AppConstants.formatCoins(entry.referralIncome)}" else "Income: ${AppConstants.formatCoins(entry.referralIncome)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -451,7 +451,7 @@ private fun TopPodiumRow(
     coinsPerUsd: Long,
     usdtToBdtRate: Double,
     myUid: String,
-    myTotalEarned: Long,
+    myTotalEarned: Double,
 ) {
     val first = topThree.getOrNull(0)
     val second = topThree.getOrNull(1)
@@ -489,10 +489,10 @@ private fun PodiumCard(
     coinsPerUsd: Long,
     usdtToBdtRate: Double,
     isMe: Boolean,
-    myTotalEarned: Long,
+    myTotalEarned: Double,
     modifier: Modifier = Modifier,
 ) {
-    val effectiveEarned = if (isMe) maxOf(entry.totalEarned, myTotalEarned) else if (entry.totalEarned > 0L) entry.totalEarned else entry.monthlyCoins
+    val effectiveEarned = if (isMe) maxOf(entry.totalEarned, myTotalEarned) else if (entry.totalEarned > 0.0) entry.totalEarned else entry.monthlyCoins
     val entryLevel = LeafLevels.resolve(effectiveEarned).current
     val bdt = ProfitCalculator.round2(ProfitCalculator.coinsToBdt(entry.monthlyCoins, coinsPerUsd, usdtToBdtRate))
     GlassCard(

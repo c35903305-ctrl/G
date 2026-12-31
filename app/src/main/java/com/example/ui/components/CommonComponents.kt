@@ -560,7 +560,7 @@ fun RewardedAdGateDialog(
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = if (remaining > 0) "${strings.adGateTitle} ($remaining${strings.secUnit})" else "+$rewardPreviewCoins ${strings.coinsLabel}!",
+                        text = if (remaining > 0) "${strings.adGateTitle} ($remaining${strings.secUnit})" else "+${AppConstants.formatCoins(rewardPreviewCoins)}!",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = Color.White,

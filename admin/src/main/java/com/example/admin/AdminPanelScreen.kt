@@ -209,6 +209,7 @@ fun AdminPanelScreen(
                 onConfirm = { amount, isAdd, reason ->
                     vm.adjustUserBalance(target, amount, isAdd, reason) { adjustBalanceUser = null }
                 },
+                coinsPerUsd = state.config.coinsPerUsd,
             )
         }
         return
@@ -505,6 +506,7 @@ fun AdminPanelScreen(
             onConfirm = { amount, isAdd, reason ->
                 vm.adjustUserBalance(target, amount, isAdd, reason) { adjustBalanceUser = null }
             },
+            coinsPerUsd = state.config.coinsPerUsd,
         )
     }
 

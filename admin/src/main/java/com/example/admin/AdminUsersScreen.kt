@@ -95,7 +95,7 @@ internal fun AdminUsersScreen(
                 "Banned" -> u.banned
                 "Flagged" -> u.riskFlag
                 "Lv 2+" -> LeafLevels.resolve(u.totalEarned).current.level >= 2
-                "Has Balance" -> u.coins > 0L
+                "Has Balance" -> u.coins > 0.0
                 else -> true
             }
             qMatch && fMatch
@@ -244,8 +244,8 @@ internal fun AdminUsersScreen(
                         CoinPill(AppConstants.formatCoins(u.coins))
                     }
                     Spacer(Modifier.height(8.dp))
-                    SummaryRow("Total Earned", "${AppConstants.formatCoins(u.totalEarned)} leaves")
-                    SummaryRow("Referrals", "${u.referralCount} (${AppConstants.formatCoins(u.referralIncome)} leaves)")
+                    SummaryRow("Total Earned", AppConstants.formatCoins(u.totalEarned))
+                    SummaryRow("Referrals", "${u.referralCount} (${AppConstants.formatCoins(u.referralIncome)})")
                     SummaryRow("Joined", AppConstants.formatDateFull(u.createdAt?.toDate()))
                     if (u.banned || u.riskFlag) {
                         Spacer(Modifier.height(6.dp))

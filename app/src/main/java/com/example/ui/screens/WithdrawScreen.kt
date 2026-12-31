@@ -98,10 +98,11 @@ fun WithdrawScreen(
     val strings = LocalStrings.current
     val isBn = strings.isBengali
     val cfg = state.config
-    val balance = state.user?.coins ?: 0L
+    val balance = state.user?.coins ?: 0.0
     val isFirstWithdraw = (state.user?.withdrawCount ?: 0L) == 0L
     val ruleMinLeaves = (if (isFirstWithdraw) cfg.firstWithdrawMinCoins else cfg.subsequentWithdrawMinCoins)
         .coerceAtLeast(10L)
+    val ruleMinUsdFmt = AppConstants.formatCoins(ruleMinLeaves, cfg.coinsPerUsd)
     val enabledOptions = remember(cfg.withdrawOptions) {
         cfg.withdrawOptions.filter { it.enabled }.ifEmpty { WithdrawOption.defaults() }
     }
@@ -199,7 +200,7 @@ fun WithdrawScreen(
                                 LeafTokenIcon(size = 22.dp, contentDescription = strings.coinsLabel)
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = "${AppConstants.formatCoins(balance)} ${strings.coinsLabel}",
+                                    text = AppConstants.formatCoins(balance, cfg.coinsPerUsd),
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface,
@@ -213,9 +214,9 @@ fun WithdrawScreen(
                             )
                             StatusChip(
                                 text = if (isFirstWithdraw) {
-                                    if (isBn) "১ম মিনিমাম: $ruleMinLeaves" else "1st Min: $ruleMinLeaves"
+                                    if (isBn) "১ম মিনিমাম: $ruleMinUsdFmt" else "1st Min: $ruleMinUsdFmt"
                                 } else {
-                                    if (isBn) "মিনিমাম: $ruleMinLeaves" else "Min: $ruleMinLeaves"
+                                    if (isBn) "মিনিমাম: $ruleMinUsdFmt" else "Min: $ruleMinUsdFmt"
                                 },
                                 color = CyberCyan,
                             )
@@ -228,6 +229,7 @@ fun WithdrawScreen(
                 WithdrawMethodListCard(
                     option = opt,
                     effectiveMin = ruleMinLeaves,
+                    coinsPerUsd = cfg.coinsPerUsd,
                     hasSavedAccount = getSavedAccount(opt.id).isNotBlank(),
                     isBn = isBn,
                     minLabel = strings.minWithdrawLabel,
@@ -265,6 +267,7 @@ fun WithdrawScreen(
 private fun WithdrawMethodListCard(
     option: WithdrawOption,
     effectiveMin: Long,
+    coinsPerUsd: Long,
     hasSavedAccount: Boolean,
     isBn: Boolean,
     minLabel: String,
@@ -274,7 +277,7 @@ private fun WithdrawMethodListCard(
     val dark = isAppDarkTheme()
     val brand = withdrawBrandStyleFor(option)
     val detailText = option.description.ifBlank {
-        "${option.network} • $minLabel ${AppConstants.formatCoins(effectiveMin)} ${if (isBn) "পাতা" else "leaves"}"
+        "${option.network} • $minLabel ${AppConstants.formatCoins(effectiveMin, coinsPerUsd)}"
     }
 
     GlassCard(
@@ -359,7 +362,7 @@ private fun WithdrawMethodListCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = "${option.network} • $minLabel ${AppConstants.formatCoins(effectiveMin)}",
+                        text = "${option.network} • $minLabel ${AppConstants.formatCoins(effectiveMin, coinsPerUsd)}",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary,
@@ -401,7 +404,7 @@ private fun WithdrawMethodListCard(
 private fun WithdrawFormPage(
     option: WithdrawOption,
     state: MainUiState,
-    balance: Long,
+    balance: Double,
     ruleMinLeaves: Long,
     isFirstWithdraw: Boolean,
     usedToday: Long,
@@ -416,9 +419,12 @@ private fun WithdrawFormPage(
     val isBn = strings.isBengali
     val cfg = state.config
     val brand = withdrawBrandStyleFor(option)
+    val minUsdValue = AppConstants.leavesToUsd(ruleMinLeaves, cfg.coinsPerUsd)
+    val minUsdFormatted = AppConstants.formatCoins(ruleMinLeaves, cfg.coinsPerUsd)
+    val minUsdPlain = String.format(Locale.US, "%.3f", minUsdValue)
 
     var accountInput by remember(option.id) { mutableStateOf(savedAccount) }
-    var coinsInput by remember(option.id, ruleMinLeaves) { mutableStateOf(ruleMinLeaves.toString()) }
+    var usdInput by remember(option.id, ruleMinLeaves) { mutableStateOf(minUsdPlain) }
 
     LaunchedEffect(option.id, savedAccount) {
         if (savedAccount.isNotBlank() && accountInput.isBlank()) {
@@ -428,15 +434,18 @@ private fun WithdrawFormPage(
 
     BackHandler { onBack() }
 
-    val coinsLong = coinsInput.toLongOrNull() ?: 0L
+    val enteredUsd = usdInput.toDoubleOrNull() ?: 0.0
+    val safeCoinsPerUsd = cfg.coinsPerUsd.coerceAtLeast(1L)
+    val coinsDouble = enteredUsd * safeCoinsPerUsd.toDouble()
+    val coinsLong = kotlin.math.floor(coinsDouble + 1e-9).toLong()
     val isBdt = option.currency.equals("BDT", ignoreCase = true)
     val estReceive = if (isBdt) {
-        "৳${ProfitCalculator.floor2(ProfitCalculator.coinsToBdt(coinsLong, cfg.coinsPerUsd, state.usdtToBdtRate))}"
+        "৳${ProfitCalculator.floor2(ProfitCalculator.coinsToBdt(coinsDouble, cfg.coinsPerUsd, state.usdtToBdtRate))}"
     } else {
-        "${ProfitCalculator.floor4(ProfitCalculator.coinsToUsd(coinsLong, cfg.coinsPerUsd))} ${option.currency}"
+        "${ProfitCalculator.floor4(enteredUsd)} ${option.currency}"
     }
     val isValidAcc = AppConstants.isValidWithdrawAddress(option.currency, option.network, accountInput)
-    val canSubmit = !state.isBusy && !dailyLimitReached && isValidAcc && coinsLong >= ruleMinLeaves && coinsLong <= balance
+    val canSubmit = !state.isBusy && !dailyLimitReached && isValidAcc && coinsLong >= ruleMinLeaves && coinsDouble <= (balance + 1e-6)
 
     Column(modifier = Modifier.fillMaxSize()) {
         Surface(
@@ -496,9 +505,9 @@ private fun WithdrawFormPage(
                             Text(
                                 text = option.description.ifBlank {
                                     if (isBn) {
-                                        "ব্যালেন্স: ${AppConstants.formatCoins(balance)} পাতা • মিনিমাম: $ruleMinLeaves"
+                                        "ব্যালেন্স: ${AppConstants.formatCoins(balance, cfg.coinsPerUsd)} • মিনিমাম: $minUsdFormatted"
                                     } else {
-                                        "Balance: ${AppConstants.formatCoins(balance)} leaves • Min: $ruleMinLeaves"
+                                        "Balance: ${AppConstants.formatCoins(balance, cfg.coinsPerUsd)} • Min: $minUsdFormatted"
                                     }
                                 },
                                 style = MaterialTheme.typography.bodySmall,
@@ -514,9 +523,9 @@ private fun WithdrawFormPage(
                                 )
                                 StatusChip(
                                     text = if (isFirstWithdraw) {
-                                        if (isBn) "১ম মিনিমাম: $ruleMinLeaves" else "1st Min: $ruleMinLeaves"
+                                        if (isBn) "১ম মিনিমাম: $minUsdFormatted" else "1st Min: $minUsdFormatted"
                                     } else {
-                                        if (isBn) "মিনিমাম: $ruleMinLeaves" else "Min: $ruleMinLeaves"
+                                        if (isBn) "মিনিমাম: $minUsdFormatted" else "Min: $minUsdFormatted"
                                     },
                                     color = CyberCyan,
                                 )
@@ -583,7 +592,7 @@ private fun WithdrawFormPage(
                             LeafTokenIcon(size = 16.dp)
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                text = AppConstants.formatCoins(balance),
+                                text = AppConstants.formatCoins(balance, cfg.coinsPerUsd),
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = ElectricEmerald,
@@ -603,16 +612,42 @@ private fun WithdrawFormPage(
                     )
                     Spacer(Modifier.height(12.dp))
                     SoftTextField(
-                        value = coinsInput,
-                        onValueChange = { coinsInput = it.filter(Char::isDigit).take(9) },
-                        label = "${strings.amountCoinsLabel} (${strings.minWithdrawLabel} $ruleMinLeaves ${strings.coinsLabel})",
-                        placeholder = ruleMinLeaves.toString(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        value = usdInput,
+                        onValueChange = { raw ->
+                            val filtered = buildString {
+                                var seenDot = false
+                                var decimals = 0
+                                for (ch in raw) {
+                                    when {
+                                        ch.isDigit() -> {
+                                            if (!seenDot || decimals < 3) {
+                                                append(ch)
+                                                if (seenDot) decimals++
+                                            }
+                                        }
+                                        ch == '.' && !seenDot -> {
+                                            append(ch)
+                                            seenDot = true
+                                        }
+                                    }
+                                }
+                            }.take(10)
+                            usdInput = filtered
+                        },
+                        label = "${strings.amountCoinsLabel} (${strings.minWithdrawLabel} $minUsdFormatted)",
+                        placeholder = minUsdPlain,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         trailingIcon = {
                             TextButton(
-                                onClick = { coinsInput = balance.coerceAtLeast(0L).toString() },
-                                enabled = balance > 0L,
+                                onClick = {
+                                    usdInput = String.format(
+                                        Locale.US,
+                                        "%.3f",
+                                        AppConstants.leavesToUsd(balance.coerceAtLeast(0.0), cfg.coinsPerUsd),
+                                    )
+                                },
+                                enabled = balance > 0.0,
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                 modifier = Modifier.testTag("withdraw_max_btn"),
                             ) {
@@ -620,7 +655,7 @@ private fun WithdrawFormPage(
                                     text = "MAX",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = if (balance > 0L) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (balance > 0.0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         },

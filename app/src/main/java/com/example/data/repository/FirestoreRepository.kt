@@ -119,8 +119,8 @@ class FirestoreRepository(context: Context) {
             "displayName" to safeName,
             "email" to (user.email ?: "").take(200),
             "referralCode" to code,
-            "coins" to 0L,
-            "totalEarned" to 0L,
+            "coins" to 0.0,
+            "totalEarned" to 0.0,
             "captchaToday" to 0L,
             "quizToday" to 0L,
             "scratchToday" to 0L,
@@ -128,7 +128,7 @@ class FirestoreRepository(context: Context) {
             "todayDate" to ServerTimeProvider.todayUtcIso(),
             "streakDays" to 0L,
             "referralCount" to 0L,
-            "referralIncome" to 0L,
+            "referralIncome" to 0.0,
             "savedAccounts" to emptyMap<String, String>(),
             "banned" to false,
             "riskFlag" to false,
@@ -459,34 +459,34 @@ class FirestoreRepository(context: Context) {
     }
 
     /** Automatically claims pending signup bonuses & commission payouts owed to the signed-in referrer. */
-    suspend fun claimPendingReferralRewards(uid: String): Result<Long> = runCatchingFirestore {
+    suspend fun claimPendingReferralRewards(uid: String): Result<Double> = runCatchingFirestore {
         val pendingSnap = db.collection(AppConstants.REFERRAL_REWARDS_COLLECTION)
             .whereEqualTo("referrerUid", uid)
             .whereEqualTo("claimed", false)
             .limit(20)
             .get()
             .await()
-        if (pendingSnap.isEmpty) return@runCatchingFirestore 0L
+        if (pendingSnap.isEmpty) return@runCatchingFirestore 0.0
 
         val docs = pendingSnap.documents
-        var totalCoins = 0L
+        var totalCoins = 0.0
         var signupCount = 0L
         val validDocs = docs.filter { doc ->
-            val reward = (doc.getLong("rewardCoins") ?: 0L)
-            reward in 1L..5000L
+            val reward = doc.getDouble("rewardCoins") ?: (doc.getLong("rewardCoins")?.toDouble() ?: 0.0)
+            reward > 0.0 && reward <= 5000.0
         }
-        if (validDocs.isEmpty()) return@runCatchingFirestore 0L
+        if (validDocs.isEmpty()) return@runCatchingFirestore 0.0
 
         val batchDocs = mutableListOf<com.google.firebase.firestore.DocumentReference>()
         validDocs.forEach { doc ->
-            val coins = doc.getLong("rewardCoins") ?: 0L
-            if (totalCoins + coins <= 5000L) {
+            val coins = doc.getDouble("rewardCoins") ?: (doc.getLong("rewardCoins")?.toDouble() ?: 0.0)
+            if (totalCoins + coins <= 5000.0) {
                 totalCoins += coins
                 if (doc.getString("type") == "SIGNUP") signupCount += 1L
                 batchDocs.add(doc.reference)
             }
         }
-        if (totalCoins <= 0L || batchDocs.isEmpty()) return@runCatchingFirestore 0L
+        if (totalCoins <= 0.0 || batchDocs.isEmpty()) return@runCatchingFirestore 0.0
 
         val uRef = userRef(uid)
         val currentMonth = ServerTimeProvider.currentMonthIso()
@@ -529,11 +529,12 @@ class FirestoreRepository(context: Context) {
         }.await()
 
         runCatching {
+            val formatted = AppConstants.formatCoins(totalCoins)
             val label = if (signupCount > 0L) "Referral bonus & commission" else "Referral commission"
             sendUserNotification(
                 targetUid = uid,
-                title = "+$totalCoins Leaves from Referrals!",
-                body = "$label of $totalCoins leaves has been credited to your balance.",
+                title = "+$formatted from Referrals!",
+                body = "$label of $formatted has been credited to your balance.",
                 category = NotificationCategory.GENERAL,
                 targetScreen = "ACTIVITIES",
             )
@@ -635,9 +636,9 @@ class FirestoreRepository(context: Context) {
             if (lastCheckInMs != null && ServerTimeProvider.sameUtcDay(lastCheckInMs, ServerTimeProvider.nowUtcMs())) {
                 error("Already claimed today")
             }
-            val nextCoins = user.coins + split.userCoins
-            val nextEarned = user.totalEarned + split.userCoins
-            val nextMonthly = if (user.earnedMonth == currentMonth) user.monthlyEarned + split.userCoins else split.userCoins
+            val nextCoins = user.coins + split.userCoins.toDouble()
+            val nextEarned = user.totalEarned + split.userCoins.toDouble()
+            val nextMonthly = if (user.earnedMonth == currentMonth) user.monthlyEarned + split.userCoins.toDouble() else split.userCoins.toDouble()
             val isConsecutive = lastCheckInMs != null &&
                 (ServerTimeProvider.nowUtcMs() - lastCheckInMs) in 12 * 3600_000L..48 * 3600_000L
             val nextStreak = if (isConsecutive) user.streakDays + 1L else 1L
@@ -735,8 +736,8 @@ class FirestoreRepository(context: Context) {
 
         var referrerUidForComm = ""
         var displayNameForComm = ""
-        var nextNonCheckInEarned = 0L
-        var nextTotalEarned = 0L
+        var nextNonCheckInEarned = 0.0
+        var nextTotalEarned = 0.0
         db.runTransaction { tx ->
             val snap = tx.get(uRef)
             val user = snap.toObject(UserProfile::class.java) ?: error("Profile not found")
@@ -765,9 +766,9 @@ class FirestoreRepository(context: Context) {
             val nextQuiz = if (taskType == TaskType.QUIZ) qToday + 1L else qToday
             val nextScratch = if (taskType == TaskType.SCRATCH) scToday + 1L else scToday
             val nextSpin = if (taskType == TaskType.SPIN) spToday + 1L else spToday
-            val nextMonthly = if (user.earnedMonth == currentMonth) user.monthlyEarned + split.userCoins else split.userCoins
-            nextTotalEarned = user.totalEarned + split.userCoins
-            nextNonCheckInEarned = user.nonCheckInEarned + split.userCoins
+            val nextMonthly = if (user.earnedMonth == currentMonth) user.monthlyEarned + split.userCoins.toDouble() else split.userCoins.toDouble()
+            nextTotalEarned = user.totalEarned + split.userCoins.toDouble()
+            nextNonCheckInEarned = user.nonCheckInEarned + split.userCoins.toDouble()
 
             tx.update(
                 uRef,
@@ -836,10 +837,10 @@ class FirestoreRepository(context: Context) {
         fromUid: String,
         fromName: String,
         referrerUid: String,
-        nonCheckInEarned: Long,
+        nonCheckInEarned: Double,
         config: AppConfig,
     ) {
-        val threshold = config.contestActiveRefMinEarned.coerceAtLeast(1L)
+        val threshold = config.contestActiveRefMinEarned.coerceAtLeast(1L).toDouble()
         if (referrerUid.isBlank() || referrerUid == fromUid || nonCheckInEarned < threshold) return
         try {
             val docRef = db.collection(AppConstants.ACTIVE_REFERRALS_COLLECTION).document(fromUid)
@@ -877,7 +878,7 @@ class FirestoreRepository(context: Context) {
         awaitClose { reg.remove() }
     }
 
-    suspend fun fetchLeaderboardPercentile(monthIso: String, userMonthlyCoins: Long): Int? {
+    suspend fun fetchLeaderboardPercentile(monthIso: String, userMonthlyCoins: Double): Int? {
         return try {
             val col = db.collection(AppConstants.LEADERBOARD_COLLECTION)
                 .document(monthIso)
@@ -941,14 +942,14 @@ class FirestoreRepository(context: Context) {
                 }
             }
             // 3) Publish privacy-safe entry to referralContest if user has any referrals or active count
-            if (activeCount > 0L || user.referralIncome > 0L) {
+            if (activeCount > 0L || user.referralIncome > 0.0) {
                 db.collection(AppConstants.REFERRAL_CONTEST_COLLECTION).document(uid).set(
                     hashMapOf<String, Any>(
                         "userId" to uid,
                         "maskedName" to AppConstants.maskName(user.displayName),
                         "activeReferrals" to activeCount,
-                        "referralIncome" to user.referralIncome.coerceAtLeast(0L),
-                        "totalEarned" to user.totalEarned.coerceAtLeast(0L),
+                        "referralIncome" to user.referralIncome.coerceAtLeast(0.0),
+                        "totalEarned" to user.totalEarned.coerceAtLeast(0.0),
                         "updatedAt" to FieldValue.serverTimestamp(),
                     )
                 ).await()
@@ -962,9 +963,9 @@ class FirestoreRepository(context: Context) {
     /** Backfills totalEarned & monthly score onto the current user's Leafboard row so their Leaf level stays accurate. */
     suspend fun syncMyLeaderboardEntry(user: UserProfile, monthIso: String) {
         val uid = user.id.ifBlank { user.userId }
-        if (uid.isBlank() || user.totalEarned <= 0L) return
-        val monthlyForMonth = if (user.earnedMonth == monthIso) user.monthlyEarned.coerceAtLeast(0L) else 0L
-        if (monthlyForMonth <= 0L && user.totalEarned <= 0L) return
+        if (uid.isBlank() || user.totalEarned <= 0.0) return
+        val monthlyForMonth = if (user.earnedMonth == monthIso) user.monthlyEarned.coerceAtLeast(0.0) else 0.0
+        if (monthlyForMonth <= 0.0 && user.totalEarned <= 0.0) return
         runCatching {
             db.collection(AppConstants.LEADERBOARD_COLLECTION)
                 .document(monthIso)
@@ -975,7 +976,7 @@ class FirestoreRepository(context: Context) {
                         "userId" to uid,
                         "maskedName" to AppConstants.maskName(user.displayName),
                         "monthlyCoins" to monthlyForMonth,
-                        "totalEarned" to user.totalEarned.coerceAtLeast(0L),
+                        "totalEarned" to user.totalEarned.coerceAtLeast(0.0),
                         "month" to monthIso,
                         "updatedAt" to FieldValue.serverTimestamp(),
                     )
@@ -1034,7 +1035,7 @@ class FirestoreRepository(context: Context) {
                 "userId" to uid,
                 "userName" to user.displayName.take(80).ifBlank { "Creator" },
                 "userEmail" to user.email.take(200),
-                "userTotalEarned" to user.totalEarned.coerceAtLeast(0L),
+                "userTotalEarned" to user.totalEarned.coerceAtLeast(0.0),
                 "platform" to platform.name,
                 "profileUrl" to cleanProfile,
                 "videoUrl" to cleanVideo,
@@ -1114,7 +1115,7 @@ class FirestoreRepository(context: Context) {
         require(AppConstants.isValidWithdrawAddress(option.currency, option.network, cleanAccount)) {
             "Invalid account/wallet address for ${option.label} (${option.network})"
         }
-        require(coins >= 10L) { "Minimum withdraw is 10 leaves" }
+        require(coins >= 10L) { "Minimum withdraw is ${AppConstants.formatCoins(10L, config.coinsPerUsd)}" }
 
         if (com.example.data.remote.BackendApiClient.isConfigured()) {
             com.example.data.remote.BackendApiClient.post(
@@ -1148,9 +1149,9 @@ class FirestoreRepository(context: Context) {
             val effectiveMin = (if (user.withdrawCount == 0L) config.firstWithdrawMinCoins else config.subsequentWithdrawMinCoins)
                 .coerceAtLeast(10L)
             if (coins < effectiveMin) {
-                error("Minimum withdraw is $effectiveMin leaves")
+                error("Minimum withdraw is ${AppConstants.formatCoins(effectiveMin, config.coinsPerUsd)}")
             }
-            if (user.coins < coins) error("Insufficient balance")
+            if (user.coins + 1e-9 < coins.toDouble()) error("Insufficient balance")
             val usedToday = user.withdrawsUsedToday(today)
             if (usedToday >= maxPerDay) {
                 error("Daily withdraw limit reached ($usedToday/$maxPerDay). Try again tomorrow.")
@@ -1166,7 +1167,7 @@ class FirestoreRepository(context: Context) {
             tx.update(
                 uRef,
                 mapOf(
-                    "coins" to (user.coins - coins),
+                    "coins" to (user.coins - coins.toDouble()).coerceAtLeast(0.0),
                     "savedAccounts" to nextSaved,
                     "withdrawToday" to nextWithdrawToday,
                     "withdrawTodayDate" to today,
@@ -1196,7 +1197,7 @@ class FirestoreRepository(context: Context) {
         }.await()
 
         createOwnerAlert(
-            title = "New Withdraw: ${option.label} ($coins leaves)",
+            title = "New Withdraw: ${option.label} (${AppConstants.formatCoins(coins, config.coinsPerUsd)})",
             body = "$userNameForAlert requested $fiatAmount ${option.currency} via ${option.network}.",
             category = NotificationCategory.WITHDRAW,
         )
@@ -1500,13 +1501,14 @@ class FirestoreRepository(context: Context) {
             }
         }.await()
 
+        val formattedAmount = AppConstants.formatCoins(request.coins)
         val (notifTitle, notifBody) = when {
             approve -> "Withdraw Approved" to
-                "Your ${request.method} (${request.network}) withdrawal of ${request.coins} leaves was approved! $cleanNote".trim()
+                "Your ${request.method} (${request.network}) withdrawal of $formattedAmount was approved! $cleanNote".trim()
             refundOnReject -> "Withdraw Rejected & Refunded" to
-                "Your ${request.method} withdrawal of ${request.coins} leaves was rejected and refunded to your balance. $cleanNote".trim()
+                "Your ${request.method} withdrawal of $formattedAmount was rejected and refunded to your balance. $cleanNote".trim()
             else -> "Withdraw Rejected" to
-                "Your ${request.method} withdrawal of ${request.coins} leaves was rejected without refund. $cleanNote".trim()
+                "Your ${request.method} withdrawal of $formattedAmount was rejected without refund. $cleanNote".trim()
         }
         sendUserNotification(
             targetUid = request.userId,

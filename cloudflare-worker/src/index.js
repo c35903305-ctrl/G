@@ -459,6 +459,19 @@ async function sendFcm(cfg, accessToken, { token, topic, title, body, category, 
   return { ok: res.ok, status: res.status, result: json };
 }
 
+function round6(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round(n * 1_000_000) / 1_000_000;
+}
+
+function fmtUsdFromLeaves(leaves, coinsPerUsd = 1000) {
+  const rate = Math.max(10, Number(coinsPerUsd || 1000) || 1000);
+  const n = Number(leaves || 0);
+  if (!Number.isFinite(n)) return "$0.000";
+  return `$${(n / rate).toFixed(3)}`;
+}
+
 async function addReferralCommissionWrite(cfg, accessToken, writes, {
   fromUid, fromName, referrerUid, sourceTask, earnedCoins, commissionPercent,
 }) {
@@ -471,25 +484,25 @@ async function addReferralCommissionWrite(cfg, accessToken, writes, {
   const fromDoc = await fsGet(cfg, accessToken, `users/${fromUid}`).catch(() => null);
   if (fromDoc?.data?.banned || fromDoc?.data?.deviceBlocked) return;
 
-  const rewardCoins = Math.min(5000, Math.floor((earnedCoins * safePct) / 100));
-  if (rewardCoins < 1) return;
+  const rewardCoins = round6(Math.min(5000, (Number(earnedCoins) * safePct) / 100));
+  if (rewardCoins <= 0) return;
 
   const refDoc = await fsGet(cfg, accessToken, `users/${referrerUid}`);
   if (!refDoc) return;
   const r = refDoc.data;
   const now = new Date();
   const currentMonth = monthUtcIso(now);
-  const nextTotalEarned = (r.totalEarned || 0) + rewardCoins;
+  const nextTotalEarned = round6((Number(r.totalEarned) || 0) + rewardCoins);
   const nextMonthly = r.earnedMonth === currentMonth
-    ? (r.monthlyEarned || 0) + rewardCoins
+    ? round6((Number(r.monthlyEarned) || 0) + rewardCoins)
     : rewardCoins;
   writes.push(
     fsUpdateWrite(cfg, `users/${referrerUid}`, {
-      coins: (r.coins || 0) + rewardCoins,
+      coins: round6((Number(r.coins) || 0) + rewardCoins),
       totalEarned: nextTotalEarned,
       monthlyEarned: nextMonthly,
       earnedMonth: currentMonth,
-      referralIncome: (r.referralIncome || 0) + rewardCoins,
+      referralIncome: round6((Number(r.referralIncome) || 0) + rewardCoins),
       updatedAt: now,
     }, refDoc.updateTime)
   );
@@ -1619,7 +1632,7 @@ async function approveSubmissionAtomic(cfg, accessToken, subDoc, appCfg, isAuto 
   const commissionUsd = usdRound(sub.commissionUsd || rewardUsd * MP_COMMISSION_RATE);
   const workerNetUsd = usdRound(sub.workerNetUsd || (rewardUsd - commissionUsd));
   const coinsPerUsd = Math.max(10, Math.min(100000, Number(appCfg.coinsPerUsd ?? 1000) || 1000));
-  const workerLeaves = Math.max(1, Math.round(workerNetUsd * coinsPerUsd));
+  const workerLeaves = round6(workerNetUsd * coinsPerUsd);
 
   const [campDoc, advWalletDoc, workerDoc] = await Promise.all([
     fsGet(cfg, accessToken, `marketplaceCampaigns/${sub.campaignId}`),
@@ -1634,11 +1647,11 @@ async function approveSubmissionAtomic(cfg, accessToken, subDoc, appCfg, isAuto 
   const nextPurchased = Number(w.totalPurchasedReferrals || 0) + 1;
   const user = workerDoc.data;
   const currentMonth = monthUtcIso(now);
-  const nextCoins = Number(user.coins || 0) + workerLeaves;
-  const nextTotalEarned = Number(user.totalEarned || 0) + workerLeaves;
-  const nextNonCheckIn = Number(user.nonCheckInEarned || 0) + workerLeaves;
+  const nextCoins = round6(Number(user.coins || 0) + workerLeaves);
+  const nextTotalEarned = round6(Number(user.totalEarned || 0) + workerLeaves);
+  const nextNonCheckIn = round6(Number(user.nonCheckInEarned || 0) + workerLeaves);
   const nextMonthly = user.earnedMonth === currentMonth
-    ? Number(user.monthlyEarned || 0) + workerLeaves
+    ? round6(Number(user.monthlyEarned || 0) + workerLeaves)
     : workerLeaves;
 
   const submittedAtMs = Number(sub.submittedAtMs || nowMs);
@@ -1709,7 +1722,7 @@ async function approveSubmissionAtomic(cfg, accessToken, subDoc, appCfg, isAuto 
     }),
     fsSetWrite(cfg, `users/${sub.workerId}/notifications/n_mp_app_${nowMs}`, {
       title: isAdminFinal ? "Appeal Approved!" : isAuto ? "Task Auto-Approved!" : "Task Approved!",
-      body: `You earned +${workerLeaves} leaves from ${campDoc?.data?.name || "a task"}.`,
+      body: `You earned +${fmtUsdFromLeaves(workerLeaves, coinsPerUsd)} from ${campDoc?.data?.name || "a task"}.`,
       category: "GENERAL",
       read: false,
       targetScreen: "ACTIVITIES",
@@ -1773,7 +1786,7 @@ async function approveSubmissionAtomic(cfg, accessToken, subDoc, appCfg, isAuto 
     await sendFcm(cfg, accessToken, {
       token: user.fcmToken,
       title: isAdminFinal ? "Appeal Approved!" : isAuto ? "Task Auto-Approved!" : "Task Approved!",
-      body: `You earned +${workerLeaves} leaves from Tasks.`,
+      body: `You earned +${fmtUsdFromLeaves(workerLeaves, coinsPerUsd)} from Tasks.`,
       category: "GENERAL",
       notifId: `n_mp_app_${nowMs}`,
       targetScreen: "ACTIVITIES",
@@ -2323,7 +2336,7 @@ async function reconcileSocialSubmissions(cfg, accessToken, env, appCfg = {}) {
           }),
           fsSetWrite(cfg, `users/${userId}/notifications/n_soc_${nowMs}`, {
             title: "Social Task Approved!",
-            body: `You earned +${leaves} leaves from your social task.`,
+            body: `You earned +${fmtUsdFromLeaves(leaves, 1000)} from your social task.`,
             category: "GENERAL",
             read: false,
             targetScreen: "ACTIVITIES",
@@ -2550,13 +2563,18 @@ export default {
         const appCfg = appCfgDoc?.data || {};
         const user = userDoc.data;
         const multiplier = Math.max(1, Number(appCfg.offerwallCoinsMultiplier || 1) || 1);
-        const coinsDelta = Math.max(1, Math.round(rawRewardAbs * multiplier));
+        const coinsPerUsd = Math.max(10, Math.min(100000, Number(appCfg.coinsPerUsd ?? 1000) || 1000));
+        const coinsDelta = round6(rawRewardAbs * multiplier);
+        if (coinsDelta <= 0) {
+          return textResponse("OK", 200);
+        }
+        const usdLabel = fmtUsdFromLeaves(coinsDelta, coinsPerUsd);
         const now = new Date();
         const currentMonth = monthUtcIso(now);
 
         if (isReversal) {
           const prevCoins = Number(user.coins || 0);
-          const nextCoins = Math.max(0, prevCoins - coinsDelta);
+          const nextCoins = round6(Math.max(0, prevCoins - coinsDelta));
           const notifId = `n_owg_rev_${Date.now()}`;
           const evData = {
             userId,
@@ -2567,6 +2585,7 @@ export default {
             rawReward: -rawRewardAbs,
             multiplier,
             coins: coinsDelta,
+            amountUsd: round6(coinsDelta / coinsPerUsd),
             offerName: String(params.get("offerName") || params.get("offer_name") || "").slice(0, 120),
             createdAt: now,
           };
@@ -2589,7 +2608,7 @@ export default {
             }),
             fsSetWrite(cfg, `users/${userId}/notifications/${notifId}`, {
               title: "Offerwall Adjustment",
-              body: `-${coinsDelta} leaves reversed by advertiser.`,
+              body: `-${usdLabel} reversed by advertiser.`,
               category: "GENERAL",
               read: false,
               targetScreen: "ACTIVITIES",
@@ -2600,11 +2619,11 @@ export default {
           return textResponse("OK", 200);
         }
 
-        const nextCoins = Number(user.coins || 0) + coinsDelta;
-        const nextTotalEarned = Number(user.totalEarned || 0) + coinsDelta;
-        const nextNonCheckIn = Number(user.nonCheckInEarned || 0) + coinsDelta;
+        const nextCoins = round6(Number(user.coins || 0) + coinsDelta);
+        const nextTotalEarned = round6(Number(user.totalEarned || 0) + coinsDelta);
+        const nextNonCheckIn = round6(Number(user.nonCheckInEarned || 0) + coinsDelta);
         const nextMonthly = user.earnedMonth === currentMonth
-          ? Number(user.monthlyEarned || 0) + coinsDelta
+          ? round6(Number(user.monthlyEarned || 0) + coinsDelta)
           : coinsDelta;
         const notifId = `n_owg_${Date.now()}`;
         const evData = {
@@ -2616,6 +2635,7 @@ export default {
           rawReward: rawRewardAbs,
           multiplier,
           coins: coinsDelta,
+          amountUsd: round6(coinsDelta / coinsPerUsd),
           offerName: String(params.get("offerName") || params.get("offer_name") || "").slice(0, 120),
           createdAt: now,
         };
@@ -2662,7 +2682,7 @@ export default {
           }),
           fsSetWrite(cfg, `users/${userId}/notifications/${notifId}`, {
             title: "Offerwall Reward Credited!",
-            body: `You earned +${coinsDelta} leaves from Offerwall.`,
+            body: `You earned +${usdLabel} from Offerwall.`,
             category: "GENERAL",
             read: false,
             targetScreen: "ACTIVITIES",
@@ -2686,7 +2706,7 @@ export default {
           await sendFcm(cfg, accessToken, {
             token: user.fcmToken,
             title: "Offerwall Reward Credited!",
-            body: `You earned +${coinsDelta} leaves from Offerwall.`,
+            body: `You earned +${usdLabel} from Offerwall.`,
             category: "GENERAL",
             notifId,
             targetScreen: "ACTIVITIES",
@@ -3395,8 +3415,8 @@ export default {
             const imageUrl = safeHttpUrl(String(item.image ?? item.icon ?? item.logo ?? item.imageUrl ?? ""));
             const clickUrl = safeHttpUrl(String(item.clickUrl ?? item.url ?? item.link ?? ""));
             const rawReward = Number(item.reward ?? item.currency ?? 0) || 0;
-            const rewardLeaves = Math.max(0, Math.round(rawReward * multiplier));
-            const payoutUsd = Number(appCfg.coinsPerUsd || 1000) > 0 ? rewardLeaves / Number(appCfg.coinsPerUsd || 1000) : 0;
+            const rewardLeaves = Math.max(0, round6(rawReward * multiplier));
+            const payoutUsd = Number(appCfg.coinsPerUsd || 1000) > 0 ? round6(rewardLeaves / Number(appCfg.coinsPerUsd || 1000)) : 0;
             const category = String(item.category ?? item.type ?? "Offer").trim().slice(0, 30);
             return { id, title, description, imageUrl, clickUrl, payoutUsd, rewardLeaves, category };
           })
@@ -4151,7 +4171,7 @@ export default {
           }),
           fsSetWrite(cfg, `users/${auth.uid}/notifications/${notifId}`, {
             title: "Social Task Reward Credited!",
-            body: `You earned +${leaves} leaves from Instagram task.`,
+            body: `You earned +${fmtUsdFromLeaves(leaves, appCfg.coinsPerUsd ?? 1000)} from Instagram task.`,
             category: "GENERAL",
             read: false,
             targetScreen: "ACTIVITIES",
@@ -4175,7 +4195,7 @@ export default {
           await sendFcm(cfg, accessToken, {
             token: user.fcmToken,
             title: "Social Task Reward Credited!",
-            body: `You earned +${leaves} leaves from Instagram task.`,
+            body: `You earned +${fmtUsdFromLeaves(leaves, appCfg.coinsPerUsd ?? 1000)} from Instagram task.`,
             category: "GENERAL",
             notifId,
             targetScreen: "ACTIVITIES",
@@ -4188,7 +4208,7 @@ export default {
           state: "PAID",
           retryAfter: 5,
           leaves,
-          message: `Confirmed! +${leaves} leaves credited to your balance.`,
+          message: `Confirmed! +${fmtUsdFromLeaves(leaves, appCfg.coinsPerUsd ?? 1000)} credited to your balance.`,
           account: buildSocialAccountResponse({ ...acct, ...acctPatch }, nowMs),
         });
       }

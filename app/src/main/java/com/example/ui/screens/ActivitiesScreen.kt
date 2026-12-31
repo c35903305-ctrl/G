@@ -146,8 +146,8 @@ fun ActivitiesScreen(state: MainUiState) {
             val dt = adj.createdAt?.toDate()
             val title = when {
                 isChargeback -> if (isBn) "টাস্ক চার্জব্যাক" else "Task Chargeback"
-                isAdd -> if (isBn) "অ্যাডমিন পাতা যোগ করেছেন" else "Admin Added Leaves"
-                else -> if (isBn) "অ্যাডমিন পাতা কেটেছেন" else "Admin Deducted Leaves"
+                isAdd -> if (isBn) "অ্যাডমিন ব্যালেন্স যোগ করেছেন" else "Admin Added Funds"
+                else -> if (isBn) "অ্যাডমিন ব্যালেন্স কেটেছেন" else "Admin Deducted Funds"
             }
             val reasonPart = adj.reason.takeIf { it.isNotBlank() }?.let { "$it • " }.orEmpty()
             val sub = "${reasonPart}${AppConstants.formatCoins(adj.balanceBefore)} → ${AppConstants.formatCoins(adj.balanceAfter)}"

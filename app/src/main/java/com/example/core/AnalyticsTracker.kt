@@ -65,18 +65,18 @@ object AnalyticsTracker {
         runCatching {
             val bundle = Bundle().apply {
                 putString("task_type", taskType.take(40))
-                putLong("leaves_earned", leaves)
+                putDouble("usd_earned", leaves.toDouble() / AppConstants.DEFAULT_COINS_PER_USD.toDouble())
             }
             ga()?.logEvent("task_completed", bundle)
         }
     }
 
-    fun logSocialEvent(action: String, pageType: String, leaves: Long = 0L) {
+    fun logSocialEvent(action: String, pageType: String, leaves: Double = 0.0) {
         runCatching {
             val bundle = Bundle().apply {
                 putString("action", action.take(32))
                 putString("page_type", pageType.take(24))
-                if (leaves > 0L) putLong("leaves_earned", leaves)
+                if (leaves > 0.0) putDouble("usd_earned", leaves / AppConstants.DEFAULT_COINS_PER_USD.toDouble())
             }
             ga()?.logEvent("social_task_event", bundle)
         }
@@ -86,7 +86,7 @@ object AnalyticsTracker {
         runCatching {
             val bundle = Bundle().apply {
                 putString("method", methodName.take(40))
-                putLong("leaves_amount", leaves)
+                putDouble("usd_amount", leaves.toDouble() / AppConstants.DEFAULT_COINS_PER_USD.toDouble())
             }
             ga()?.logEvent("withdraw_requested", bundle)
         }

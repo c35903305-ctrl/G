@@ -26,12 +26,18 @@ object ProfitCalculator {
         )
     }
 
-    fun coinsToUsd(coins: Long, coinsPerUsd: Long): Double {
-        if (coinsPerUsd <= 0L) return 0.0
-        return coins.toDouble() / coinsPerUsd.toDouble()
+    fun coinsToUsd(coins: Long, coinsPerUsd: Long): Double =
+        coinsToUsd(coins.toDouble(), coinsPerUsd)
+
+    fun coinsToUsd(coins: Double, coinsPerUsd: Long): Double {
+        if (coinsPerUsd <= 0L || !coins.isFinite()) return 0.0
+        return coins / coinsPerUsd.toDouble()
     }
 
-    fun coinsToBdt(coins: Long, coinsPerUsd: Long, usdtToBdtRate: Double): Double {
+    fun coinsToBdt(coins: Long, coinsPerUsd: Long, usdtToBdtRate: Double): Double =
+        coinsToBdt(coins.toDouble(), coinsPerUsd, usdtToBdtRate)
+
+    fun coinsToBdt(coins: Double, coinsPerUsd: Long, usdtToBdtRate: Double): Double {
         val safeRate = if (usdtToBdtRate > 1.0) usdtToBdtRate else 120.0
         return coinsToUsd(coins, coinsPerUsd) * safeRate
     }
@@ -40,8 +46,16 @@ object ProfitCalculator {
         return (value * 100.0).roundToLong() / 100.0
     }
 
+    fun round3(value: Double): Double {
+        return (value * 1000.0).roundToLong() / 1000.0
+    }
+
     fun round4(value: Double): Double {
         return (value * 10000.0).roundToLong() / 10000.0
+    }
+
+    fun round6(value: Double): Double {
+        return (value * 1_000_000.0).roundToLong() / 1_000_000.0
     }
 
     fun floor2(value: Double): Double {

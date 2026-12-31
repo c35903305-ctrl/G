@@ -96,12 +96,12 @@ fun ProfileScreen(
     val ownCode = user?.referralCode.orEmpty().trim().uppercase()
     val isSelfRef = ownCode.isNotEmpty() && refInput.trim().uppercase() == ownCode
 
-    val refIncomeCoins = user?.referralIncome ?: 0L
+    val refIncomeCoins = user?.referralIncome ?: 0.0
     val refIncomeBdt = ProfitCalculator.round2(
         ProfitCalculator.coinsToBdt(refIncomeCoins, state.config.coinsPerUsd, state.usdtToBdtRate)
     )
 
-    val levelProgress = LeafLevels.resolve(user?.totalEarned ?: 0L)
+    val levelProgress = LeafLevels.resolve(user?.totalEarned ?: 0.0)
 
     Column(
         modifier = Modifier
@@ -202,7 +202,7 @@ fun ProfileScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 LeafLevels.ALL.forEach { lvl ->
-                    val unlocked = (user?.totalEarned ?: 0L) >= lvl.requiredEarned
+                    val unlocked = (user?.totalEarned ?: 0.0) >= lvl.requiredEarned.toDouble()
                     val isCurrent = levelProgress.current.level == lvl.level
                     Surface(
                         shape = RoundedCornerShape(16.dp),
@@ -235,7 +235,7 @@ fun ProfileScreen(
                                 maxLines = 1,
                             )
                             Text(
-                                text = "${AppConstants.formatCoins(lvl.requiredEarned)} ${strings.coinsLabel}",
+                                text = AppConstants.formatCoins(lvl.requiredEarned, state.config.coinsPerUsd),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -270,7 +270,7 @@ fun ProfileScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Text(
-                            text = AppConstants.formatCoins(user?.referralCount ?: 0L),
+                            text = AppConstants.formatCount(user?.referralCount ?: 0L),
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -289,7 +289,7 @@ fun ProfileScreen(
                             color = if (dark) Color(0xFF9AD9BE) else Color(0xFF176B4D),
                         )
                         Text(
-                            text = "${AppConstants.formatCoins(refIncomeCoins)} ${strings.coinsLabel}",
+                            text = AppConstants.formatCoins(refIncomeCoins, state.config.coinsPerUsd),
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             color = if (dark) Color(0xFFD5F2E5) else Color(0xFF10543C),

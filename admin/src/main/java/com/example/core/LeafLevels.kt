@@ -20,8 +20,8 @@ data class LeafLevelProgress(
     val current: LeafLevel,
     val next: LeafLevel?,
     val progress: Float,
-    val leavesToNext: Long,
-    val totalEarned: Long,
+    val leavesToNext: Double,
+    val totalEarned: Double,
 ) {
     val isMax: Boolean get() = next == null
 }
@@ -40,21 +40,23 @@ object LeafLevels {
         LeafLevel(10, 9_000L, "মুকুট পাতা", "Crown Leaf", Color(0xFFFF8F24), Color(0xFF9C2034), Color(0xFFFFF0A6), Color(0xFFFFB53D), 10),
     )
 
-    fun resolve(totalEarned: Long): LeafLevelProgress {
-        val safeEarned = totalEarned.coerceAtLeast(0L)
-        val currentIdx = ALL.indexOfLast { safeEarned >= it.requiredEarned }.coerceAtLeast(0)
+    fun resolve(totalEarned: Long): LeafLevelProgress = resolve(totalEarned.toDouble())
+
+    fun resolve(totalEarned: Double): LeafLevelProgress {
+        val safeEarned = if (totalEarned.isFinite()) totalEarned.coerceAtLeast(0.0) else 0.0
+        val currentIdx = ALL.indexOfLast { safeEarned >= it.requiredEarned.toDouble() }.coerceAtLeast(0)
         val current = ALL[currentIdx]
         val next = ALL.getOrNull(currentIdx + 1)
         return if (next == null) {
-            LeafLevelProgress(current = current, next = null, progress = 1f, leavesToNext = 0L, totalEarned = safeEarned)
+            LeafLevelProgress(current = current, next = null, progress = 1f, leavesToNext = 0.0, totalEarned = safeEarned)
         } else {
-            val span = (next.requiredEarned - current.requiredEarned).coerceAtLeast(1L)
-            val gained = (safeEarned - current.requiredEarned).coerceIn(0L, span)
+            val span = (next.requiredEarned - current.requiredEarned).toDouble().coerceAtLeast(1.0)
+            val gained = (safeEarned - current.requiredEarned.toDouble()).coerceIn(0.0, span)
             LeafLevelProgress(
                 current = current,
                 next = next,
-                progress = gained.toFloat() / span.toFloat(),
-                leavesToNext = (next.requiredEarned - safeEarned).coerceAtLeast(0L),
+                progress = (gained / span).toFloat(),
+                leavesToNext = (next.requiredEarned.toDouble() - safeEarned).coerceAtLeast(0.0),
                 totalEarned = safeEarned,
             )
         }

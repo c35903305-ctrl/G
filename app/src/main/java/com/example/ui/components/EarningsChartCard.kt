@@ -54,7 +54,7 @@ import kotlin.math.roundToInt
 private data class DailyBucket(
     val dayKey: String,
     val label: String,
-    val leaves: Long,
+    val leaves: Double,
     val tasks: Int,
 )
 
@@ -144,7 +144,7 @@ fun EmbeddedEarningsChart(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = "+$${String.format(Locale.US, "%.2f", displayUsd)}",
+                        text = "+${AppConstants.formatUsd(displayUsd)}",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.ExtraBold,
                         color = Color.White,
@@ -157,19 +157,6 @@ fun EmbeddedEarningsChart(
                         modifier = Modifier.padding(bottom = 2.dp),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    LeafTokenIcon(size = 12.dp)
-                    Text(
-                        text = "${AppConstants.formatCoins(displayLeaves)} ${if (isBengali) "পাতা" else "leaves"}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = glowMint,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
                     )
                 }
             }
@@ -245,8 +232,8 @@ fun EmbeddedEarningsChart(
             }
 
             if (buckets.isEmpty()) return@Canvas
-            val maxVal = buckets.maxOf { it.leaves }.coerceAtLeast(1L).toFloat()
-            val hasData = buckets.any { it.leaves > 0L }
+            val maxVal = buckets.maxOf { it.leaves }.coerceAtLeast(0.0001).toFloat()
+            val hasData = buckets.any { it.leaves > 0.0 }
 
             val points = buckets.mapIndexed { idx, bucket ->
                 val x = if (buckets.size == 1) drawW else (drawW * idx / buckets.lastIndex)
@@ -361,21 +348,21 @@ private fun buildDailyBuckets(
 ): List<DailyBucket> {
     val keyFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
     val labelFmt = SimpleDateFormat("dd MMM", Locale.getDefault())
-    val byDayLeaves = mutableMapOf<String, Long>()
+    val byDayLeaves = mutableMapOf<String, Double>()
     val byDayTasks = mutableMapOf<String, Int>()
 
     taskLogs.forEach { log ->
         val dt = log.createdAt?.toDate() ?: return@forEach
         val key = keyFmt.format(dt)
-        byDayLeaves[key] = (byDayLeaves[key] ?: 0L) + log.userCoins
+        byDayLeaves[key] = (byDayLeaves[key] ?: 0.0) + log.userCoins
         byDayTasks[key] = (byDayTasks[key] ?: 0) + 1
     }
 
     referralRewards.forEach { ref ->
-        if (!ref.claimed || ref.rewardCoins <= 0L) return@forEach
+        if (!ref.claimed || ref.rewardCoins <= 0.0) return@forEach
         val dt = ref.createdAt?.toDate() ?: return@forEach
         val key = keyFmt.format(dt)
-        byDayLeaves[key] = (byDayLeaves[key] ?: 0L) + ref.rewardCoins
+        byDayLeaves[key] = (byDayLeaves[key] ?: 0.0) + ref.rewardCoins
         byDayTasks[key] = (byDayTasks[key] ?: 0) + 1
     }
 
@@ -394,7 +381,7 @@ private fun buildDailyBuckets(
             DailyBucket(
                 dayKey = key,
                 label = labelFmt.format(c.time),
-                leaves = byDayLeaves[key] ?: 0L,
+                leaves = byDayLeaves[key] ?: 0.0,
                 tasks = byDayTasks[key] ?: 0,
             )
         )

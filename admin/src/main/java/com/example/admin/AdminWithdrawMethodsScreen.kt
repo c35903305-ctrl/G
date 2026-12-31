@@ -226,7 +226,7 @@ internal fun AdminWithdrawMethodsScreen(
                     SoftTextField(
                         value = newMinCoins,
                         onValueChange = { newMinCoins = it.filter(Char::isDigit).take(7) },
-                        label = "Min Leaves",
+                        label = "Min Units (1000=$1)",
                         placeholder = "1000",
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(1f),
@@ -415,7 +415,7 @@ private fun WithdrawMethodEditorCard(
                     val parsed = raw.filter(Char::isDigit).take(7).toLongOrNull() ?: 0L
                     onUpdate(option.copy(minCoins = parsed))
                 },
-                label = "Min Leaves",
+                label = "Min Units (1000=$1)",
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 testTag = "admin_wd_min_${option.id}",
                 modifier = Modifier.weight(1f),

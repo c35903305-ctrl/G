@@ -227,13 +227,13 @@ data class MarketplaceWallet(
 data class MarketplaceWorkerStats(
     val completed: Int = 0,
     val pending: Int = 0,
-    val pendingLeaves: Long = 0L,
+    val pendingLeaves: Double = 0.0,
     val approved: Int = 0,
     val rejected: Int = 0,
     val rejectedOpen: Int = 0,
     val recheckCount: Int = 0,
     val appealCount: Int = 0,
-    val earnedLeaves: Long = 0L,
+    val earnedLeaves: Double = 0.0,
 )
 
 data class MarketplaceAdvStats(
@@ -321,8 +321,8 @@ data class MarketplaceCampaign(
         }
     }
 
-    fun netLeaves(coinsPerUsd: Long): Long =
-        max(1L, (workerNetUsd * coinsPerUsd.coerceAtLeast(10L)).roundToLong())
+    fun netLeaves(coinsPerUsd: Long): Double =
+        (workerNetUsd * coinsPerUsd.coerceAtLeast(10L)).coerceAtLeast(0.0)
 
     fun displayCountries(isBn: Boolean): String = when (countryMode.uppercase()) {
         "INCLUDE" -> if (countries.isEmpty()) (if (isBn) "সব দেশ" else "Global") else "${if (isBn) "শুধু" else "Only"}: ${countries.take(3).joinToString(",")}${if (countries.size > 3) "+${countries.size - 3}" else ""}"
@@ -372,7 +372,7 @@ data class MarketplaceSubmission(
     val videoProofUrl: String = "",
     val rewardUsd: Double,
     val workerNetUsd: Double,
-    val workerLeaves: Long,
+    val workerLeaves: Double,
     val rejectReason: String,
     val rejectNote: String,
     val recheckUsed: Boolean,
@@ -409,8 +409,8 @@ data class MarketplaceSubmission(
         else 0L
     }
 
-    fun estimatedLeaves(coinsPerUsd: Long): Long =
-        if (workerLeaves > 0L) workerLeaves else max(1L, (workerNetUsd * coinsPerUsd.coerceAtLeast(10L)).roundToLong())
+    fun estimatedLeaves(coinsPerUsd: Long): Double =
+        if (workerLeaves > 0.0) workerLeaves else (workerNetUsd * coinsPerUsd.coerceAtLeast(10L)).coerceAtLeast(0.0)
 }
 
 data class MarketplaceLedgerItem(
@@ -633,13 +633,13 @@ fun parseMarketplaceOverview(json: JSONObject): MarketplaceOverview {
         workerStats = MarketplaceWorkerStats(
             completed = ws.optInt("completed", 0),
             pending = ws.optInt("pending", 0),
-            pendingLeaves = ws.optLong("pendingLeaves", 0L),
+            pendingLeaves = ws.optDouble("pendingLeaves", 0.0),
             approved = ws.optInt("approved", 0),
             rejected = ws.optInt("rejected", 0),
             rejectedOpen = ws.optInt("rejectedOpen", 0),
             recheckCount = ws.optInt("recheckCount", 0),
             appealCount = ws.optInt("appealCount", 0),
-            earnedLeaves = ws.optLong("earnedLeaves", 0L),
+            earnedLeaves = ws.optDouble("earnedLeaves", 0.0),
         ),
         advStats = MarketplaceAdvStats(
             activeCampaigns = ads.optInt("activeCampaigns", 0),
@@ -725,7 +725,7 @@ fun parseMarketplaceSubmission(s: JSONObject) = MarketplaceSubmission(
     videoProofUrl = s.optString("videoProofUrl"),
     rewardUsd = s.optDouble("rewardUsd", 0.0),
     workerNetUsd = s.optDouble("workerNetUsd", 0.0),
-    workerLeaves = s.optLong("workerLeaves", 0L),
+    workerLeaves = s.optDouble("workerLeaves", 0.0),
     rejectReason = s.optString("rejectReason"),
     rejectNote = s.optString("rejectNote"),
     recheckUsed = s.optBoolean("recheckUsed", false),
@@ -1347,7 +1347,7 @@ fun MpWorkerPolicyCard(isBn: Boolean, commissionPercent: Int = 10) {
                 listOf(
                     "একসাথে কেবল ১টি টাস্ক চালু রাখা যাবে। নতুন টাস্ক নিতে আগে আগেরটি সাবমিট বা বাতিল করুন।",
                     "ক্যাম্পেইন Pause বা Cancel হয়ে গেলে সাবমিটের আগেই সেটি বাতিল করে দিন।",
-                    "ভুয়া, এডিট করা বা ডুপ্লিকেট প্রুফ দিলে কাজ বাতিল ও Leaves কর্তন হতে পারে।",
+                    "ভুয়া, এডিট করা বা ডুপ্লিকেট প্রুফ দিলে কাজ বাতিল ও ব্যালেন্স কর্তন হতে পারে।",
                     "সাবমিট করার ৪৮ ঘন্টার মধ্যে রিভিউ না হলে স্বয়ংক্রিয়ভাবে অনুমোদিত হবে।",
                     "রিজেক্ট হলে ২৪ ঘন্টার মধ্যে রিচেক (অ্যাডভার্টাইজার অনুমতি দিলে) অথবা অ্যাডমিন আপিল করা যাবে।",
                     "অ্যাডমিনের আপিল সিদ্ধান্ত চূড়ান্ত হিসেবে গণ্য হবে।",
@@ -1357,7 +1357,7 @@ fun MpWorkerPolicyCard(isBn: Boolean, commissionPercent: Int = 10) {
                 listOf(
                     "Only 1 started task is allowed at a time. Submit or cancel it before starting another.",
                     "If a campaign is paused or cancelled before you submit, please cancel the started task.",
-                    "Fake, edited, or duplicate proofs may result in rejection or Leaves reversal.",
+                    "Fake, edited, or duplicate proofs may result in rejection or balance reversal.",
                     "Unreviewed submissions auto-approve after 48 hours.",
                     "If rejected, you have 24 hours to request 1x Recheck (if enabled by Advertiser) or Appeal to Admin.",
                     "Admin appeal decisions are final.",

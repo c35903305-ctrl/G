@@ -253,7 +253,7 @@ fun AdminDashboardTab(
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     DashboardKpiCard(
                         title = "Total Users",
-                        value = AppConstants.formatCoins(state.users.size.toLong()),
+                        value = AppConstants.formatCount(state.users.size.toLong()),
                         subtitle = "$bannedUsers banned • $flaggedUsers flagged",
                         icon = Icons.Filled.Group,
                         accent = ElectricEmerald,
@@ -264,7 +264,7 @@ fun AdminDashboardTab(
                     DashboardKpiCard(
                         title = "Pending Payouts",
                         value = "$pendingWd",
-                        subtitle = "${AppConstants.formatCoins(pendingLeaves)} L waiting",
+                        subtitle = "${AppConstants.formatCoins(pendingLeaves)} waiting",
                         icon = Icons.Filled.Payments,
                         accent = AmberGold,
                         modifier = Modifier.weight(1f),
@@ -602,7 +602,7 @@ fun AdminDashboardTab(
             GlassCard(accentBorder = AmberGold.copy(alpha = 0.65f), elevation = 6.dp) {
                 Text("Live System Health", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
-                DashboardSummaryRow("Total User Balances", "${AppConstants.formatCoins(totalUserCoins)} Leaves")
+                DashboardSummaryRow("Total User Balances", AppConstants.formatCoins(totalUserCoins))
                 DashboardSummaryRow("Advertisers", "${wt.advertiserCount} wallets")
                 DashboardSummaryRow("Open Tickets / Reports", "$openTk tickets • ${mp.reportCounts.open} reports")
                 DashboardSummaryRow("Ad Network", adNetworkLabel)

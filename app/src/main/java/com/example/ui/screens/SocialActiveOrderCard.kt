@@ -57,7 +57,7 @@ internal data class SocialActiveOrder(
     val serviceType: String,
     val requestedType: String,
     val rate: Double,
-    val rewardLeaves: Long,
+    val rewardLeaves: Double,
     val status: String,
     val isExam: Boolean,
     val expiresAtMs: Long,
@@ -118,8 +118,8 @@ internal fun SocialActiveOrderCard(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f),
             )
-            if (curOrder.rewardLeaves > 0L) {
-                CoinPill("+${curOrder.rewardLeaves}")
+            if (curOrder.rewardLeaves > 0.0) {
+                CoinPill("+${AppConstants.formatCoins(curOrder.rewardLeaves)}")
             }
         }
         Spacer(Modifier.height(6.dp))
@@ -228,8 +228,8 @@ internal fun SocialActiveOrderCard(
         Spacer(Modifier.height(8.dp))
         Text(
             text = if (isOnCheck) {
-                if (isBn) "PR.Social আপনার কাজ যাচাই করছে। কনফার্ম হলেই পাতা অটো যোগ হবে।"
-                else "PR.Social is verifying your action. Leaves credit automatically once confirmed."
+                if (isBn) "PR.Social আপনার কাজ যাচাই করছে। কনফার্ম হলেই ডলার অটো যোগ হবে।"
+                else "PR.Social is verifying your action. Rewards credit in USD automatically once confirmed."
             } else {
                 if (isBn) "লিংক না খুললে বা ব্রোকেন দেখালে নিচে 'ব্রাউজারে খুলুন' চেষ্টা করুন, তবুও না খুললে 'ভাঙা লিংক' চাপুন।"
                 else "If Instagram fails to open, try Open in Browser below, or tap Broken Link if it is dead."

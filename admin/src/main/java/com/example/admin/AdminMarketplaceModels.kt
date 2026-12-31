@@ -89,7 +89,7 @@ data class AdminDisputeItem(
     val videoProofUrl: String = "",
     val submissionStatus: String,
     val rewardUsd: Double,
-    val workerLeaves: Long,
+    val workerLeaves: Double,
     val createdAt: String,
 )
 
@@ -157,7 +157,7 @@ data class AdminPendingSubmission(
     val recheckUsed: Boolean = false,
     val reviewDeadlineMs: Long = 0L,
     val rewardUsd: Double = 0.0,
-    val workerLeaves: Long = 0L,
+    val workerLeaves: Double = 0.0,
     val submittedAt: String = "",
 )
 
@@ -187,7 +187,7 @@ data class AdminCampaignSubmissionItem(
     val openDisputeType: String = "",
     val openDisputeReason: String = "",
     val rewardUsd: Double = 0.0,
-    val workerLeaves: Long = 0L,
+    val workerLeaves: Double = 0.0,
     val submittedAtMs: Long = 0L,
     val decidedAtMs: Long = 0L,
     val reviewDeadlineMs: Long = 0L,
@@ -297,7 +297,7 @@ fun parseAdminMarketplaceOverview(json: JSONObject): AdminMarketplaceState {
                 videoProofUrl = o.optString("videoProofUrl"),
                 submissionStatus = o.optString("submissionStatus"),
                 rewardUsd = o.optDouble("rewardUsd", 0.0),
-                workerLeaves = o.optLong("workerLeaves", 0L),
+                workerLeaves = o.optDouble("workerLeaves", 0.0),
                 createdAt = o.optString("createdAt"),
             )
         }
@@ -403,7 +403,7 @@ fun parseAdminMarketplaceOverview(json: JSONObject): AdminMarketplaceState {
                 recheckUsed = o.optBoolean("recheckUsed", false),
                 reviewDeadlineMs = o.optLong("reviewDeadlineMs", 0L),
                 rewardUsd = o.optDouble("rewardUsd", 0.0),
-                workerLeaves = o.optLong("workerLeaves", 0L),
+                workerLeaves = o.optDouble("workerLeaves", 0.0),
                 submittedAt = o.optString("submittedAt"),
             )
         }
@@ -513,7 +513,7 @@ fun parseAdminCampaignSubmissions(json: JSONObject): List<AdminCampaignSubmissio
             openDisputeType = o.optString("openDisputeType").uppercase(),
             openDisputeReason = o.optString("openDisputeReason"),
             rewardUsd = o.optDouble("rewardUsd", 0.0),
-            workerLeaves = o.optLong("workerLeaves", 0L),
+            workerLeaves = o.optDouble("workerLeaves", 0.0),
             submittedAtMs = o.optLong("submittedAtMs", 0L),
             decidedAtMs = o.optLong("decidedAtMs", 0L),
             reviewDeadlineMs = o.optLong("reviewDeadlineMs", 0L),

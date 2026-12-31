@@ -66,6 +66,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.AppConstants
 import com.example.data.remote.BackendApiClient
 import com.example.ui.components.SoftTextField
 import com.example.ui.components.isAppDarkTheme
@@ -412,9 +413,9 @@ fun MarketplaceCreateCampaignForm(
                                 if (rewardUsd > 0) {
                                     Text(
                                         text = if (isBn) {
-                                            "ওয়ার্কার পাবে: ~$netWorkerLeaves Leaves"
+                                            "ওয়ার্কার পাবে: ${AppConstants.formatUsd(netWorkerUsd)}"
                                         } else {
-                                            "Worker earns ~$netWorkerLeaves Leaves"
+                                            "Worker earns ${AppConstants.formatUsd(netWorkerUsd)}"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,

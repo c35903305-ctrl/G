@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.core.AnalyticsTracker
+import com.example.core.AppConstants
 import com.example.core.AppPreferences
 import com.example.core.LocalStrings
 import com.example.data.remote.BackendApiClient
@@ -94,7 +95,7 @@ private data class SocialAccountState(
     val igUsername: String,
     val status: String,
     val totalCompleted: Long,
-    val totalLeavesEarned: Long,
+    val totalLeavesEarned: Double,
     val lastError: String,
     val activeOrder: SocialActiveOrder?,
 )
@@ -118,7 +119,7 @@ private fun parseSocialOrder(obj: JSONObject?): SocialActiveOrder? {
         serviceType = obj.optString("serviceType", "LIKE"),
         requestedType = obj.optString("requestedType", ""),
         rate = obj.optDouble("rate", 0.0),
-        rewardLeaves = obj.optLong("rewardLeaves", 0L),
+        rewardLeaves = obj.optDouble("rewardLeaves", 0.0),
         status = obj.optString("status", "ASSIGNED"),
         isExam = obj.optBoolean("isExam", false),
         expiresAtMs = obj.optLong("expiresAtMs", 0L),
@@ -134,7 +135,7 @@ private fun parseSocialAccount(obj: JSONObject?): SocialAccountState? {
         igUsername = ig,
         status = obj.optString("status", "EXAM"),
         totalCompleted = obj.optLong("totalCompleted", 0L),
-        totalLeavesEarned = obj.optLong("totalLeavesEarned", 0L),
+        totalLeavesEarned = obj.optDouble("totalLeavesEarned", 0.0),
         lastError = obj.optString("lastError"),
         activeOrder = parseSocialOrder(obj.optJSONObject("activeOrder")),
     )
@@ -235,8 +236,8 @@ fun SocialScreen(
             if (tasksArr != null) {
                 for (i in 0 until tasksArr.length()) {
                     val o = tasksArr.optJSONObject(i) ?: continue
-                    val leaves = o.optLong("rewardLeaves", 0L)
-                    if (leaves <= 0L) continue // Genuine price only
+                    val leaves = o.optDouble("rewardLeaves", 0.0)
+                    if (leaves <= 0.0) continue // Genuine price only
                     parsedTasks += SocialServiceItem(
                         serviceId = o.optString("serviceId", o.optString("taskId")),
                         name = o.optString("name", "Instagram Task"),
@@ -328,14 +329,15 @@ fun SocialScreen(
                         autoCheckAttempts = 0
                         autoRetryRemainingSec = 0
                         applyGlobalCooldown(maxOf(json.optInt("retryAfter", 5), 5))
-                        val earned = json.optLong("leaves", 0L)
+                        val earned = json.optDouble("leaves", 0.0)
                         if (!json.optBoolean("alreadyCredited", false)) {
                             AnalyticsTracker.logSocialEvent("paid", targetFilterType.lowercase(), earned)
                         }
+                        val earnedStr = AppConstants.formatCoins(earned)
                         feedbackMsg = if (json.optBoolean("alreadyCredited", false)) {
-                            if (isBn) "এই টাস্কের পাতা আগেই যোগ হয়েছে।" else "Leaves for this task were already credited."
+                            if (isBn) "এই টাস্কের রিওয়ার্ড আগেই যোগ হয়েছে।" else "Reward for this task was already credited."
                         } else {
-                            if (isBn) "কনফার্ম হয়েছে! +$earned পাতা আপনার ব্যালেন্সে যোগ হয়েছে।" else "Confirmed! +$earned leaves credited to your balance."
+                            if (isBn) "কনফার্ম হয়েছে! +$earnedStr আপনার ব্যালেন্সে যোগ হয়েছে।" else "Confirmed! +$earnedStr credited to your balance."
                         }
                     }
                     "CONFIRMED_EXAM" -> {
@@ -351,7 +353,7 @@ fun SocialScreen(
                         autoRetryRemainingSec = 0
                         applyGlobalCooldown(maxOf(json.optInt("retryAfter", 5), 5))
                         errorMsg = json.optString("message").ifBlank {
-                            if (isBn) "কাজটি যাচাই করা যায়নি, কোনো পাতা যোগ হয়নি।" else "Action could not be verified — no leaves credited."
+                            if (isBn) "কাজটি যাচাই করা যায়নি, কোনো রিওয়ার্ড যোগ হয়নি।" else "Action could not be verified — no reward credited."
                         }
                     }
                     else -> autoRetryRemainingSec = 0
@@ -391,7 +393,7 @@ fun SocialScreen(
     // Unified feed: show BOTH Likes & Follows together (no toggle, genuine prices only)
     val pageServices = remember(services, highlightedServiceId) {
         val hi = highlightedServiceId
-        val valid = services.filter { it.rewardLeaves > 0L && it.available > 0L }
+        val valid = services.filter { it.rewardLeaves > 0.0 && it.available > 0L }
         if (hi == null) {
             valid.sortedByDescending { it.rewardLeaves }
         } else {
@@ -402,7 +404,7 @@ fun SocialScreen(
         }
     }
     val totalSpots = remember(pageServices) { pageServices.sumOf { it.available } }
-    val topReward = remember(pageServices) { pageServices.maxOfOrNull { it.rewardLeaves } ?: 0L }
+    val topReward = remember(pageServices) { pageServices.maxOfOrNull { it.rewardLeaves } ?: 0.0 }
 
     Column(
         modifier = Modifier
@@ -551,9 +553,9 @@ fun SocialScreen(
                         )
                         Text(
                             text = if (isBn) {
-                                "${pageServices.size}টি টাস্ক • $totalSpots স্পট বাকি • সর্বোচ্চ +$topReward পাতা"
+                                "${pageServices.size}টি টাস্ক • $totalSpots স্পট বাকি • সর্বোচ্চ +${AppConstants.formatCoins(topReward)}"
                             } else {
-                                "${pageServices.size} tasks • $totalSpots spots left • Up to +$topReward leaves"
+                                "${pageServices.size} tasks • $totalSpots spots left • Up to +${AppConstants.formatCoins(topReward)}"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = Color(0xFFEFF5F1),
@@ -729,8 +731,8 @@ fun SocialScreen(
                                 }
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    text = if (isBn) "সম্পন্ন: ${acct.totalCompleted} • মোট আয়: ${acct.totalLeavesEarned} পাতা"
-                                    else "Done: ${acct.totalCompleted} • Earned: ${acct.totalLeavesEarned} leaves",
+                                    text = if (isBn) "সম্পন্ন: ${acct.totalCompleted} • মোট আয়: ${AppConstants.formatCoins(acct.totalLeavesEarned)}"
+                                    else "Done: ${acct.totalCompleted} • Earned: ${AppConstants.formatCoins(acct.totalLeavesEarned)}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -818,7 +820,7 @@ fun SocialScreen(
                             },
                         )
                         val currentOrd = activeOrder
-                        if (currentOrd != null && !currentOrd.isExam && currentOrd.rewardLeaves > 0L) {
+                        if (currentOrd != null && !currentOrd.isExam && currentOrd.rewardLeaves > 0.0) {
                             Spacer(Modifier.height(8.dp))
                             OutlinedButton(
                                 onClick = {
@@ -976,7 +978,7 @@ fun SocialScreen(
                                             }
                                         }
                                         Spacer(Modifier.width(8.dp))
-                                        CoinPill("+${svc.rewardLeaves}")
+                                        CoinPill("+${AppConstants.formatCoins(svc.rewardLeaves)}")
                                     }
                                     Spacer(Modifier.height(10.dp))
                                     Row(
@@ -1092,7 +1094,7 @@ fun SocialScreen(
                                             when {
                                                 !hasSpots -> if (isBn) "এখন কোনো স্পট নেই" else "No Spots Available"
                                                 globalCooldownSec > 0 -> if (isBn) "${globalCooldownSec} সেকেন্ড অপেক্ষা করুন" else "Wait ${globalCooldownSec}s"
-                                                else -> if (isBn) "এই টাস্ক নিন (+${svc.rewardLeaves} পাতা)" else "Take Task (+${svc.rewardLeaves} leaves)"
+                                                else -> if (isBn) "এই টাস্ক নিন (+${AppConstants.formatCoins(svc.rewardLeaves)})" else "Take Task (+${AppConstants.formatCoins(svc.rewardLeaves)})"
                                             },
                                             fontWeight = FontWeight.Bold,
                                         )
@@ -1124,7 +1126,7 @@ fun SocialScreen(
                 } else {
                     socialHistory.take(40).forEach { item ->
                         val status = item.optString("status", "PENDING").uppercase()
-                        val reward = item.optLong("rewardLeaves", 0L)
+                        val reward = item.optDouble("rewardLeaves", 0.0)
                         val kind = item.optString("serviceType", "LIKE").uppercase()
                         val details = item.optString("details", "")
                         val tsMs = item.optLong("createdAtMs", 0L)
@@ -1166,10 +1168,10 @@ fun SocialScreen(
                                 }
                                 Column(horizontalAlignment = Alignment.End) {
                                     StatusChip(text = status, color = badgeColor)
-                                    if (reward > 0L) {
+                                    if (reward > 0.0) {
                                         Spacer(Modifier.height(4.dp))
                                         Text(
-                                            text = "+$reward ${strings.coinsLabel}",
+                                            text = "+${AppConstants.formatCoins(reward)}",
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.Bold,
                                             color = if (status == "APPROVED") ElectricEmerald else MaterialTheme.colorScheme.onSurface,

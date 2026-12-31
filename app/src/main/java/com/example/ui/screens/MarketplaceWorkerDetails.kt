@@ -61,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.core.AppConstants
 import com.example.ui.components.GlassCard
 import com.example.ui.components.SoftTextField
 import com.example.ui.components.isAppDarkTheme
@@ -120,7 +121,7 @@ internal fun WorkerCampaignDetailView(
                     }
                     Surface(shape = CircleShape, color = if (dark) MpDeepEmerald.copy(alpha = 0.35f) else MpMintPillBg) {
                         Text(
-                            text = "+$leaves L",
+                            text = "+${AppConstants.formatCoins(leaves, coinsPerUsd)}",
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
@@ -146,9 +147,9 @@ internal fun WorkerCampaignDetailView(
                 MpMiniProgressBar(progress = campaign.usedRatio)
                 Text(
                     text = if (isBn) {
-                        "আপনি পুরো রিওয়ার্ড পাবেন: +$leaves Leaves (${formatUsd(campaign.workerNetUsd, 3)})"
+                        "আপনি পুরো রিওয়ার্ড পাবেন: +${AppConstants.formatCoins(leaves, coinsPerUsd)}"
                     } else {
-                        "Full reward you earn: +$leaves Leaves (${formatUsd(campaign.workerNetUsd, 3)})"
+                        "Full reward you earn: +${AppConstants.formatCoins(leaves, coinsPerUsd)}"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,
@@ -419,7 +420,7 @@ internal fun WorkerTaskPage(
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                             MpSoftTagChip(marketplaceStatusLabel(displayStatus, isBn), marketplaceStatusColor(displayStatus))
                             Text(
-                                text = "+${submission.estimatedLeaves(coinsPerUsd)} L",
+                                text = "+${AppConstants.formatCoins(submission.estimatedLeaves(coinsPerUsd), coinsPerUsd)}",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,
@@ -515,7 +516,7 @@ internal fun WorkerTaskPage(
                     }
                     submission.status == "CHARGEBACK_APPROVED" -> {
                         Text(
-                            text = if (isBn) "চার্জব্যাক অনুমোদিত হওয়ায় Leaves সমন্বয় করা হয়েছে।" else "Chargeback was approved by Admin and Leaves were adjusted.",
+                            text = if (isBn) "চার্জব্যাক অনুমোদিত হওয়ায় ব্যালেন্স সমন্বয় করা হয়েছে।" else "Chargeback was approved by Admin and balance was adjusted.",
                             style = MaterialTheme.typography.bodySmall,
                             color = RoseError,
                             fontWeight = FontWeight.SemiBold,

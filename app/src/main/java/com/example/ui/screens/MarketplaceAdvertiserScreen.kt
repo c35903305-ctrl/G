@@ -64,6 +64,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.core.AppConstants
 import com.example.core.LocalStrings
 import com.example.data.remote.BackendApiClient
 import com.example.ui.components.SoftTextField
@@ -306,7 +307,7 @@ fun MarketplaceAdvertiserScreen(
                                             "/api/marketplace/submission/review",
                                             JSONObject().put("submissionId", sub.id).put("decision", "APPROVE"),
                                         ).onSuccess {
-                                            banner = if (isBn) "অনুমোদিত! ওয়ার্কারকে Leaves দেওয়া হয়েছে।" else "Approved! Worker credited with Leaves."
+                                            banner = if (isBn) "অনুমোদিত! ওয়ার্কারকে রিওয়ার্ড দেওয়া হয়েছে।" else "Approved! Worker credited in USD."
                                             load()
                                         }.onFailure { errorMsg = it.message ?: "Approve failed" }
                                         busy = false
@@ -371,7 +372,7 @@ fun MarketplaceAdvertiserScreen(
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                             Text(
-                                                text = "${sub.estimatedLeaves(gw.coinsPerUsd)} L • ${formatRelativeIsoTime(sub.createdAt, sub.submittedAtMs)}",
+                                                text = "${AppConstants.formatCoins(sub.estimatedLeaves(gw.coinsPerUsd), gw.coinsPerUsd)} • ${formatRelativeIsoTime(sub.createdAt, sub.submittedAtMs)}",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
@@ -951,7 +952,7 @@ private fun AdvertiserReviewCard(
                 }
                 Surface(shape = CircleShape, color = if (dark) MpDeepEmerald.copy(alpha = 0.36f) else MpMintPillBg) {
                     Text(
-                        text = "${sub.estimatedLeaves(coinsPerUsd)} L",
+                        text = AppConstants.formatCoins(sub.estimatedLeaves(coinsPerUsd), coinsPerUsd),
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,

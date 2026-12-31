@@ -60,6 +60,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.AppConstants
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.GlassCard
 import com.example.ui.components.StatusChip
@@ -384,7 +385,7 @@ private fun PendingReviewsSection(
                     Spacer(Modifier.height(6.dp))
                     Text(sub.campaignName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Text(
-                        text = "Worker: ${sub.workerName} (${sub.workerLeaves} Leaves)",
+                        text = "Worker: ${sub.workerName} (${AppConstants.formatCoins(sub.workerLeaves)})",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -645,7 +646,7 @@ private fun DisputesSection(
                     Spacer(Modifier.height(6.dp))
                     Text(dsp.campaignName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Text(
-                        text = "Worker: ${dsp.workerName} • ${dsp.workerLeaves} Leaves",
+                        text = "Worker: ${dsp.workerName} • ${AppConstants.formatCoins(dsp.workerLeaves)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

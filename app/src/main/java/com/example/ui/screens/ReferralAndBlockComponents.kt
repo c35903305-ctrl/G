@@ -349,8 +349,8 @@ fun ReferralCodeGateDialog(
 private data class InvitedRefRow(
     val uid: String,
     val maskedName: String,
-    val earnedLeaves: Long,
-    val minEarnedLeaves: Long,
+    val earnedLeaves: Double,
+    val minEarnedLeaves: Double,
     val earnedQualified: Boolean,
     val uniqueQualified: Boolean,
     val active: Boolean,
@@ -364,7 +364,7 @@ fun ReferralProgressCard(refreshKey: Any = Unit) {
     var rows by remember { mutableStateOf<List<InvitedRefRow>>(emptyList()) }
     var activeCount by remember { mutableIntStateOf(0) }
     var inactiveCount by remember { mutableIntStateOf(0) }
-    var minEarned by remember { mutableLongStateOf(100L) }
+    var minEarned by remember { mutableStateOf(100.0) }
 
     LaunchedEffect(refreshKey) {
         if (!BackendApiClient.awaitConfigured(4000L)) {
@@ -376,7 +376,7 @@ fun ReferralProgressCard(refreshKey: Any = Unit) {
             .onSuccess { json ->
                 activeCount = json.optInt("activeCount", 0)
                 inactiveCount = json.optInt("inactiveCount", 0)
-                minEarned = json.optLong("minEarnedLeaves", 100L)
+                minEarned = json.optDouble("minEarnedLeaves", 100.0)
                 val arr = json.optJSONArray("referrals")
                 val parsed = mutableListOf<InvitedRefRow>()
                 if (arr != null) {
@@ -385,8 +385,8 @@ fun ReferralProgressCard(refreshKey: Any = Unit) {
                         parsed += InvitedRefRow(
                             uid = o.optString("uid"),
                             maskedName = o.optString("maskedName", "User"),
-                            earnedLeaves = o.optLong("earnedLeaves", 0L),
-                            minEarnedLeaves = o.optLong("minEarnedLeaves", minEarned),
+                            earnedLeaves = o.optDouble("earnedLeaves", 0.0),
+                            minEarnedLeaves = o.optDouble("minEarnedLeaves", minEarned),
                             earnedQualified = o.optBoolean("earnedQualified", false),
                             uniqueQualified = o.optBoolean("uniqueQualified", true),
                             active = o.optBoolean("active", false),
@@ -424,9 +424,9 @@ fun ReferralProgressCard(refreshKey: Any = Unit) {
         Spacer(Modifier.height(6.dp))
         Text(
             text = if (isBn) {
-                "সক্রিয় রেফারেল হতে কমপক্ষে ${AppConstants.formatCoins(minEarned)} পাতা আয় এবং ইউনিক অ্যাকাউন্ট হতে হবে।"
+                "সক্রিয় রেফারেল হতে কমপক্ষে ${AppConstants.formatCoins(minEarned)} আয় এবং ইউনিক অ্যাকাউন্ট হতে হবে।"
             } else {
-                "Active referrals require ${AppConstants.formatCoins(minEarned)}+ earned leaves and a valid unique account."
+                "Active referrals require ${AppConstants.formatCoins(minEarned)}+ earned and a valid unique account."
             },
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -449,7 +449,7 @@ fun ReferralProgressCard(refreshKey: Any = Unit) {
             else -> {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     rows.take(25).forEach { r ->
-                        val frac = (r.earnedLeaves.toFloat() / r.minEarnedLeaves.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+                        val frac = (r.earnedLeaves / r.minEarnedLeaves.coerceAtLeast(1.0)).toFloat().coerceIn(0f, 1f)
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant,
@@ -500,7 +500,7 @@ fun ReferralProgressCard(refreshKey: Any = Unit) {
                                 )
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    text = "${AppConstants.formatCoins(r.earnedLeaves)} / ${AppConstants.formatCoins(r.minEarnedLeaves)} ${strings.coinsLabel}",
+                                    text = "${AppConstants.formatCoins(r.earnedLeaves)} / ${AppConstants.formatCoins(r.minEarnedLeaves)}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
