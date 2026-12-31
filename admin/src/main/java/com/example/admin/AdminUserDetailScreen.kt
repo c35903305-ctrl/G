@@ -563,6 +563,7 @@ private fun AdminUserSecurityCard(userId: String) {
     var loading by remember(userId) { mutableStateOf(true) }
     var errorMsg by remember(userId) { mutableStateOf<String?>(null) }
     var deviceBlocked by remember(userId) { mutableStateOf(false) }
+    var clearedByAdmin by remember(userId) { mutableStateOf(false) }
     var maskedEmail by remember(userId) { mutableStateOf("") }
     var lastCountry by remember(userId) { mutableStateOf("") }
     var boundKeysCount by remember(userId) { mutableIntStateOf(0) }
@@ -582,6 +583,7 @@ private fun AdminUserSecurityCard(userId: String) {
         BackendApiClient.post("/api/admin/user/security", JSONObject().put("userId", userId))
             .onSuccess { json ->
                 deviceBlocked = json.optBoolean("deviceBlocked", false)
+                clearedByAdmin = json.optBoolean("deviceBlockClearedByAdmin", false)
                 maskedEmail = json.optString("deviceBlockedEmailMasked", "")
                 lastCountry = json.optString("lastCountry", "")
                 boundKeysCount = json.optInt("boundKeysCount", 0)
@@ -630,8 +632,8 @@ private fun AdminUserSecurityCard(userId: String) {
     if (showUnlinkConfirm) {
         AlertDialog(
             onDismissRequest = { if (!unlinking) showUnlinkConfirm = false },
-            title = { Text("Unlink Device & Clear Block?") },
-            text = { Text("This will remove all bound hardware IDs for this user and clear any device-block flag so they can bind a device again.") },
+            title = { Text("Clear Device Block?") },
+            text = { Text("This clears the device block immediately so the user can use the app without being re-blocked, and unlinks any hardware keys owned by this account. Other duplicate accounts remain blocked.") },
             confirmButton = {
                 Button(
                     enabled = !unlinking,
@@ -700,7 +702,11 @@ private fun AdminUserSecurityCard(userId: String) {
             DetailInfoRow("Live Country (No VPN)", lastCountry.ifBlank { "Unknown" })
             DetailInfoRow(
                 "Device Block Status",
-                if (deviceBlocked) "BLOCKED ${if (maskedEmail.isNotBlank()) "($maskedEmail)" else ""}".trim() else "Clear",
+                when {
+                    deviceBlocked -> "BLOCKED ${if (maskedEmail.isNotBlank()) "($maskedEmail)" else ""}".trim()
+                    clearedByAdmin -> "Cleared by Admin (Allowed)"
+                    else -> "Clear"
+                },
             )
 
             Spacer(Modifier.height(8.dp))
@@ -712,7 +718,7 @@ private fun AdminUserSecurityCard(userId: String) {
             ) {
                 Icon(Icons.Filled.Block, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Unlink Device & Clear Block")
+                Text("Clear Block & Unlink Device")
             }
 
             if (linkedAccounts.isNotEmpty()) {

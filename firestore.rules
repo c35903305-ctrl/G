@@ -75,6 +75,7 @@ service cloud.firestore {
           'userId', 'displayName', 'email', 'referralCode', 'referredBy', 'referrerUid',
           'referralSkipped', 'referralLocked',
           'deviceBlocked', 'deviceBlockedReason', 'deviceBlockedEmailMasked', 'deviceBlockedName', 'linkedUids',
+          'deviceBlockClearedByAdmin', 'deviceBlockClearedAtMs',
           'lastCountry', 'lastCountryAtMs',
           'coins', 'totalEarned', 'nonCheckInEarned', 'captchaToday', 'quizToday', 'scratchToday', 'spinToday',
           'todayDate', 'streakDays', 'lastCheckInAt', 'referralCount', 'referralIncome', 'activeReferralCount',
@@ -94,6 +95,8 @@ service cloud.firestore {
         && (!('deviceBlockedEmailMasked' in data) || data.deviceBlockedEmailMasked == null || (data.deviceBlockedEmailMasked is string && data.deviceBlockedEmailMasked.size() <= 200))
         && (!('deviceBlockedName' in data) || data.deviceBlockedName == null || (data.deviceBlockedName is string && data.deviceBlockedName.size() <= 120))
         && (!('linkedUids' in data) || data.linkedUids is list)
+        && (!('deviceBlockClearedByAdmin' in data) || data.deviceBlockClearedByAdmin is bool)
+        && (!('deviceBlockClearedAtMs' in data) || data.deviceBlockClearedAtMs == null || data.deviceBlockClearedAtMs is number)
         && (!('lastCountry' in data) || data.lastCountry == null || (data.lastCountry is string && data.lastCountry.size() <= 8))
         && (!('lastCountryAtMs' in data) || data.lastCountryAtMs == null || data.lastCountryAtMs is number)
         && data.coins is number && data.coins >= 0 && data.coins <= 100000000
@@ -242,6 +245,7 @@ service cloud.firestore {
       return isOwner() && changed.hasOnly([
         'displayName', 'coins', 'totalEarned', 'nonCheckInEarned', 'streakDays', 'banned', 'riskFlag',
         'deviceBlocked', 'deviceBlockedReason', 'deviceBlockedEmailMasked', 'deviceBlockedName', 'linkedUids',
+        'deviceBlockClearedByAdmin', 'deviceBlockClearedAtMs',
         'referralSkipped', 'referralLocked',
         'referralCount', 'referralIncome', 'activeReferralCount', 'withdrawCount', 'withdrawToday', 'withdrawTodayDate',
         'monthlyEarned', 'earnedMonth', 'updatedAt',

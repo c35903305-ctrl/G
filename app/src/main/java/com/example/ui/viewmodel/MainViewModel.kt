@@ -252,6 +252,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                     deviceBlockedName = profile.deviceBlockedName,
                                 )
                             }
+                        } else if (_uiState.value.deviceBlocked) {
+                            _uiState.update {
+                                it.copy(
+                                    deviceBlocked = false,
+                                    deviceBlockedEmailMasked = "",
+                                    deviceBlockedName = "",
+                                )
+                            }
                         }
                         if (profile.totalEarned > 0L && profile.totalEarned != prevTotal) {
                             val monthIso = _uiState.value.currentMonthIso

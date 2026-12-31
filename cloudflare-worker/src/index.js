@@ -2501,6 +2501,20 @@ export default {
       const sigPayload = `${userId}:${transactionId}:${currencyAmountRaw}`;
       const expectedSig = (await hmacSha256Hex(sigPayload, secretKey)).toLowerCase();
       if (!timingSafeEqualStr(expectedSig, signature)) {
+        const publicKeyCheck = String(env.OFFERWALL_GG_PUBLIC_KEY || "").trim();
+        console.warn("[offerwallgg-postback] Invalid signature", {
+          method: request.method,
+          paramKeys: Array.from(params.keys()),
+          userId,
+          transactionId,
+          currencyAmountRaw,
+          isTest,
+          sigLen: signature.length,
+          expectedLen: expectedSig.length,
+          secretLen: secretKey.length,
+          secretSameAsPublic: Boolean(publicKeyCheck && secretKey === publicKeyCheck),
+          secretStartsWithQuote: secretKey.startsWith('"') || secretKey.startsWith("'"),
+        });
         return jsonResponse({ ok: false, error: "Invalid signature" }, 403);
       }
 
@@ -8128,16 +8142,19 @@ export default {
           });
         }
 
-        // Check existing bindings for any valid unique ID
+        const clearedByAdmin = u.deviceBlockClearedByAdmin === true;
+        // Check existing bindings for any valid unique ID (skip auto-block only if Admin explicitly cleared this user)
         const matchedConflict = [];
-        for (const item of validIds) {
-          const linkDoc = await fsGet(cfg, accessToken, `deviceLinks/${item.hash}`).catch(() => null);
-          if (linkDoc?.data?.uid && linkDoc.data.uid !== auth.uid) {
-            matchedConflict.push({ item, existing: linkDoc.data });
+        if (!clearedByAdmin) {
+          for (const item of validIds) {
+            const linkDoc = await fsGet(cfg, accessToken, `deviceLinks/${item.hash}`).catch(() => null);
+            if (linkDoc?.data?.uid && linkDoc.data.uid !== auth.uid) {
+              matchedConflict.push({ item, existing: linkDoc.data });
+            }
           }
         }
 
-        if (matchedConflict.length > 0 && !isOwner) {
+        if (matchedConflict.length > 0 && !isOwner && !clearedByAdmin) {
           const first = matchedConflict[0].existing;
           const maskedEmail = String(first.maskedEmail || maskEmail(first.email || ""));
           const linkedName = String(first.displayName || "Existing account");
@@ -8577,6 +8594,7 @@ export default {
         return jsonResponse({
           ok: true,
           deviceBlocked: Boolean(uDoc?.data?.deviceBlocked),
+          deviceBlockClearedByAdmin: Boolean(uDoc?.data?.deviceBlockClearedByAdmin),
           deviceBlockedEmailMasked: String(uDoc?.data?.deviceBlockedEmailMasked || ""),
           lastCountry: String(uDoc?.data?.lastCountry || ""),
           boundKeysCount: linkDocs.length,
@@ -8593,11 +8611,13 @@ export default {
         });
       }
 
-      // Admin: Unlink device binding & clear deviceBlocked
+      // Admin: Clear device block & allow user (unlinks any keys owned by targetUid and exempts from auto re-block)
       if (path === "/api/admin/device/unlink") {
         if (!isOwner) return jsonResponse({ error: "Owner only" }, 403);
         const targetUid = String(body.userId || "").trim();
         if (!targetUid) return jsonResponse({ error: "userId required" }, 400);
+        const nowMs = Date.now();
+        const now = new Date(nowMs);
         const linkDocs = await fsQuery(cfg, accessToken, "deviceLinks", [fieldFilterEq("uid", targetUid)], 20).catch(() => []);
         const writes = linkDocs.map((d) => fsDeleteWrite(cfg, `deviceLinks/${d.id}`));
         writes.push(fsUpdateWrite(cfg, `users/${targetUid}`, {
@@ -8605,10 +8625,20 @@ export default {
           deviceBlockedReason: "",
           deviceBlockedEmailMasked: "",
           deviceBlockedName: "",
-          updatedAt: new Date(),
+          riskFlag: false,
+          deviceBlockClearedByAdmin: true,
+          deviceBlockClearedAtMs: nowMs,
+          updatedAt: now,
+        }));
+        writes.push(recordRiskEventWrite(cfg, {
+          userId: targetUid,
+          eventType: "ADMIN_DEVICE_BLOCK_CLEARED",
+          details: `Admin cleared device block and unlinked ${linkDocs.length} key(s)`,
+          country: "",
+          now,
         }));
         await fsCommit(cfg, accessToken, writes);
-        return jsonResponse({ ok: true, unlinkedKeys: linkDocs.length });
+        return jsonResponse({ ok: true, unlinkedKeys: linkDocs.length, clearedByAdmin: true });
       }
 
       return jsonResponse({ error: "Not found" }, 404);
