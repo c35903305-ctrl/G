@@ -292,7 +292,19 @@ private fun CoinMintRoot(
                     }
 
                     when {
+                        state.deviceBlocked || state.user?.deviceBlocked == true -> com.example.ui.screens.DeviceBlockedOverlay(
+                            linkedName = state.deviceBlockedName.ifBlank { state.user?.deviceBlockedName.orEmpty() },
+                            maskedEmail = state.deviceBlockedEmailMasked.ifBlank { state.user?.deviceBlockedEmailMasked.orEmpty() },
+                            whatsAppNumber = cfg.blockedWhatsAppNumber,
+                            onBackToLogin = {
+                                signOutUser(credentialManager, scope) {
+                                    vm.clearSession()
+                                    activeUid = null
+                                }
+                            },
+                        )
                         state.user?.banned == true -> BannedOverlay(
+                            whatsAppNumber = cfg.blockedWhatsAppNumber,
                             onSignOut = {
                                 signOutUser(credentialManager, scope) {
                                     vm.clearSession()
@@ -896,6 +908,22 @@ private fun UserAppShell(
             },
             onMarkAllRead = vm::markAllNotificationsRead,
             onDismiss = { showNotifs = false },
+        )
+    }
+
+    val u = state.user
+    val showReferralGate = u != null &&
+        !state.isLoadingProfile &&
+        !u.referralLocked &&
+        !u.referralSkipped &&
+        u.referredBy.isBlank()
+    if (showReferralGate) {
+        com.example.ui.screens.ReferralCodeGateDialog(
+            ownCode = u.referralCode,
+            isBusy = state.isBusy,
+            errorMessage = state.referralGateError,
+            onApply = vm::applyReferralCode,
+            onSkip = vm::skipReferralCode,
         )
     }
 

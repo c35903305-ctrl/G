@@ -462,8 +462,15 @@ async function sendFcm(cfg, accessToken, { token, topic, title, body, category, 
 async function addReferralCommissionWrite(cfg, accessToken, writes, {
   fromUid, fromName, referrerUid, sourceTask, earnedCoins, commissionPercent,
 }) {
+  // Zero referral bonus on Social tasks
+  if (String(sourceTask || "").toUpperCase().startsWith("SOCIAL")) return;
   const safePct = Math.min(50, Math.max(0, Math.floor(Number(commissionPercent) || 0)));
   if (!referrerUid || referrerUid === fromUid || safePct <= 0 || earnedCoins <= 0) return;
+
+  // Suppress commission if source user is banned or device-blocked
+  const fromDoc = await fsGet(cfg, accessToken, `users/${fromUid}`).catch(() => null);
+  if (fromDoc?.data?.banned || fromDoc?.data?.deviceBlocked) return;
+
   const rewardCoins = Math.min(5000, Math.floor((earnedCoins * safePct) / 100));
   if (rewardCoins < 1) return;
 
@@ -2156,6 +2163,241 @@ async function creditVerifiedCryptApiDeposit(cfg, accessToken, depDoc, cbMeta = 
   return { ok: true, amountUsd, availableUsd: nextAvail };
 }
 
+// --- Device Uniqueness, Risk Events, Leaf Levels & PR.Social Cron Reconciler ---
+
+function maskEmail(email) {
+  const clean = String(email || "").trim();
+  const at = clean.indexOf("@");
+  if (at <= 0) return "***";
+  const local = clean.slice(0, at);
+  const domain = clean.slice(at + 1);
+  const vis = local.length <= 2 ? local.slice(0, 1) : local.slice(0, 2);
+  const stars = "*".repeat(Math.max(3, Math.min(6, local.length - vis.length)));
+  return `${vis}${stars}@${domain}`;
+}
+
+function isDummyDeviceId(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  if (!s || s.length < 10) return true;
+  if (s === "9774d56d682e549c") return true; // Classic Android emulator dummy ANDROID_ID
+  if (/^0+$/.test(s) || /^f+$/.test(s)) return true;
+  if (s === "unknown" || s === "null" || s === "none") return true;
+  return false;
+}
+
+function leafLevelFromTotalEarned(totalEarned) {
+  const e = Number(totalEarned || 0);
+  if (e >= 50000) return 10;
+  if (e >= 30000) return 9;
+  if (e >= 20000) return 8;
+  if (e >= 12000) return 7;
+  if (e >= 7000) return 6;
+  if (e >= 4000) return 5;
+  if (e >= 2000) return 4;
+  if (e >= 1000) return 3;
+  if (e >= 400) return 2;
+  return 1;
+}
+
+function recordRiskEventWrite(cfg, { userId, eventType, details, country = "", now = new Date() }) {
+  const evId = `rk_${String(userId || "u").slice(0, 8)}_${now.getTime()}_${Math.floor(Math.random() * 999)}`;
+  return fsSetWrite(cfg, `riskEvents/${evId}`, {
+    userId: String(userId || ""),
+    eventType: String(eventType || "INFO").slice(0, 40),
+    details: String(details || "").slice(0, 400),
+    country: String(country || "").slice(0, 8),
+    createdAtMs: now.getTime(),
+    createdAt: now,
+  });
+}
+
+async function reconcileSocialSubmissions(cfg, accessToken, env, appCfg = {}) {
+  const apiToken = String(env.PR_SOCIAL_API_TOKEN || "").trim();
+  if (!apiToken) return { checked: 0, skipped: "no_token" };
+
+  const nowMs = Date.now();
+  const now = new Date(nowMs);
+  const pendingDocs = await fsQuery(cfg, accessToken, "socialSubmissions", [
+    fieldFilterEq("status", "PENDING"),
+  ], 40).catch(() => []);
+
+  let checked = 0;
+  for (const doc of pendingDocs) {
+    const s = doc.data || {};
+    const nextCheckAtMs = Number(s.nextCheckAtMs || 0);
+    if (nextCheckAtMs > nowMs) continue;
+    checked++;
+
+    const attempts = Number(s.checkAttempts || 0) + 1;
+    const orderId = String(s.orderId || "").trim();
+    const igUsername = String(s.igUsername || "").trim();
+    const userId = String(s.userId || "").trim();
+    const taskId = String(s.taskId || orderId).trim();
+
+    if (!orderId || !userId) {
+      await fsCommit(cfg, accessToken, [
+        fsUpdateWrite(cfg, `socialSubmissions/${doc.id}`, {
+          status: "FAILED",
+          checkAttempts: attempts,
+          details: "Missing order or user reference",
+          updatedAt: now,
+        }),
+      ]).catch(() => {});
+      continue;
+    }
+
+    const prCheck = await prSocialRequest(apiToken, "GET", "/check", {
+      query: { order_id: orderId, account_identity: igUsername },
+    }).catch(() => ({ error: "network_error" }));
+
+    const checkPayload = (prCheck?.response && typeof prCheck.response === "object" && !Array.isArray(prCheck.response))
+      ? prCheck.response
+      : prCheck;
+    const errCode = String(prCheck?.error || checkPayload?.error || "").toLowerCase();
+    const statusStr = String(
+      checkPayload?.status || checkPayload?.state || checkPayload?.result ||
+      prCheck?.status || prCheck?.state || prCheck?.result || ""
+    ).toLowerCase();
+
+    const isBroken = statusStr === "broken" || errCode === "order_not_found" || errCode === "post_deleted" || errCode === "link_broken";
+    const isRejected = statusStr === "rejected" || statusStr === "failed" || statusStr === "unpaid" || statusStr === "closed";
+    const isPending = !isBroken && !isRejected && (
+      statusStr === "on_check" || statusStr === "checking" || statusStr === "pending" ||
+      statusStr === "waiting" || errCode === "flood" || errCode === "busy" || errCode === "network_error"
+    );
+    const isApproved = !isBroken && !isRejected && !isPending && !errCode && (
+      statusStr === "approved" || statusStr === "paid" || statusStr === "done" ||
+      statusStr === "completed" || statusStr === "confirmed" || statusStr === "ok"
+    );
+
+    if (isApproved) {
+      const userDoc = await fsGet(cfg, accessToken, `users/${userId}`).catch(() => null);
+      if (userDoc) {
+        const u = userDoc.data || {};
+        const multiplier = Math.max(1, Math.min(100000, Number(appCfg.prSocialCoinsMultiplier ?? 1000) || 1000));
+        const confirmedRate = Number(checkPayload?.reward ?? checkPayload?.paid ?? checkPayload?.rate ?? s.rate ?? 0) || 0;
+        const leaves = Math.max(1, Number(s.rewardLeaves || 0) || Math.round(confirmedRate * multiplier));
+        const currentMonth = monthUtcIso(now);
+        const nextCoins = Number(u.coins || 0) + leaves;
+        const nextTotalEarned = Number(u.totalEarned || 0) + leaves;
+        const nextNonCheckIn = Number(u.nonCheckInEarned || 0) + leaves;
+        const nextMonthly = u.earnedMonth === currentMonth ? Number(u.monthlyEarned || 0) + leaves : leaves;
+        const txDocId = sanitizeDocId(`socsub_${doc.id}`, "soc_");
+
+        // Strictly NO referral bonus on Social tasks
+        const writes = [
+          fsUpdateWrite(cfg, `socialSubmissions/${doc.id}`, {
+            status: "APPROVED",
+            checkAttempts: attempts,
+            rewardLeaves: leaves,
+            details: "Approved & credited",
+            checkedAtMs: nowMs,
+            updatedAt: now,
+          }),
+          fsUpdateWrite(cfg, `users/${userId}`, {
+            coins: nextCoins,
+            totalEarned: nextTotalEarned,
+            nonCheckInEarned: nextNonCheckIn,
+            monthlyEarned: nextMonthly,
+            earnedMonth: currentMonth,
+            updatedAt: now,
+          }, userDoc.updateTime),
+          fsSetWrite(cfg, `users/${userId}/taskLogs/${txDocId}`, {
+            userId,
+            taskType: "SOCIAL",
+            referenceId: txDocId,
+            grossCoins: leaves,
+            ownerMarginPercent: 0,
+            ownerProfitCoins: 0,
+            userCoins: leaves,
+            adVerified: true,
+            createdAt: now,
+          }),
+          fsSetWrite(cfg, `leaderboard/${currentMonth}/entries/${userId}`, {
+            userId,
+            maskedName: maskName(u.displayName),
+            monthlyCoins: nextMonthly,
+            totalEarned: nextTotalEarned,
+            month: currentMonth,
+            updatedAt: now,
+          }),
+          fsSetWrite(cfg, `users/${userId}/notifications/n_soc_${nowMs}`, {
+            title: "Social Task Approved!",
+            body: `You earned +${leaves} leaves from your social task.`,
+            category: "GENERAL",
+            read: false,
+            targetScreen: "ACTIVITIES",
+            targetId: txDocId,
+            createdAt: now,
+          }),
+        ];
+        await fsCommit(cfg, accessToken, writes).catch(() => {});
+      }
+      continue;
+    }
+
+    if (isBroken) {
+      const brokenDocId = sanitizeDocId(taskId, "brk_");
+      await fsCommit(cfg, accessToken, [
+        fsUpdateWrite(cfg, `socialSubmissions/${doc.id}`, {
+          status: "BROKEN",
+          checkAttempts: attempts,
+          details: errCode || "Broken or removed link",
+          checkedAtMs: nowMs,
+          updatedAt: now,
+        }),
+        fsSetWrite(cfg, `socialBrokenTasks/${brokenDocId}`, {
+          taskId,
+          orderId,
+          reason: errCode || "BROKEN_LINK",
+          createdAtMs: nowMs,
+          createdAt: now,
+        }),
+      ]).catch(() => {});
+      continue;
+    }
+
+    if (isRejected) {
+      await fsCommit(cfg, accessToken, [
+        fsUpdateWrite(cfg, `socialSubmissions/${doc.id}`, {
+          status: "REJECTED",
+          checkAttempts: attempts,
+          details: errCode || statusStr || "Rejected by verifier",
+          checkedAtMs: nowMs,
+          updatedAt: now,
+        }),
+      ]).catch(() => {});
+      continue;
+    }
+
+    // Still pending -> re-check after 15 min, max 4 attempts then FAILED
+    const maxAttempts = 4;
+    if (attempts >= maxAttempts) {
+      await fsCommit(cfg, accessToken, [
+        fsUpdateWrite(cfg, `socialSubmissions/${doc.id}`, {
+          status: "FAILED",
+          checkAttempts: attempts,
+          details: "Exceeded 4 verification checks",
+          checkedAtMs: nowMs,
+          updatedAt: now,
+        }),
+      ]).catch(() => {});
+    } else {
+      await fsCommit(cfg, accessToken, [
+        fsUpdateWrite(cfg, `socialSubmissions/${doc.id}`, {
+          status: "PENDING",
+          checkAttempts: attempts,
+          nextCheckAtMs: nowMs + 15 * 60_000,
+          details: errCode ? `Waiting (${errCode}), attempt ${attempts}/${maxAttempts}` : `Pending verification (${attempts}/${maxAttempts})`,
+          checkedAtMs: nowMs,
+          updatedAt: now,
+        }),
+      ]).catch(() => {});
+    }
+  }
+  return { checked };
+}
+
 export default {
   async scheduled(_event, env, ctx) {
     ctx.waitUntil((async () => {
@@ -2163,7 +2405,11 @@ export default {
         const cfg = getEnvConfig(env);
         const accessToken = await getGoogleAccessToken(env);
         const appCfgDoc = await fsGet(cfg, accessToken, "appConfig/public");
-        await reconcileMarketplace(cfg, accessToken, appCfgDoc?.data || {});
+        const appCfg = appCfgDoc?.data || {};
+        await Promise.all([
+          reconcileMarketplace(cfg, accessToken, appCfg).catch(() => {}),
+          reconcileSocialSubmissions(cfg, accessToken, env, appCfg).catch(() => {}),
+        ]);
       } catch {}
     })());
   },
@@ -2216,12 +2462,12 @@ export default {
       return Response.redirect(landingUrl, 302);
     }
 
-    // Public S2S Postback from Offerwall.me (accepts GET & POST, verified by MD5 signature)
-    if ((path === "/api/postback/offerwallme" || path === "/postback") && (request.method === "GET" || request.method === "POST")) {
-      const secretKey = String(env.OFFERWALL_ME_SECRET_KEY || "").trim();
+    // Public S2S Postback from Offerwall.gg (/api/callback/offerwallgg — HMAC-SHA256 verified)
+    if (path === "/api/callback/offerwallgg" && (request.method === "GET" || request.method === "POST")) {
+      const secretKey = String(env.OFFERWALL_GG_POSTBACK_SECRET || "").trim();
       if (!secretKey) {
-        console.error("[offerwall-postback] Missing OFFERWALL_ME_SECRET_KEY");
-        return textResponse("ERROR: Service temporarily unavailable", 500);
+        console.error("[offerwallgg-postback] Missing OFFERWALL_GG_POSTBACK_SECRET");
+        return jsonResponse({ ok: false, error: "Service temporarily unavailable" }, 503);
       }
 
       const params = new Map();
@@ -2241,71 +2487,93 @@ export default {
         }
       }
 
-      const subId = String(params.get("subId") || "").trim();
-      const transId = String(params.get("transId") || "").trim();
-      const rewardRaw = String(params.get("reward") || "").trim();
-      const status = String(params.get("status") || "1").trim();
+      const userId = String(params.get("userId") || params.get("user_id") || "").trim();
+      const transactionId = String(params.get("transactionId") || params.get("transaction_id") || "").trim();
+      const currencyAmountRaw = String(params.get("currencyAmount") || params.get("currency_amount") || "").trim();
+      const status = String(params.get("status") || "credited").trim().toLowerCase();
+      const isTest = String(params.get("test") || "0").trim() === "1";
       const signature = String(params.get("signature") || "").trim().toLowerCase();
 
-      if (!subId || !transId || !rewardRaw || !signature) {
-        return textResponse("ERROR: Missing parameters", 400);
+      if (!userId || !transactionId || !currencyAmountRaw || !signature) {
+        return jsonResponse({ ok: false, error: "Missing parameters" }, 400);
       }
 
-      const expectedSig = md5Hex(`${subId}${transId}${rewardRaw}${secretKey}`).toLowerCase();
+      const sigPayload = `${userId}:${transactionId}:${currencyAmountRaw}`;
+      const expectedSig = (await hmacSha256Hex(sigPayload, secretKey)).toLowerCase();
       if (!timingSafeEqualStr(expectedSig, signature)) {
-        return textResponse("ERROR: Signature doesn't match", 403);
+        return jsonResponse({ ok: false, error: "Invalid signature" }, 403);
       }
 
-      const rawRewardAbs = Math.abs(parseFloat(rewardRaw) || 0);
-      if (rawRewardAbs <= 0 || !Number.isFinite(rawRewardAbs)) {
-        return textResponse("ERROR: Invalid reward", 400);
+      const parsedAmount = Number(currencyAmountRaw);
+      if (!Number.isFinite(parsedAmount) || parsedAmount === 0) {
+        return jsonResponse({ ok: false, error: "Invalid currencyAmount" }, 400);
       }
+
+      // Safe test mode — validate signature only, skip live balance write
+      if (isTest) {
+        return textResponse("OK", 200);
+      }
+
+      const rawRewardAbs = Math.abs(parsedAmount);
+      const isReversal = status === "reversed" || status === "reversal" || parsedAmount < 0;
 
       try {
         const accessToken = await getGoogleAccessToken(env);
-        const txDocId = sanitizeDocId(transId, "ow_");
-        const existingTx = await fsGet(cfg, accessToken, `offerwallLogs/${txDocId}`);
+        const txDocId = sanitizeDocId(transactionId, "owg_");
+        const existingTx = await fsGet(cfg, accessToken, `offerwallEvents/${txDocId}`);
         if (existingTx) {
           // Idempotent success — never double credit/debit on retries
-          return textResponse("ok", 200);
+          return textResponse("OK", 200);
         }
 
         const [appCfgDoc, userDoc] = await Promise.all([
           fsGet(cfg, accessToken, "appConfig/public"),
-          fsGet(cfg, accessToken, `users/${subId}`),
+          fsGet(cfg, accessToken, `users/${userId}`),
         ]);
         if (!userDoc) {
-          return textResponse("ERROR: User not found", 404);
+          return jsonResponse({ ok: false, error: "User not found" }, 404);
         }
         const appCfg = appCfgDoc?.data || {};
         const user = userDoc.data;
-        const multiplier = 1;
+        const multiplier = Math.max(1, Number(appCfg.offerwallCoinsMultiplier || 1) || 1);
         const coinsDelta = Math.max(1, Math.round(rawRewardAbs * multiplier));
         const now = new Date();
         const currentMonth = monthUtcIso(now);
-        const isReversal = status === "2";
 
         if (isReversal) {
           const prevCoins = Number(user.coins || 0);
           const nextCoins = Math.max(0, prevCoins - coinsDelta);
-          const notifId = `n_ow_rev_${Date.now()}`;
+          const notifId = `n_owg_rev_${Date.now()}`;
+          const evData = {
+            userId,
+            transactionId: transactionId.slice(0, 128),
+            provider: "OFFERWALL_GG",
+            type: "REVERSAL",
+            status: "reversed",
+            rawReward: -rawRewardAbs,
+            multiplier,
+            coins: coinsDelta,
+            offerName: String(params.get("offerName") || params.get("offer_name") || "").slice(0, 120),
+            createdAt: now,
+          };
           await fsCommit(cfg, accessToken, [
-            fsUpdateWrite(cfg, `users/${subId}`, {
+            fsUpdateWrite(cfg, `users/${userId}`, {
               coins: nextCoins,
               updatedAt: now,
             }, userDoc.updateTime),
+            fsSetWrite(cfg, `offerwallEvents/${txDocId}`, evData),
             fsSetWrite(cfg, `offerwallLogs/${txDocId}`, {
-              userId: subId,
-              transId: transId.slice(0, 128),
-              provider: "OFFERWALL_ME",
+              userId,
+              transId: transactionId.slice(0, 128),
+              provider: "OFFERWALL_GG",
               type: "REVERSAL",
-              status,
+              status: "reversed",
               rawReward: rawRewardAbs,
               multiplier,
               coins: coinsDelta,
               createdAt: now,
             }),
-            fsSetWrite(cfg, `users/${subId}/notifications/${notifId}`, {
+            fsSetWrite(cfg, `users/${userId}/notifications/${notifId}`, {
               title: "Offerwall Adjustment",
               body: `-${coinsDelta} leaves reversed by advertiser.`,
               category: "GENERAL",
@@ -2315,7 +2583,7 @@ export default {
               createdAt: now,
             }),
           ]);
-          return textResponse("ok", 200);
+          return textResponse("OK", 200);
         }
 
         const nextCoins = Number(user.coins || 0) + coinsDelta;
@@ -2324,10 +2592,22 @@ export default {
         const nextMonthly = user.earnedMonth === currentMonth
           ? Number(user.monthlyEarned || 0) + coinsDelta
           : coinsDelta;
-        const notifId = `n_ow_${Date.now()}`;
+        const notifId = `n_owg_${Date.now()}`;
+        const evData = {
+          userId,
+          transactionId: transactionId.slice(0, 128),
+          provider: "OFFERWALL_GG",
+          type: "CREDIT",
+          status: "credited",
+          rawReward: rawRewardAbs,
+          multiplier,
+          coins: coinsDelta,
+          offerName: String(params.get("offerName") || params.get("offer_name") || "").slice(0, 120),
+          createdAt: now,
+        };
 
         const writes = [
-          fsUpdateWrite(cfg, `users/${subId}`, {
+          fsUpdateWrite(cfg, `users/${userId}`, {
             coins: nextCoins,
             totalEarned: nextTotalEarned,
             nonCheckInEarned: nextNonCheckIn,
@@ -2335,19 +2615,20 @@ export default {
             earnedMonth: currentMonth,
             updatedAt: now,
           }, userDoc.updateTime),
+          fsSetWrite(cfg, `offerwallEvents/${txDocId}`, evData),
           fsSetWrite(cfg, `offerwallLogs/${txDocId}`, {
-            userId: subId,
-            transId: transId.slice(0, 128),
-            provider: "OFFERWALL_ME",
+            userId,
+            transId: transactionId.slice(0, 128),
+            provider: "OFFERWALL_GG",
             type: "CREDIT",
-            status,
+            status: "credited",
             rawReward: rawRewardAbs,
             multiplier,
             coins: coinsDelta,
             createdAt: now,
           }),
-          fsSetWrite(cfg, `users/${subId}/taskLogs/${txDocId}`, {
-            userId: subId,
+          fsSetWrite(cfg, `users/${userId}/taskLogs/${txDocId}`, {
+            userId,
             taskType: "OFFERWALL",
             referenceId: txDocId,
             grossCoins: coinsDelta,
@@ -2357,15 +2638,15 @@ export default {
             adVerified: true,
             createdAt: now,
           }),
-          fsSetWrite(cfg, `leaderboard/${currentMonth}/entries/${subId}`, {
-            userId: subId,
+          fsSetWrite(cfg, `leaderboard/${currentMonth}/entries/${userId}`, {
+            userId,
             maskedName: maskName(user.displayName),
             monthlyCoins: nextMonthly,
             totalEarned: nextTotalEarned,
             month: currentMonth,
             updatedAt: now,
           }),
-          fsSetWrite(cfg, `users/${subId}/notifications/${notifId}`, {
+          fsSetWrite(cfg, `users/${userId}/notifications/${notifId}`, {
             title: "Offerwall Reward Credited!",
             body: `You earned +${coinsDelta} leaves from Offerwall.`,
             category: "GENERAL",
@@ -2377,7 +2658,7 @@ export default {
         ];
 
         await addReferralCommissionWrite(cfg, accessToken, writes, {
-          fromUid: subId,
+          fromUid: userId,
           fromName: user.displayName,
           referrerUid: user.referrerUid,
           sourceTask: "OFFERWALL",
@@ -2398,9 +2679,10 @@ export default {
             targetId: txDocId,
           }).catch(() => {});
         }
-        return textResponse("ok", 200);
+        return textResponse("OK", 200);
       } catch (err) {
-        return textResponse(`ERROR: ${err?.message || "Server error"}`, 500);
+        console.error("[offerwallgg-postback]", err?.message || err);
+        return jsonResponse({ ok: false, error: "Internal error" }, 500);
       }
     }
 
@@ -3027,12 +3309,11 @@ export default {
         return jsonResponse({ ok: true, id: reqId, fiatAmount });
       }
 
-      // 8) Generate Signed Offerwall.me WebView URL (No separate user login needed)
+      // 8) Generate Offerwall.gg Hosted Wall URL (No separate user login needed)
       if (path === "/api/offerwall/signed-url") {
-        const apiKey = String(env.OFFERWALL_ME_API_KEY || "").trim();
-        const secretKey = String(env.OFFERWALL_ME_SECRET_KEY || "").trim();
-        if (!apiKey || !secretKey) {
-          console.error("[offerwall-signed-url] Missing Offerwall.me keys");
+        const publicKey = String(env.OFFERWALL_GG_PUBLIC_KEY || "").trim();
+        if (!publicKey) {
+          console.error("[offerwallgg-wall-url] Missing OFFERWALL_GG_PUBLIC_KEY");
           return jsonResponse({ error: "Offerwall is temporarily unavailable. Please try again later." }, 503);
         }
 
@@ -3044,28 +3325,24 @@ export default {
         if (appCfg.offerwallEnabled === false) {
           return jsonResponse({ error: "Offerwall is currently disabled." }, 403);
         }
-        if (userDoc?.data?.banned) {
+        if (userDoc?.data?.banned || userDoc?.data?.deviceBlocked) {
           return jsonResponse({ error: "Account is suspended." }, 403);
         }
 
-        const expires = String(Math.floor(Date.now() / 1000) + 3600); // 1 hour validity
-        const message = `offerwall-user-v1\n${apiKey}\n${auth.uid}\n${expires}`;
-        const signature = await hmacSha256Hex(message, secretKey);
-        const signedUrl = `https://offerwall.me/offerwall/${encodeURIComponent(apiKey)}/${encodeURIComponent(auth.uid)}?identityExpires=${encodeURIComponent(expires)}&identitySignature=${encodeURIComponent(signature)}`;
-
+        const wallUrl = `https://offerwall.gg/wall/${encodeURIComponent(publicKey)}?userId=${encodeURIComponent(auth.uid)}`;
         return jsonResponse({
           ok: true,
-          url: signedUrl,
-          expiresAt: Number(expires),
+          url: wallUrl,
+          provider: "OFFERWALL_GG",
+          expiresAt: Math.floor(Date.now() / 1000) + 3600,
         });
       }
 
-      // 8b) Fetch live Offerwall.me offers sorted highest payout first (no mocks)
+      // 8b) Fetch live Offerwall.gg offers sorted highest payout first (no mocks)
       if (path === "/api/offerwall/offers") {
-        const apiKey = String(env.OFFERWALL_ME_API_KEY || "").trim();
-        const secretKey = String(env.OFFERWALL_ME_SECRET_KEY || "").trim();
-        const apiToken = String(env.OFFERWALL_ME_TOKEN || env.OFFERWALL_ME_API_TOKEN || "").trim();
-        if (!apiKey || !secretKey) {
+        const publicKey = String(env.OFFERWALL_GG_PUBLIC_KEY || "").trim();
+        const apiKey = String(env.OFFERWALL_GG_API_KEY || "").trim();
+        if (!publicKey || !apiKey) {
           return jsonResponse({ ok: true, offers: [], unavailableReason: "not_configured" });
         }
         const [appCfgDoc, userDoc] = await Promise.all([
@@ -3073,52 +3350,46 @@ export default {
           fsGet(cfg, accessToken, `users/${auth.uid}`),
         ]);
         const appCfg = appCfgDoc?.data || {};
-        if (appCfg.offerwallEnabled === false || userDoc?.data?.banned) {
+        if (appCfg.offerwallEnabled === false || userDoc?.data?.banned || userDoc?.data?.deviceBlocked) {
           return jsonResponse({ ok: true, offers: [], unavailableReason: "disabled" });
-        }
-        if (!apiToken) {
-          return jsonResponse({ ok: true, offers: [], unavailableReason: "token_missing" });
         }
         const userIp = String(request.headers.get("CF-Connecting-IP") || request.headers.get("x-forwarded-for") || "1.1.1.1").split(",")[0].trim();
         const country = String(request.headers.get("CF-IPCountry") || "BD").trim().toUpperCase().slice(0, 2) || "BD";
-        const expires = String(Math.floor(Date.now() / 1000) + 3600);
-        const message = `offerwall-user-v1\n${apiKey}\n${auth.uid}\n${expires}`;
-        const signature = await hmacSha256Hex(message, secretKey);
-        const multiplier = 1;
-        const coinsPerUsd = Math.max(100, Number(appCfg.coinsPerUsd || 1000));
+        const multiplier = Math.max(1, Number(appCfg.offerwallCoinsMultiplier || 1) || 1);
 
-        const feedUrl = `https://offerwall.me/offerapi.php?api=${encodeURIComponent(apiKey)}&id=${encodeURIComponent(auth.uid)}&ip=${encodeURIComponent(userIp)}&token=${encodeURIComponent(apiToken)}&country=${encodeURIComponent(country)}&identityExpires=${encodeURIComponent(expires)}&identitySignature=${encodeURIComponent(signature)}`;
+        const feedUrl = `https://offerwall.gg/api/v1/offers?appId=${encodeURIComponent(publicKey)}&userId=${encodeURIComponent(auth.uid)}&country=${encodeURIComponent(country)}&ip=${encodeURIComponent(userIp)}&limit=50`;
         const upstream = await fetch(feedUrl, {
           method: "GET",
-          headers: { Accept: "application/json" },
+          headers: {
+            Accept: "application/json",
+            "X-Api-Key": apiKey,
+          },
         }).catch(() => null);
         if (!upstream || !upstream.ok) {
           return jsonResponse({ ok: true, offers: [], unavailableReason: upstream ? `http_${upstream.status}` : "network" });
         }
         const payload = await upstream.json().catch(() => null);
-        const rawList = Array.isArray(payload)
-          ? payload
+        const rawList = Array.isArray(payload?.data?.offers)
+          ? payload.data.offers
           : (Array.isArray(payload?.offers) ? payload.offers : (Array.isArray(payload?.data) ? payload.data : []));
         const offers = rawList
           .map((item, idx) => {
             if (!item || typeof item !== "object") return null;
-            const id = String(item.id ?? item.offer_id ?? item.campaign_id ?? idx);
-            const title = String(item.name ?? item.title ?? item.anchor ?? "Offer").trim().slice(0, 100);
-            const description = String(item.description ?? item.requirements ?? "").trim().slice(0, 160);
-            const imageUrl = safeHttpUrl(String(item.image ?? item.icon ?? item.logo ?? item.creatives?.icon ?? ""));
-            const clickUrl = safeHttpUrl(String(item.url ?? item.link ?? item.click_url ?? item.tracking_url ?? ""));
-            const payoutUsd = Number(item.payout ?? item.payout_usd ?? item.reward_usd ?? 0) || 0;
-            const rawCoins = Number(item.currency ?? item.coins ?? item.reward ?? 0) || 0;
-            const rewardLeaves = rawCoins > 0
-              ? Math.max(1, Math.round(rawCoins * multiplier))
-              : Math.max(0, Math.round(payoutUsd * coinsPerUsd * multiplier));
+            const id = String(item.id ?? item.offerId ?? idx);
+            const title = String(item.name ?? item.title ?? "Offer").trim().slice(0, 100);
+            const description = String(item.requirements ?? item.description ?? "").trim().slice(0, 160);
+            const imageUrl = safeHttpUrl(String(item.image ?? item.icon ?? item.logo ?? item.imageUrl ?? ""));
+            const clickUrl = safeHttpUrl(String(item.clickUrl ?? item.url ?? item.link ?? ""));
+            const rawReward = Number(item.reward ?? item.currency ?? 0) || 0;
+            const rewardLeaves = Math.max(0, Math.round(rawReward * multiplier));
+            const payoutUsd = Number(appCfg.coinsPerUsd || 1000) > 0 ? rewardLeaves / Number(appCfg.coinsPerUsd || 1000) : 0;
             const category = String(item.category ?? item.type ?? "Offer").trim().slice(0, 30);
             return { id, title, description, imageUrl, clickUrl, payoutUsd, rewardLeaves, category };
           })
-          .filter((o) => o && o.title && (o.rewardLeaves > 0 || o.payoutUsd > 0))
-          .sort((a, b) => (b.payoutUsd - a.payoutUsd) || (b.rewardLeaves - a.rewardLeaves))
+          .filter((o) => o && o.title && o.rewardLeaves > 0)
+          .sort((a, b) => b.rewardLeaves - a.rewardLeaves)
           .slice(0, 12);
-        return jsonResponse({ ok: true, offers });
+        return jsonResponse({ ok: true, offers, provider: "OFFERWALL_GG" });
       }
 
       // 9) PR.Social (Instagram-only) Status
@@ -7820,6 +8091,524 @@ export default {
           .filter((u) => !q || u.displayName.toLowerCase().includes(q) || u.email.toLowerCase().includes(q) || u.userId.toLowerCase().includes(q))
           .slice(0, 20);
         return jsonResponse({ ok: true, users });
+      }
+
+      // ================================================================
+      // Device Uniqueness Hard Block (ONLY ANDROID_ID / Widevine DRM ID)
+      // NEVER blocks by device model/name or IP/Wi-Fi!
+      // ================================================================
+      if (path === "/api/device/bind") {
+        const rawAndroidId = String(body.androidId || "").trim().toLowerCase();
+        const rawDrmId = String(body.drmId || "").trim().toLowerCase();
+        const salt = String(env.DEVICE_HASH_SALT || cfg.projectId || "leaf-rewards-dev-salt").trim();
+        const validIds = [];
+        if (!isDummyDeviceId(rawAndroidId)) {
+          validIds.push({ keyType: "ANDROID_ID", hash: await sha256Hex(`${salt}|aid|${rawAndroidId}`) });
+        }
+        if (!isDummyDeviceId(rawDrmId)) {
+          validIds.push({ keyType: "DRM_ID", hash: await sha256Hex(`${salt}|drm|${rawDrmId}`) });
+        }
+
+        const userDoc = await fsGet(cfg, accessToken, `users/${auth.uid}`);
+        if (!userDoc) return jsonResponse({ error: "Profile not found" }, 404);
+        const u = userDoc.data || {};
+        const nowMs = Date.now();
+        const now = new Date(nowMs);
+        const liveCountry = String(request.headers.get("CF-IPCountry") || "").trim().toUpperCase().slice(0, 2);
+        const isVpn = Boolean(body.isVpn);
+
+        // If user already hard-blocked by device check, return existing block info immediately
+        if (u.deviceBlocked === true) {
+          return jsonResponse({
+            ok: true,
+            blocked: true,
+            reason: u.deviceBlockedReason || "DEVICE_ALREADY_REGISTERED",
+            maskedEmail: u.deviceBlockedEmailMasked || "***",
+            linkedName: u.deviceBlockedName || "Another account",
+          });
+        }
+
+        // Check existing bindings for any valid unique ID
+        const matchedConflict = [];
+        for (const item of validIds) {
+          const linkDoc = await fsGet(cfg, accessToken, `deviceLinks/${item.hash}`).catch(() => null);
+          if (linkDoc?.data?.uid && linkDoc.data.uid !== auth.uid) {
+            matchedConflict.push({ item, existing: linkDoc.data });
+          }
+        }
+
+        if (matchedConflict.length > 0 && !isOwner) {
+          const first = matchedConflict[0].existing;
+          const maskedEmail = String(first.maskedEmail || maskEmail(first.email || ""));
+          const linkedName = String(first.displayName || "Existing account");
+          const otherUid = String(first.uid);
+          const myLinked = Array.isArray(u.linkedUids) ? [...new Set([...u.linkedUids, otherUid])] : [otherUid];
+
+          const writes = [
+            fsUpdateWrite(cfg, `users/${auth.uid}`, {
+              deviceBlocked: true,
+              deviceBlockedReason: "DEVICE_ALREADY_REGISTERED",
+              deviceBlockedEmailMasked: maskedEmail,
+              deviceBlockedName: linkedName,
+              linkedUids: myLinked,
+              riskFlag: true,
+              updatedAt: now,
+            }),
+            recordRiskEventWrite(cfg, {
+              userId: auth.uid,
+              eventType: "DEVICE_DUPLICATE_BLOCK",
+              details: `Blocked duplicate device (${matchedConflict.map((m) => m.item.keyType).join("+")}) linked to ${otherUid}`,
+              country: liveCountry,
+              now,
+            }),
+          ];
+
+          const otherDoc = await fsGet(cfg, accessToken, `users/${otherUid}`).catch(() => null);
+          if (otherDoc) {
+            const otherLinked = Array.isArray(otherDoc.data?.linkedUids)
+              ? [...new Set([...otherDoc.data.linkedUids, auth.uid])]
+              : [auth.uid];
+            writes.push(
+              fsUpdateWrite(cfg, `users/${otherUid}`, {
+                linkedUids: otherLinked,
+                updatedAt: now,
+              })
+            );
+          }
+          await fsCommit(cfg, accessToken, writes);
+          return jsonResponse({
+            ok: true,
+            blocked: true,
+            reason: "DEVICE_ALREADY_REGISTERED",
+            maskedEmail,
+            linkedName,
+          });
+        }
+
+        // Bind valid unique device IDs to this account + update dynamic country (non-VPN only)
+        const writes = [];
+        for (const item of validIds) {
+          const linkDoc = await fsGet(cfg, accessToken, `deviceLinks/${item.hash}`).catch(() => null);
+          if (!linkDoc) {
+            writes.push(fsSetWrite(cfg, `deviceLinks/${item.hash}`, {
+              uid: auth.uid,
+              email: String(u.email || auth.email || ""),
+              maskedEmail: maskEmail(u.email || auth.email || ""),
+              displayName: String(u.displayName || "Player"),
+              keyType: item.keyType,
+              createdAtMs: nowMs,
+              createdAt: now,
+            }));
+          }
+        }
+
+        const userPatch = {};
+        if (liveCountry && liveCountry !== "XX" && liveCountry !== "T1") {
+          if (isVpn) {
+            writes.push(recordRiskEventWrite(cfg, {
+              userId: auth.uid,
+              eventType: "VPN_DETECTED",
+              details: `VPN active during session (edge country: ${liveCountry})`,
+              country: liveCountry,
+              now,
+            }));
+          } else {
+            const prevCountry = String(u.lastCountry || "").toUpperCase();
+            const prevMs = Number(u.lastCountryAtMs || 0);
+            if (prevCountry && prevCountry !== liveCountry && prevMs > 0 && (nowMs - prevMs) < 3 * 3600_000) {
+              writes.push(recordRiskEventWrite(cfg, {
+                userId: auth.uid,
+                eventType: "FAST_COUNTRY_HOP",
+                details: `Country changed ${prevCountry} -> ${liveCountry} within ${Math.round((nowMs - prevMs) / 60000)}m`,
+                country: liveCountry,
+                now,
+              }));
+            }
+            if (prevCountry !== liveCountry || (nowMs - prevMs) > 6 * 3600_000) {
+              userPatch.lastCountry = liveCountry;
+              userPatch.lastCountryAtMs = nowMs;
+              userPatch.updatedAt = now;
+            }
+          }
+        }
+        if (Object.keys(userPatch).length > 0) {
+          writes.push(fsUpdateWrite(cfg, `users/${auth.uid}`, userPatch));
+        }
+        if (writes.length > 0) {
+          await fsCommit(cfg, accessToken, writes).catch(() => {});
+        }
+        return jsonResponse({ ok: true, blocked: false, country: liveCountry || u.lastCountry || "" });
+      }
+
+      // Silent Risk Event Recorder (invisible to user)
+      if (path === "/api/risk/event") {
+        const eventType = String(body.eventType || "INFO").trim().toUpperCase().slice(0, 40);
+        const details = String(body.details || "").trim().slice(0, 400);
+        const liveCountry = String(request.headers.get("CF-IPCountry") || "").trim().toUpperCase().slice(0, 2);
+        await fsCommit(cfg, accessToken, [
+          recordRiskEventWrite(cfg, { userId: auth.uid, eventType, details, country: liveCountry }),
+        ]).catch(() => {});
+        return jsonResponse({ ok: true });
+      }
+
+      // ================================================================
+      // One-Time Referral Code Gate (ZERO instant signup bonus!)
+      // ================================================================
+      if (path === "/api/referral/apply") {
+        const code = String(body.code || "").trim().toUpperCase();
+        if (code.length < 4 || code.length > 24) {
+          return jsonResponse({ error: "Please enter a valid referral code." }, 400);
+        }
+        const userDoc = await fsGet(cfg, accessToken, `users/${auth.uid}`);
+        if (!userDoc) return jsonResponse({ error: "Profile not found" }, 404);
+        const u = userDoc.data || {};
+        if (u.banned || u.deviceBlocked) return jsonResponse({ error: "Account is suspended." }, 403);
+        if (u.referralLocked || u.referralSkipped || (u.referredBy && String(u.referredBy).trim().length > 0)) {
+          return jsonResponse({ error: "Referral code can only be set once." }, 409);
+        }
+        if (String(u.referralCode || "").toUpperCase() === code) {
+          return jsonResponse({ error: "You cannot use your own referral code." }, 400);
+        }
+        const codeDoc = await fsGet(cfg, accessToken, `referralCodes/${code}`);
+        const referrerUid = String(codeDoc?.data?.ownerUid || "").trim();
+        if (!referrerUid || referrerUid === auth.uid) {
+          return jsonResponse({ error: "Referral code not found." }, 404);
+        }
+        const refUserDoc = await fsGet(cfg, accessToken, `users/${referrerUid}`);
+        if (!refUserDoc) return jsonResponse({ error: "Referrer account not found." }, 404);
+        const now = new Date();
+        await fsCommit(cfg, accessToken, [
+          fsUpdateWrite(cfg, `users/${auth.uid}`, {
+            referredBy: code,
+            referrerUid,
+            referralLocked: true,
+            referralSkipped: false,
+            updatedAt: now,
+          }),
+          fsUpdateWrite(cfg, `users/${referrerUid}`, {
+            referralCount: Number(refUserDoc.data?.referralCount || 0) + 1,
+            updatedAt: now,
+          }),
+        ]);
+        return jsonResponse({ ok: true, referredBy: code });
+      }
+
+      if (path === "/api/referral/skip") {
+        const userDoc = await fsGet(cfg, accessToken, `users/${auth.uid}`);
+        if (!userDoc) return jsonResponse({ error: "Profile not found" }, 404);
+        const u = userDoc.data || {};
+        if (u.referredBy && String(u.referredBy).trim().length > 0) {
+          return jsonResponse({ ok: true, alreadyApplied: true });
+        }
+        await fsCommit(cfg, accessToken, [
+          fsUpdateWrite(cfg, `users/${auth.uid}`, {
+            referralSkipped: true,
+            referralLocked: true,
+            updatedAt: new Date(),
+          }),
+        ]);
+        return jsonResponse({ ok: true, skipped: true });
+      }
+
+      // Referrals List & Active/Inactive Progress (2 Conditions: Not Blocked + Min Leaves)
+      if (path === "/api/referral/my-stats") {
+        const [appCfgDoc, invitedDocs] = await Promise.all([
+          fsGet(cfg, accessToken, "appConfig/public"),
+          fsQuery(cfg, accessToken, "users", [fieldFilterEq("referrerUid", auth.uid)], 200),
+        ]);
+        const appCfg = appCfgDoc?.data || {};
+        const minEarned = Math.max(1, Number(appCfg.contestActiveRefMinEarned ?? 100) || 100);
+        const referrals = invitedDocs.map((d) => {
+          const r = d.data || {};
+          const earned = Number(r.nonCheckInEarned || r.totalEarned || 0);
+          const uniqueOk = !r.deviceBlocked && !r.banned;
+          const earnedOk = earned >= minEarned;
+          const active = uniqueOk && earnedOk;
+          return {
+            uid: d.id,
+            maskedName: maskName(r.displayName || "User"),
+            earnedLeaves: earned,
+            minEarnedLeaves: minEarned,
+            earnedQualified: earnedOk,
+            uniqueQualified: uniqueOk,
+            active,
+            joinedAtMs: r.createdAt ? new Date(r.createdAt).getTime() : 0,
+          };
+        }).sort((a, b) => (b.active - a.active) || (b.earnedLeaves - a.earnedLeaves));
+        const activeCount = referrals.filter((r) => r.active).length;
+        return jsonResponse({
+          ok: true,
+          totalCount: referrals.length,
+          activeCount,
+          inactiveCount: referrals.length - activeCount,
+          minEarnedLeaves: minEarned,
+          referrals,
+        });
+      }
+
+      // Separated Eligible-Only Contest Leaderboards (excludes ineligible/blocked/banned users!)
+      if (path === "/api/contests/leaderboards") {
+        const appCfgDoc = await fsGet(cfg, accessToken, "appConfig/public");
+        const appCfg = appCfgDoc?.data || {};
+        const lbMinLevel = Math.max(1, Math.min(10, Number(appCfg.contestLeaderboardMinLevel ?? 10) || 10));
+        const refMinActive = Math.max(1, Number(appCfg.contestReferralMinActive ?? 10) || 10);
+        const refMinIncome = Math.max(0, Number(appCfg.contestReferralMinIncome ?? 1000) || 1000);
+        const activeRefMinEarned = Math.max(1, Number(appCfg.contestActiveRefMinEarned ?? 100) || 100);
+        const currentMonth = monthUtcIso(new Date());
+
+        const allUsers = await fsQuery(cfg, accessToken, "users", [], 300).catch(() => []);
+        const validUsers = allUsers.filter((d) => !d.data?.banned && !d.data?.deviceBlocked);
+
+        const activeRefMap = new Map();
+        for (const d of validUsers) {
+          const ru = String(d.data?.referrerUid || "");
+          const earned = Number(d.data?.nonCheckInEarned || d.data?.totalEarned || 0);
+          if (ru && earned >= activeRefMinEarned) {
+            activeRefMap.set(ru, (activeRefMap.get(ru) || 0) + 1);
+          }
+        }
+
+        const lbContest = validUsers
+          .map((d) => {
+            const u = d.data || {};
+            const total = Number(u.totalEarned || 0);
+            const lvl = leafLevelFromTotalEarned(total);
+            const monthly = u.earnedMonth === currentMonth ? Number(u.monthlyEarned || 0) : 0;
+            return { userId: d.id, maskedName: maskName(u.displayName), level: lvl, monthlyCoins: monthly, totalEarned: total };
+          })
+          .filter((e) => e.level >= lbMinLevel)
+          .sort((a, b) => (b.monthlyCoins - a.monthlyCoins) || (b.totalEarned - a.totalEarned))
+          .slice(0, 50);
+
+        const refContest = validUsers
+          .map((d) => {
+            const u = d.data || {};
+            const activeRefs = Math.max(Number(u.activeReferralCount || 0), activeRefMap.get(d.id) || 0);
+            const refIncome = Number(u.referralIncome || 0);
+            return { userId: d.id, maskedName: maskName(u.displayName), activeReferrals: activeRefs, referralIncome: refIncome, totalEarned: Number(u.totalEarned || 0) };
+          })
+          .filter((e) => e.activeReferrals >= refMinActive && e.referralIncome >= refMinIncome)
+          .sort((a, b) => (b.activeReferrals - a.activeReferrals) || (b.referralIncome - a.referralIncome))
+          .slice(0, 50);
+
+        return jsonResponse({
+          ok: true,
+          leafboardContest: lbContest,
+          referralContest: refContest,
+          myActiveReferrals: activeRefMap.get(auth.uid) || 0,
+        });
+      }
+
+      // ================================================================
+      // Unified PR.Social Feed, Submit & History (Zero referral bonus!)
+      // ================================================================
+      if (path === "/api/social/feed") {
+        const apiToken = String(env.PR_SOCIAL_API_TOKEN || "").trim();
+        const [appCfgDoc, mySubs, brokenDocs] = await Promise.all([
+          fsGet(cfg, accessToken, "appConfig/public"),
+          fsQuery(cfg, accessToken, "socialSubmissions", [fieldFilterEq("userId", auth.uid)], 100).catch(() => []),
+          fsQuery(cfg, accessToken, "socialBrokenTasks", [], 200).catch(() => []),
+        ]);
+        const appCfg = appCfgDoc?.data || {};
+        const multiplier = Math.max(1, Math.min(100000, Number(appCfg.prSocialCoinsMultiplier ?? 1000) || 1000));
+        const submittedTaskIds = new Set(mySubs.map((d) => String(d.data?.taskId || d.data?.orderId || "")).filter(Boolean));
+        const brokenTaskIds = new Set(brokenDocs.map((d) => String(d.data?.taskId || "")).filter(Boolean));
+
+        const history = mySubs
+          .map((d) => {
+            const s = d.data || {};
+            return {
+              id: d.id,
+              taskId: String(s.taskId || ""),
+              orderId: String(s.orderId || ""),
+              serviceType: String(s.serviceType || "LIKE"),
+              status: String(s.status || "PENDING"),
+              rewardLeaves: Number(s.rewardLeaves || 0),
+              checkAttempts: Number(s.checkAttempts || 0),
+              details: String(s.details || ""),
+              url: String(s.url || ""),
+              createdAtMs: Number(s.createdAtMs || (s.createdAt ? new Date(s.createdAt).getTime() : 0)),
+              nextCheckAtMs: Number(s.nextCheckAtMs || 0),
+            };
+          })
+          .sort((a, b) => b.createdAtMs - a.createdAtMs);
+
+        let tasks = [];
+        if (apiToken && appCfg.socialEnabled !== false) {
+          const prRes = await prSocialRequest(apiToken, "GET", "/services").catch(() => null);
+          const rawList = Array.isArray(prRes)
+            ? prRes
+            : (Array.isArray(prRes?.response) ? prRes.response : (Array.isArray(prRes?.services) ? prRes.services : (Array.isArray(prRes?.data) ? prRes.data : [])));
+          for (const svc of rawList) {
+            const kind = classifyInstagramService(svc);
+            if (!kind) continue;
+            const sid = String(svc.service_id ?? svc.id ?? "").trim();
+            if (!sid) continue;
+            if (brokenTaskIds.has(sid) || submittedTaskIds.has(sid)) continue;
+            const rate = Number(svc.reward ?? svc.rate ?? svc.price ?? svc.pay_rate ?? 0) || 0;
+            const rewardLeaves = Math.round(rate * multiplier);
+            if (rewardLeaves <= 0) continue; // Genuine price only
+            const available = extractServiceAvailableCount(svc);
+            if (available <= 0) continue;
+            tasks.push({
+              taskId: sid,
+              serviceId: sid,
+              name: String(svc.name || svc.title || `Instagram ${kind === "LIKE" ? "Like" : "Follow"}`),
+              serviceType: kind,
+              rate,
+              rewardLeaves,
+              available,
+            });
+          }
+          tasks.sort((a, b) => b.rewardLeaves - a.rewardLeaves);
+        }
+
+        return jsonResponse({
+          ok: true,
+          enabled: appCfg.socialEnabled !== false,
+          configured: Boolean(apiToken),
+          tasks,
+          history,
+        });
+      }
+
+      if (path === "/api/social/submit") {
+        const orderId = String(body.orderId || "").trim();
+        const taskId = String(body.taskId || orderId).trim();
+        const igUsername = String(body.igUsername || "").trim();
+        const serviceType = String(body.serviceType || "LIKE").toUpperCase();
+        const taskUrl = safeHttpUrl(String(body.url || ""));
+        const rate = Number(body.rate || 0) || 0;
+        const rewardLeaves = Math.max(0, Math.round(Number(body.rewardLeaves || 0) || 0));
+        if (!orderId || rewardLeaves <= 0) {
+          return jsonResponse({ error: "Invalid task submission." }, 400);
+        }
+        const subId = sanitizeDocId(`${auth.uid.slice(0, 8)}_${orderId}`, "ssub_");
+        const existing = await fsGet(cfg, accessToken, `socialSubmissions/${subId}`).catch(() => null);
+        if (existing) {
+          return jsonResponse({ ok: true, id: subId, status: existing.data?.status || "PENDING", duplicate: true });
+        }
+        const nowMs = Date.now();
+        const now = new Date(nowMs);
+        await fsCommit(cfg, accessToken, [
+          fsSetWrite(cfg, `socialSubmissions/${subId}`, {
+            userId: auth.uid,
+            taskId,
+            orderId,
+            igUsername,
+            serviceType,
+            url: taskUrl,
+            rate,
+            rewardLeaves,
+            status: "PENDING",
+            checkAttempts: 0,
+            nextCheckAtMs: nowMs + 15 * 60_000,
+            details: "Scheduled for automatic verification in 15 min",
+            createdAtMs: nowMs,
+            createdAt: now,
+            updatedAt: now,
+          }),
+          fsUpdateWrite(cfg, `socialAccounts/${auth.uid}`, {
+            ...emptyActiveOrderFields(),
+            updatedAt: now,
+          }),
+        ]);
+        return jsonResponse({ ok: true, id: subId, status: "PENDING", nextCheckAtMs: nowMs + 15 * 60_000 });
+      }
+
+      if (path === "/api/social/mark-broken") {
+        const orderId = String(body.orderId || "").trim();
+        const taskId = String(body.taskId || orderId).trim();
+        if (!taskId) return jsonResponse({ error: "taskId required" }, 400);
+        const nowMs = Date.now();
+        const now = new Date(nowMs);
+        const brokenDocId = sanitizeDocId(taskId, "brk_");
+        const subId = sanitizeDocId(`${auth.uid.slice(0, 8)}_${orderId || taskId}`, "ssub_");
+        await fsCommit(cfg, accessToken, [
+          fsSetWrite(cfg, `socialBrokenTasks/${brokenDocId}`, {
+            taskId,
+            orderId,
+            reason: "USER_REPORTED_BROKEN",
+            reportedBy: auth.uid,
+            createdAtMs: nowMs,
+            createdAt: now,
+          }),
+          fsSetWrite(cfg, `socialSubmissions/${subId}`, {
+            userId: auth.uid,
+            taskId,
+            orderId,
+            serviceType: String(body.serviceType || "LIKE").toUpperCase(),
+            rewardLeaves: 0,
+            status: "BROKEN",
+            checkAttempts: 0,
+            details: "Link unavailable / broken",
+            createdAtMs: nowMs,
+            createdAt: now,
+            updatedAt: now,
+          }),
+        ]);
+        return jsonResponse({ ok: true, status: "BROKEN" });
+      }
+
+      // Admin: Inspect user linked device accounts & silent risk events
+      if (path === "/api/admin/user/security") {
+        if (!isOwner) return jsonResponse({ error: "Owner only" }, 403);
+        const targetUid = String(body.userId || "").trim();
+        if (!targetUid) return jsonResponse({ error: "userId required" }, 400);
+        const [uDoc, riskDocs, linkDocs] = await Promise.all([
+          fsGet(cfg, accessToken, `users/${targetUid}`),
+          fsQuery(cfg, accessToken, "riskEvents", [fieldFilterEq("userId", targetUid)], 50).catch(() => []),
+          fsQuery(cfg, accessToken, "deviceLinks", [fieldFilterEq("uid", targetUid)], 20).catch(() => []),
+        ]);
+        const linkedUids = Array.isArray(uDoc?.data?.linkedUids) ? uDoc.data.linkedUids : [];
+        const linkedAccounts = [];
+        for (const luid of linkedUids.slice(0, 15)) {
+          const ld = await fsGet(cfg, accessToken, `users/${luid}`).catch(() => null);
+          if (ld) {
+            linkedAccounts.push({
+              userId: luid,
+              displayName: String(ld.data?.displayName || "User"),
+              email: String(ld.data?.email || ""),
+              deviceBlocked: Boolean(ld.data?.deviceBlocked),
+              banned: Boolean(ld.data?.banned),
+            });
+          }
+        }
+        return jsonResponse({
+          ok: true,
+          deviceBlocked: Boolean(uDoc?.data?.deviceBlocked),
+          deviceBlockedEmailMasked: String(uDoc?.data?.deviceBlockedEmailMasked || ""),
+          lastCountry: String(uDoc?.data?.lastCountry || ""),
+          boundKeysCount: linkDocs.length,
+          linkedAccounts,
+          riskEvents: riskDocs
+            .map((d) => ({
+              id: d.id,
+              eventType: String(d.data?.eventType || ""),
+              details: String(d.data?.details || ""),
+              country: String(d.data?.country || ""),
+              createdAtMs: Number(d.data?.createdAtMs || 0),
+            }))
+            .sort((a, b) => b.createdAtMs - a.createdAtMs),
+        });
+      }
+
+      // Admin: Unlink device binding & clear deviceBlocked
+      if (path === "/api/admin/device/unlink") {
+        if (!isOwner) return jsonResponse({ error: "Owner only" }, 403);
+        const targetUid = String(body.userId || "").trim();
+        if (!targetUid) return jsonResponse({ error: "userId required" }, 400);
+        const linkDocs = await fsQuery(cfg, accessToken, "deviceLinks", [fieldFilterEq("uid", targetUid)], 20).catch(() => []);
+        const writes = linkDocs.map((d) => fsDeleteWrite(cfg, `deviceLinks/${d.id}`));
+        writes.push(fsUpdateWrite(cfg, `users/${targetUid}`, {
+          deviceBlocked: false,
+          deviceBlockedReason: "",
+          deviceBlockedEmailMasked: "",
+          deviceBlockedName: "",
+          updatedAt: new Date(),
+        }));
+        await fsCommit(cfg, accessToken, writes);
+        return jsonResponse({ ok: true, unlinkedKeys: linkDocs.length });
       }
 
       return jsonResponse({ error: "Not found" }, 404);

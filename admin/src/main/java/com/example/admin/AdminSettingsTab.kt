@@ -110,7 +110,7 @@ private enum class SettingsSection(
     DEPOSIT_METHODS("Deposit Methods", "Crypto & bKash/Nagad logos, numbers & mins", Icons.Filled.AccountBalance, "deposit_methods"),
     WATCH_ADS("Watch & Earn Video", "Daily limit, cooldown, reset & reward %", Icons.Filled.PlayCircle, "watch_ads"),
     AD_NETWORK("Ad Network", "Active rewarded ad SDK & unit IDs", Icons.Filled.Tv, "ad_network"),
-    OFFERWALL("Offerwall.me", "Enable offerwall (1:1 exact points)", Icons.Filled.MonetizationOn, "offerwall"),
+    OFFERWALL("Offerwall.gg", "Enable offerwall (1:1 exact points)", Icons.Filled.MonetizationOn, "offerwall"),
     SOCIAL("PR.Social (Instagram)", "Likes, follows & reward multiplier", Icons.Filled.Share, "social"),
     SECURITY("Security Enforcement", "VPN, adblock, root & mod rules", Icons.Filled.Security, "security"),
 }
@@ -256,6 +256,7 @@ fun AdminSettingsTab(
     var enforceAdBlock by remember(config.securityEnforceAdBlock) { mutableStateOf(config.securityEnforceAdBlock) }
     var enforceRoot by remember(config.securityEnforceRoot) { mutableStateOf(config.securityEnforceRoot) }
     var enforceMod by remember(config.securityEnforceMod) { mutableStateOf(config.securityEnforceMod) }
+    var blockedWhatsAppNumber by remember(config.blockedWhatsAppNumber) { mutableStateOf(config.blockedWhatsAppNumber) }
     var offerwallEnabled by remember(config.offerwallEnabled) { mutableStateOf(config.offerwallEnabled) }
     var socialEnabled by remember(config.socialEnabled) { mutableStateOf(config.socialEnabled) }
     var prSocialMultiplier by remember(config.prSocialCoinsMultiplier) { mutableStateOf(config.prSocialCoinsMultiplier.toString()) }
@@ -335,6 +336,7 @@ fun AdminSettingsTab(
                 securityEnforceAdBlock = enforceAdBlock,
                 securityEnforceRoot = enforceRoot,
                 securityEnforceMod = enforceMod,
+                blockedWhatsAppNumber = blockedWhatsAppNumber.trim().take(24),
                 offerwallEnabled = offerwallEnabled,
                 offerwallCoinsMultiplier = 1L, // Exact 1:1 raw Offerwall points
                 socialEnabled = socialEnabled,
@@ -858,7 +860,7 @@ fun AdminSettingsTab(
 
                     SettingsSection.OFFERWALL -> {
                         GlassCard(accentBorder = MaterialTheme.colorScheme.primary, elevation = 6.dp) {
-                            SectionHeader(title = "Offerwall.me", subtitle = "Hosted Offerwall in WebView")
+                            SectionHeader(title = "Offerwall.gg", subtitle = "Hosted Offerwall in WebView")
                             Spacer(Modifier.height(8.dp))
                             ToggleRow("Enable Offerwall for Users", offerwallEnabled) { offerwallEnabled = it }
                             Spacer(Modifier.height(8.dp))
@@ -907,6 +909,23 @@ fun AdminSettingsTab(
                             ToggleRow("Block Ad Blocker / Private DNS", enforceAdBlock) { enforceAdBlock = it }
                             ToggleRow("Block Rooted Devices", enforceRoot) { enforceRoot = it }
                             ToggleRow("Block Modified / Repackaged App", enforceMod) { enforceMod = it }
+                            Spacer(Modifier.height(10.dp))
+                            SoftTextField(
+                                value = blockedWhatsAppNumber,
+                                onValueChange = { blockedWhatsAppNumber = it.filter { ch -> ch.isDigit() || ch == '+' }.take(24) },
+                                label = "Blocked Account WhatsApp Number",
+                                placeholder = "e.g. 8801XXXXXXXXX (with country code)",
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                singleLine = true,
+                                testTag = "admin_blocked_whatsapp_input",
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Shown as a direct WhatsApp Support button on banned & device-blocked screens.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
 

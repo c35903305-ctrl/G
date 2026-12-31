@@ -34,6 +34,8 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -44,10 +46,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,7 +80,11 @@ import com.example.ui.components.WithdrawStatusBadge
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.ElectricEmerald
+import com.example.data.remote.BackendApiClient
 import com.example.ui.theme.RoseError
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.util.Date
 import java.util.Locale
 
 @Composable
@@ -257,6 +267,13 @@ fun AdminUserDetailScreen(
                     DetailInfoRow("Joined", AppConstants.formatDateFull(user.createdAt?.toDate()))
                     DetailInfoRow("Last Task", user.lastTaskAt?.toDate()?.let { AppConstants.formatDateTime(it) } ?: "Never")
                     DetailInfoRow("Last Check-In", user.lastCheckInAt?.toDate()?.let { AppConstants.formatDateTime(it) } ?: "Never")
+                    DetailInfoRow("Live Country", user.lastCountry.ifBlank { "Unknown" })
+                    if (user.deviceBlocked) {
+                        DetailInfoRow(
+                            "Device Block",
+                            "Blocked (${user.deviceBlockedEmailMasked.ifBlank { user.deviceBlockedReason.ifBlank { "Duplicate device" } }})",
+                        )
+                    }
                     Spacer(Modifier.height(8.dp))
                     Text("Today's Task Usage ($todayUtc)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.height(4.dp))
@@ -274,6 +291,11 @@ fun AdminUserDetailScreen(
                         }
                     }
                 }
+            }
+
+            // Linked Device Accounts & Silent Risk Events (Admin only)
+            item {
+                AdminUserSecurityCard(userId = user.id)
             }
 
             // Admin Actions (Adjust, Notify, Clear Flag, Ban/Restore)
@@ -517,3 +539,260 @@ private fun DetailInfoRow(label: String, value: String) {
         )
     }
 }
+
+private data class LinkedAccountSummary(
+    val userId: String,
+    val displayName: String,
+    val email: String,
+    val deviceBlocked: Boolean,
+    val banned: Boolean,
+)
+
+private data class RiskEventSummary(
+    val id: String,
+    val eventType: String,
+    val details: String,
+    val country: String,
+    val createdAtMs: Long,
+)
+
+@Composable
+private fun AdminUserSecurityCard(userId: String) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var loading by remember(userId) { mutableStateOf(true) }
+    var errorMsg by remember(userId) { mutableStateOf<String?>(null) }
+    var deviceBlocked by remember(userId) { mutableStateOf(false) }
+    var maskedEmail by remember(userId) { mutableStateOf("") }
+    var lastCountry by remember(userId) { mutableStateOf("") }
+    var boundKeysCount by remember(userId) { mutableIntStateOf(0) }
+    var linkedAccounts by remember(userId) { mutableStateOf<List<LinkedAccountSummary>>(emptyList()) }
+    var riskEvents by remember(userId) { mutableStateOf<List<RiskEventSummary>>(emptyList()) }
+    var showUnlinkConfirm by remember(userId) { mutableStateOf(false) }
+    var unlinking by remember(userId) { mutableStateOf(false) }
+    var reloadNonce by remember(userId) { mutableIntStateOf(0) }
+
+    LaunchedEffect(userId, reloadNonce) {
+        if (userId.isBlank()) {
+            loading = false
+            return@LaunchedEffect
+        }
+        loading = true
+        errorMsg = null
+        BackendApiClient.post("/api/admin/user/security", JSONObject().put("userId", userId))
+            .onSuccess { json ->
+                deviceBlocked = json.optBoolean("deviceBlocked", false)
+                maskedEmail = json.optString("deviceBlockedEmailMasked", "")
+                lastCountry = json.optString("lastCountry", "")
+                boundKeysCount = json.optInt("boundKeysCount", 0)
+                val linkedArr = json.optJSONArray("linkedAccounts")
+                val parsedLinked = mutableListOf<LinkedAccountSummary>()
+                if (linkedArr != null) {
+                    for (i in 0 until linkedArr.length()) {
+                        val o = linkedArr.optJSONObject(i) ?: continue
+                        parsedLinked.add(
+                            LinkedAccountSummary(
+                                userId = o.optString("userId", ""),
+                                displayName = o.optString("displayName", "User"),
+                                email = o.optString("email", ""),
+                                deviceBlocked = o.optBoolean("deviceBlocked", false),
+                                banned = o.optBoolean("banned", false),
+                            ),
+                        )
+                    }
+                }
+                linkedAccounts = parsedLinked
+                val riskArr = json.optJSONArray("riskEvents")
+                val parsedRisk = mutableListOf<RiskEventSummary>()
+                if (riskArr != null) {
+                    for (i in 0 until riskArr.length()) {
+                        val o = riskArr.optJSONObject(i) ?: continue
+                        parsedRisk.add(
+                            RiskEventSummary(
+                                id = o.optString("id", "$i"),
+                                eventType = o.optString("eventType", "RISK"),
+                                details = o.optString("details", ""),
+                                country = o.optString("country", ""),
+                                createdAtMs = o.optLong("createdAtMs", 0L),
+                            ),
+                        )
+                    }
+                }
+                riskEvents = parsedRisk
+                loading = false
+            }
+            .onFailure { err ->
+                errorMsg = err.message ?: "Failed to load security data."
+                loading = false
+            }
+    }
+
+    if (showUnlinkConfirm) {
+        AlertDialog(
+            onDismissRequest = { if (!unlinking) showUnlinkConfirm = false },
+            title = { Text("Unlink Device & Clear Block?") },
+            text = { Text("This will remove all bound hardware IDs for this user and clear any device-block flag so they can bind a device again.") },
+            confirmButton = {
+                Button(
+                    enabled = !unlinking,
+                    onClick = {
+                        unlinking = true
+                        scope.launch {
+                            BackendApiClient.post("/api/admin/device/unlink", JSONObject().put("userId", userId))
+                                .onSuccess { res ->
+                                    val unlinked = res.optInt("unlinkedKeys", 0)
+                                    Toast.makeText(context, "Unlinked $unlinked device key(s) & cleared block", Toast.LENGTH_SHORT).show()
+                                    showUnlinkConfirm = false
+                                    unlinking = false
+                                    reloadNonce++
+                                }
+                                .onFailure { err ->
+                                    Toast.makeText(context, err.message ?: "Unlink failed", Toast.LENGTH_SHORT).show()
+                                    unlinking = false
+                                }
+                        }
+                    },
+                    modifier = Modifier.testTag("confirm_unlink_device_btn"),
+                ) {
+                    Text(if (unlinking) "Unlinking..." else "Confirm Unlink")
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !unlinking, onClick = { showUnlinkConfirm = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
+    GlassCard(elevation = 6.dp, accentBorder = if (deviceBlocked || linkedAccounts.isNotEmpty()) RoseError else CyberCyan) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                Icon(
+                    Icons.Filled.Security,
+                    contentDescription = null,
+                    tint = if (deviceBlocked) RoseError else CyberCyan,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text("Device Security & Risk", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            }
+            IconButton(
+                onClick = { reloadNonce++ },
+                modifier = Modifier.testTag("refresh_user_security_btn"),
+            ) {
+                Icon(Icons.Filled.Refresh, contentDescription = "Refresh Security", modifier = Modifier.size(18.dp))
+            }
+        }
+
+        if (loading) {
+            Spacer(Modifier.height(6.dp))
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        } else if (errorMsg != null) {
+            Spacer(Modifier.height(6.dp))
+            Text(errorMsg.orEmpty(), style = MaterialTheme.typography.bodySmall, color = RoseError)
+        } else {
+            DetailInfoRow("Bound Device Keys", "$boundKeysCount")
+            DetailInfoRow("Live Country (No VPN)", lastCountry.ifBlank { "Unknown" })
+            DetailInfoRow(
+                "Device Block Status",
+                if (deviceBlocked) "BLOCKED ${if (maskedEmail.isNotBlank()) "($maskedEmail)" else ""}".trim() else "Clear",
+            )
+
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = { showUnlinkConfirm = true },
+                enabled = boundKeysCount > 0 || deviceBlocked,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("detail_unlink_device_btn"),
+            ) {
+                Icon(Icons.Filled.Block, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Unlink Device & Clear Block")
+            }
+
+            if (linkedAccounts.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "Linked Device Accounts (${linkedAccounts.size})",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = RoseError,
+                )
+                Spacer(Modifier.height(6.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    linkedAccounts.forEach { acct ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text(acct.displayName.ifBlank { "User" }, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                                Text(acct.email.ifBlank { acct.userId }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.height(4.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (acct.deviceBlocked) StatusChip("Device Blocked", RoseError)
+                                    if (acct.banned) StatusChip("Banned", RoseError)
+                                    if (!acct.deviceBlocked && !acct.banned) StatusChip("Original / Active", ElectricEmerald)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "Silent Risk Events (${riskEvents.size})",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.height(4.dp))
+            if (riskEvents.isEmpty()) {
+                Text("No risk events recorded.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    riskEvents.take(15).forEach { ev ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(ev.eventType, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = AmberGold)
+                                    if (ev.country.isNotBlank()) {
+                                        Text(ev.country, style = MaterialTheme.typography.labelSmall, color = CyberCyan)
+                                    }
+                                }
+                                if (ev.details.isNotBlank()) {
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(ev.details, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                                }
+                                if (ev.createdAtMs > 0L) {
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        AppConstants.formatDateTime(Date(ev.createdAtMs)),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

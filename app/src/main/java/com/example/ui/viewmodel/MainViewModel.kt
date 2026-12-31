@@ -95,6 +95,10 @@ data class MainUiState(
     val isBusy: Boolean = false,
     val bannerMessage: String? = null,
     val errorMessage: String? = null,
+    val deviceBlocked: Boolean = false,
+    val deviceBlockedEmailMasked: String = "",
+    val deviceBlockedName: String = "",
+    val referralGateError: String? = null,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -239,13 +243,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val prevTotal = _uiState.value.user?.totalEarned ?: -1L
                     _uiState.update { it.copy(user = profile, isLoadingProfile = false) }
                     updateCountdowns()
-                    if (profile != null && profile.totalEarned > 0L && profile.totalEarned != prevTotal) {
-                        val monthIso = _uiState.value.currentMonthIso
-                        viewModelScope.launch {
-                            repository.syncMyLeaderboardEntry(profile, monthIso)
+                    if (profile != null) {
+                        if (profile.deviceBlocked) {
+                            _uiState.update {
+                                it.copy(
+                                    deviceBlocked = true,
+                                    deviceBlockedEmailMasked = profile.deviceBlockedEmailMasked,
+                                    deviceBlockedName = profile.deviceBlockedName,
+                                )
+                            }
+                        }
+                        if (profile.totalEarned > 0L && profile.totalEarned != prevTotal) {
+                            val monthIso = _uiState.value.currentMonthIso
+                            viewModelScope.launch {
+                                repository.syncMyLeaderboardEntry(profile, monthIso)
+                            }
                         }
                     }
                 }
+        }
+        viewModelScope.launch {
+            bindDeviceIdentity()
         }
 
         logsJob?.cancel()
@@ -748,19 +766,91 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun bindDeviceIdentity() {
+        viewModelScope.launch {
+            if (!com.example.data.remote.BackendApiClient.awaitConfigured(6000L)) return@launch
+            val ids = com.example.core.DeviceIdentity.collect(getApplication())
+            val isVpn = _uiState.value.securityReport.issues.any { it.code.equals("VPN", ignoreCase = true) }
+            val payload = org.json.JSONObject()
+                .put("androidId", ids.androidId)
+                .put("drmId", ids.drmId)
+                .put("isVpn", isVpn)
+            com.example.data.remote.BackendApiClient.post("/api/device/bind", payload)
+                .onSuccess { json ->
+                    if (json.optBoolean("blocked", false)) {
+                        _uiState.update {
+                            it.copy(
+                                deviceBlocked = true,
+                                deviceBlockedEmailMasked = json.optString("maskedEmail", ""),
+                                deviceBlockedName = json.optString("linkedName", ""),
+                            )
+                        }
+                    }
+                }
+        }
+    }
+
     fun applyReferralCode(code: String) {
-        val uid = currentUid ?: return
         val ownCode = _uiState.value.user?.referralCode.orEmpty().trim().uppercase()
-        if (ownCode.isNotEmpty() && code.trim().uppercase() == ownCode) {
-            _uiState.update { it.copy(errorMessage = "You cannot use your own referral code") }
+        val clean = code.trim().uppercase()
+        if (ownCode.isNotEmpty() && clean == ownCode) {
+            _uiState.update { it.copy(errorMessage = "You cannot use your own referral code", referralGateError = "You cannot use your own referral code") }
             return
         }
-        val cfg = _uiState.value.config
         viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
-            repository.applyReferralCode(uid, code, cfg)
-                .onSuccess { _uiState.update { it.copy(isBusy = false, bannerMessage = "Referral code applied!") } }
-                .onFailure { err -> _uiState.update { it.copy(isBusy = false, errorMessage = err.toUserFriendlyMessage()) } }
+            _uiState.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null, referralGateError = null) }
+            if (com.example.data.remote.BackendApiClient.awaitConfigured(4000L)) {
+                val res = com.example.data.remote.BackendApiClient.post(
+                    "/api/referral/apply",
+                    org.json.JSONObject().put("code", clean),
+                )
+                res.onSuccess {
+                    _uiState.update { state ->
+                        state.copy(
+                            isBusy = false,
+                            bannerMessage = "Referral code applied!",
+                            referralGateError = null,
+                            user = state.user?.copy(referredBy = clean, referralLocked = true, referralSkipped = false),
+                        )
+                    }
+                }.onFailure { err ->
+                    val msg = err.message ?: "Could not apply referral code."
+                    _uiState.update { it.copy(isBusy = false, errorMessage = msg, referralGateError = msg) }
+                }
+            } else {
+                val uid = currentUid ?: run {
+                    _uiState.update { it.copy(isBusy = false) }
+                    return@launch
+                }
+                repository.applyReferralCode(uid, clean, _uiState.value.config)
+                    .onSuccess { _uiState.update { it.copy(isBusy = false, bannerMessage = "Referral code applied!", referralGateError = null) } }
+                    .onFailure { err ->
+                        val msg = err.toUserFriendlyMessage()
+                        _uiState.update { it.copy(isBusy = false, errorMessage = msg, referralGateError = msg) }
+                    }
+            }
+        }
+    }
+
+    fun skipReferralCode() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, referralGateError = null) }
+            if (com.example.data.remote.BackendApiClient.awaitConfigured(4000L)) {
+                com.example.data.remote.BackendApiClient.post("/api/referral/skip", org.json.JSONObject())
+                    .onSuccess {
+                        _uiState.update { state ->
+                            state.copy(
+                                isBusy = false,
+                                user = state.user?.copy(referralSkipped = true, referralLocked = true),
+                            )
+                        }
+                    }
+                    .onFailure { err ->
+                        _uiState.update { it.copy(isBusy = false, referralGateError = err.message ?: "Please try again.") }
+                    }
+            } else {
+                _uiState.update { it.copy(isBusy = false, referralGateError = "Unable to connect. Please try again.") }
+            }
         }
     }
 

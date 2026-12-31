@@ -311,10 +311,6 @@ fun ProfileScreen(
                     text = "${strings.referralCommissionLabel}: ${state.config.referralCommissionPercent}%",
                     color = MaterialTheme.colorScheme.primary,
                 )
-                StatusChip(
-                    text = "+${state.config.referralBonusCoins} ${strings.coinsLabel} / ref",
-                    color = AmberGold,
-                )
             }
             Spacer(Modifier.height(8.dp))
             Text(strings.referralHint, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -357,7 +353,7 @@ fun ProfileScreen(
                     Text(strings.shareCode)
                 }
             }
-            if (user?.referredBy.isNullOrBlank()) {
+            if (user?.referredBy.isNullOrBlank() && user?.referralLocked != true && user?.referralSkipped != true) {
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     SoftTextField(
@@ -389,6 +385,9 @@ fun ProfileScreen(
                 }
             }
         }
+
+        // My Referrals List & Active/Inactive Progress Tracker
+        ReferralProgressCard(refreshKey = user?.referralCount ?: 0L)
 
         // Theme & Language Dropdowns (replaces cluttered side-by-side chips)
         GlassCard(elevation = 7.dp) {

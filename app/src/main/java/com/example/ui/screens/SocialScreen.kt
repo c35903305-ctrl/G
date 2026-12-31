@@ -173,6 +173,7 @@ fun SocialScreen(
 
     var account by remember { mutableStateOf<SocialAccountState?>(null) }
     var services by remember { mutableStateOf<List<SocialServiceItem>>(emptyList()) }
+    var socialHistory by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var showChangeAccount by remember { mutableStateOf(false) }
     var usernameInput by remember { mutableStateOf("") }
 
@@ -227,14 +228,38 @@ fun SocialScreen(
     }
 
     suspend fun loadServices() {
-        val svcRes = BackendApiClient.post("/api/social/services", JSONObject())
-        svcRes.onSuccess { json ->
-            if (json.has("error")) {
-                val retry = json.optInt("retryAfter", 0)
-                if (retry > 0) applyGlobalCooldown(retry)
-                return@onSuccess
+        val feedRes = BackendApiClient.post("/api/social/feed", JSONObject())
+        feedRes.onSuccess { json ->
+            val tasksArr = json.optJSONArray("tasks")
+            val parsedTasks = mutableListOf<SocialServiceItem>()
+            if (tasksArr != null) {
+                for (i in 0 until tasksArr.length()) {
+                    val o = tasksArr.optJSONObject(i) ?: continue
+                    val leaves = o.optLong("rewardLeaves", 0L)
+                    if (leaves <= 0L) continue // Genuine price only
+                    parsedTasks += SocialServiceItem(
+                        serviceId = o.optString("serviceId", o.optString("taskId")),
+                        name = o.optString("name", "Instagram Task"),
+                        serviceType = o.optString("serviceType", "LIKE").uppercase(),
+                        action = o.optString("serviceType", "like").lowercase(),
+                        description = "",
+                        rate = o.optDouble("rate", 0.0),
+                        rewardLeaves = leaves,
+                        available = o.optLong("available", 0L),
+                        delaySec = 0L,
+                        holdDays = 0L,
+                    )
+                }
             }
-            services = parseSocialServicesJson(json)
+            services = parsedTasks
+            val histArr = json.optJSONArray("history")
+            val parsedHist = mutableListOf<JSONObject>()
+            if (histArr != null) {
+                for (i in 0 until histArr.length()) {
+                    histArr.optJSONObject(i)?.let { parsedHist += it }
+                }
+            }
+            socialHistory = parsedHist
         }
     }
 
@@ -363,15 +388,15 @@ fun SocialScreen(
         }
     }
 
-    val pageServices = remember(services, targetFilterType, highlightedServiceId) {
-        val filtered = services.filter { it.serviceType == targetFilterType }
+    // Unified feed: show BOTH Likes & Follows together (no toggle, genuine prices only)
+    val pageServices = remember(services, highlightedServiceId) {
         val hi = highlightedServiceId
+        val valid = services.filter { it.rewardLeaves > 0L && it.available > 0L }
         if (hi == null) {
-            filtered.sortedWith(compareByDescending<SocialServiceItem> { it.available > 0L }.thenByDescending { it.rewardLeaves })
+            valid.sortedByDescending { it.rewardLeaves }
         } else {
-            filtered.sortedWith(
+            valid.sortedWith(
                 compareByDescending<SocialServiceItem> { it.serviceId == hi }
-                    .thenByDescending { it.available > 0L }
                     .thenByDescending { it.rewardLeaves }
             )
         }
@@ -407,18 +432,14 @@ fun SocialScreen(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isLikePage) {
-                            if (isBn) "লাইক টাস্ক (Instagram)" else "Instagram Like Tasks"
-                        } else {
-                            if (isBn) "ফলো টাস্ক (Instagram)" else "Instagram Follow Tasks"
-                        },
+                        text = if (isBn) "সোশ্যাল টাস্ক (Instagram)" else "Instagram Social Tasks",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = if (isBn) "স্পট ও রিওয়ার্ড দেখে পছন্দমতো টাস্ক নিন" else "Pick any task by live spots & reward",
+                        text = if (isBn) "লাইক ও ফলো — সব টাস্ক একসাথে" else "All Likes & Follows in one feed",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -511,41 +532,17 @@ fun SocialScreen(
                     ) {
                         Surface(shape = CircleShape, color = pageAccent.copy(alpha = 0.28f)) {
                             Text(
-                                text = if (isLikePage) (if (isBn) "❤️ লাইক পেজ" else "❤️ Likes Page") else (if (isBn) "👥 ফলো পেজ" else "👥 Follows Page"),
+                                text = if (isBn) "লাইক ও ফলো" else "Likes & Follows",
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White,
                             )
                         }
-                        Surface(
-                            onClick = { onSwitchPage(otherPage) },
-                            shape = CircleShape,
-                            color = Color.White.copy(alpha = 0.16f),
-                            modifier = Modifier.testTag("social_switch_page_btn"),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Icon(Icons.Filled.SwapHoriz, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
-                                Text(
-                                    text = if (isLikePage) (if (isBn) "ফলো পেজ" else "Follows") else (if (isBn) "লাইক পেজ" else "Likes"),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White,
-                                )
-                            }
-                        }
                     }
                     Column {
                         Text(
-                            text = if (isLikePage) {
-                                if (isBn) "সব উপলব্ধ লাইক টাস্ক" else "All Available Like Tasks"
-                            } else {
-                                if (isBn) "সব উপলব্ধ ফলো টাস্ক" else "All Available Follow Tasks"
-                            },
+                            text = if (isBn) "সব উপলব্ধ সোশ্যাল টাস্ক" else "All Available Social Tasks",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
@@ -795,23 +792,68 @@ fun SocialScreen(
                                 scope.launch {
                                     isBusy = true
                                     errorMsg = null
+                                    val ord = activeOrder ?: run {
+                                        isBusy = false
+                                        return@launch
+                                    }
+                                    BackendApiClient.post(
+                                        "/api/social/mark-broken",
+                                        JSONObject()
+                                            .put("orderId", ord.orderId)
+                                            .put("taskId", ord.serviceId.ifBlank { ord.orderId })
+                                            .put("serviceType", ord.serviceType),
+                                    )
                                     BackendApiClient.post("/api/social/skip", JSONObject().put("reason", "cancel"))
                                         .onSuccess { json ->
-                                            if (json.has("error")) {
-                                                errorMsg = json.optString("error")
-                                            } else {
-                                                account = parseSocialAccount(json.optJSONObject("account"))
-                                                autoRetryRemainingSec = 0
-                                                autoCheckAttempts = 0
-                                                applyGlobalCooldown(maxOf(json.optInt("retryAfter", 5), 5))
-                                                feedbackMsg = if (isBn) "ভাঙা লিংক PR.Social-এ রিপোর্ট করা হয়েছে। নতুন টাস্ক নিতে পারেন।" else "Broken link reported to PR.Social. Pick another task."
-                                            }
+                                            account = parseSocialAccount(json.optJSONObject("account"))
+                                            autoRetryRemainingSec = 0
+                                            autoCheckAttempts = 0
+                                            applyGlobalCooldown(maxOf(json.optInt("retryAfter", 5), 5))
+                                            feedbackMsg = if (isBn) "ভাঙা লিংক রিপোর্ট করা হয়েছে এবং লুকানো হয়েছে।" else "Broken link reported and hidden."
+                                            loadServices()
                                         }
                                         .onFailure { err -> errorMsg = err.message ?: if (isBn) "রিপোর্ট করা যায়নি।" else "Report failed." }
                                     isBusy = false
                                 }
                             },
                         )
+                        val currentOrd = activeOrder
+                        if (currentOrd != null && !currentOrd.isExam && currentOrd.rewardLeaves > 0L) {
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    scope.launch {
+                                        isBusy = true
+                                        errorMsg = null
+                                        val payload = JSONObject()
+                                            .put("orderId", currentOrd.orderId)
+                                            .put("taskId", currentOrd.serviceId.ifBlank { currentOrd.orderId })
+                                            .put("igUsername", acct.igUsername)
+                                            .put("serviceType", currentOrd.serviceType)
+                                            .put("url", currentOrd.url)
+                                            .put("rate", currentOrd.rate)
+                                            .put("rewardLeaves", currentOrd.rewardLeaves)
+                                        BackendApiClient.post("/api/social/submit", payload)
+                                            .onSuccess {
+                                                account = account?.copy(activeOrder = null)
+                                                feedbackMsg = if (isBn) {
+                                                    "সাবমিট সম্পন্ন! ১৫ মিনিট পর স্বয়ংক্রিয়ভাবে যাচাই হবে।"
+                                                } else {
+                                                    "Submitted! Automatic verification starts in 15 min."
+                                                }
+                                                loadServices()
+                                            }
+                                            .onFailure { err -> errorMsg = err.message }
+                                        isBusy = false
+                                    }
+                                },
+                                enabled = !isBusy,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("social_submit_auto_verify_btn"),
+                            ) {
+                                Text(if (isBn) "কাজ শেষ — অটো ভেরিফাইয়ের জন্য সাবমিট" else "Done — Submit for Auto Verification")
+                            }
+                        }
                     } else {
                         if (!acct.status.equals("CONFIRMED", true)) {
                             GlassCard(accentBorder = AmberGold, elevation = 6.dp) {
@@ -908,10 +950,11 @@ fun SocialScreen(
                                                     .background(pageAccent.copy(alpha = 0.16f)),
                                                 contentAlignment = Alignment.Center,
                                             ) {
+                                                val isTaskFollow = svc.serviceType.equals("FOLLOW", ignoreCase = true)
                                                 Icon(
-                                                    imageVector = if (isLikePage) Icons.Filled.Favorite else Icons.Filled.PersonAdd,
+                                                    imageVector = if (isTaskFollow) Icons.Filled.PersonAdd else Icons.Filled.Favorite,
                                                     contentDescription = null,
-                                                    tint = pageAccent,
+                                                    tint = if (isTaskFollow) ElectricEmerald else SocialRoseColor,
                                                     modifier = Modifier.size(22.dp),
                                                 )
                                             }
@@ -926,7 +969,7 @@ fun SocialScreen(
                                                 )
                                                 Spacer(Modifier.height(2.dp))
                                                 Text(
-                                                    text = "ID #${svc.serviceId} • ${svc.action.ifBlank { targetFilterType.lowercase() }}",
+                                                    text = "ID #${svc.serviceId} • ${if (svc.serviceType.equals("FOLLOW", true)) "follow" else "like"}",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 )
@@ -1052,6 +1095,84 @@ fun SocialScreen(
                                                 else -> if (isBn) "এই টাস্ক নিন (+${svc.rewardLeaves} পাতা)" else "Take Task (+${svc.rewardLeaves} leaves)"
                                             },
                                             fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Unified Social Task History (PENDING / APPROVED / REJECTED / BROKEN / FAILED)
+            if (!isLoading) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = if (isBn) "সোশ্যাল টাস্ক হিস্টোরি" else "Task History",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                if (socialHistory.isEmpty()) {
+                    GlassCard(elevation = 3.dp) {
+                        Text(
+                            text = if (isBn) "এখনও কোনো সোশ্যাল টাস্ক হিস্টোরি নেই।" else "No social task history yet.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                } else {
+                    socialHistory.take(40).forEach { item ->
+                        val status = item.optString("status", "PENDING").uppercase()
+                        val reward = item.optLong("rewardLeaves", 0L)
+                        val kind = item.optString("serviceType", "LIKE").uppercase()
+                        val details = item.optString("details", "")
+                        val tsMs = item.optLong("createdAtMs", 0L)
+                        val badgeColor = when (status) {
+                            "APPROVED" -> ElectricEmerald
+                            "REJECTED", "FAILED", "BROKEN" -> RoseError
+                            else -> AmberGold
+                        }
+                        val timeText = if (tsMs > 0L) com.example.core.AppConstants.formatDateTime(java.util.Date(tsMs)) else ""
+                        GlassCard(cornerRadius = 16.dp, contentPadding = PaddingValues(12.dp), elevation = 3.dp) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (kind == "FOLLOW") (if (isBn) "Instagram ফলো" else "Instagram Follow") else (if (isBn) "Instagram লাইক" else "Instagram Like"),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    if (details.isNotBlank()) {
+                                        Text(
+                                            text = details,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    if (timeText.isNotBlank()) {
+                                        Text(
+                                            text = timeText,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    StatusChip(text = status, color = badgeColor)
+                                    if (reward > 0L) {
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            text = "+$reward ${strings.coinsLabel}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (status == "APPROVED") ElectricEmerald else MaterialTheme.colorScheme.onSurface,
                                         )
                                     }
                                 }

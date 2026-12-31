@@ -60,6 +60,7 @@ service cloud.firestore {
         && data.get('prSocialCoinsMultiplier', 1000) >= 1 && data.get('prSocialCoinsMultiplier', 1000) <= 100000
         && data.get('socialAllowLikes', true) is bool
         && data.get('socialAllowFollows', true) is bool
+        && (!('blockedWhatsAppNumber' in data) || (data.blockedWhatsAppNumber is string && data.blockedWhatsAppNumber.size() <= 24))
         && isValidTimestamp(data.updatedAt);
     }
 
@@ -72,6 +73,9 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'userId', 'displayName', 'email', 'referralCode', 'referredBy', 'referrerUid',
+          'referralSkipped', 'referralLocked',
+          'deviceBlocked', 'deviceBlockedReason', 'deviceBlockedEmailMasked', 'deviceBlockedName', 'linkedUids',
+          'lastCountry', 'lastCountryAtMs',
           'coins', 'totalEarned', 'nonCheckInEarned', 'captchaToday', 'quizToday', 'scratchToday', 'spinToday',
           'todayDate', 'streakDays', 'lastCheckInAt', 'referralCount', 'referralIncome', 'activeReferralCount',
           'monthlyEarned', 'earnedMonth', 'withdrawToday', 'withdrawTodayDate', 'withdrawCount', 'fcmToken',
@@ -83,6 +87,15 @@ service cloud.firestore {
         && data.referralCode is string && data.referralCode.size() >= 4 && data.referralCode.size() <= 24
         && (!('referredBy' in data) || data.referredBy == null || (data.referredBy is string && data.referredBy.size() <= 24))
         && (!('referrerUid' in data) || data.referrerUid == null || (data.referrerUid is string && data.referrerUid.size() <= 128))
+        && (!('referralSkipped' in data) || data.referralSkipped is bool)
+        && (!('referralLocked' in data) || data.referralLocked is bool)
+        && (!('deviceBlocked' in data) || data.deviceBlocked is bool)
+        && (!('deviceBlockedReason' in data) || data.deviceBlockedReason == null || (data.deviceBlockedReason is string && data.deviceBlockedReason.size() <= 120))
+        && (!('deviceBlockedEmailMasked' in data) || data.deviceBlockedEmailMasked == null || (data.deviceBlockedEmailMasked is string && data.deviceBlockedEmailMasked.size() <= 200))
+        && (!('deviceBlockedName' in data) || data.deviceBlockedName == null || (data.deviceBlockedName is string && data.deviceBlockedName.size() <= 120))
+        && (!('linkedUids' in data) || data.linkedUids is list)
+        && (!('lastCountry' in data) || data.lastCountry == null || (data.lastCountry is string && data.lastCountry.size() <= 8))
+        && (!('lastCountryAtMs' in data) || data.lastCountryAtMs == null || data.lastCountryAtMs is number)
         && data.coins is number && data.coins >= 0 && data.coins <= 100000000
         && data.totalEarned is number && data.totalEarned >= 0 && data.totalEarned <= 100000000
         && (!('nonCheckInEarned' in data) || data.nonCheckInEarned == null || (data.nonCheckInEarned is number && data.nonCheckInEarned >= 0 && data.nonCheckInEarned <= 100000000))
@@ -228,6 +241,8 @@ service cloud.firestore {
       let changed = data.diff(prev).affectedKeys();
       return isOwner() && changed.hasOnly([
         'displayName', 'coins', 'totalEarned', 'nonCheckInEarned', 'streakDays', 'banned', 'riskFlag',
+        'deviceBlocked', 'deviceBlockedReason', 'deviceBlockedEmailMasked', 'deviceBlockedName', 'linkedUids',
+        'referralSkipped', 'referralLocked',
         'referralCount', 'referralIncome', 'activeReferralCount', 'withdrawCount', 'withdrawToday', 'withdrawTodayDate',
         'monthlyEarned', 'earnedMonth', 'updatedAt',
         'captchaToday', 'quizToday', 'scratchToday', 'spinToday', 'savedAccounts',
@@ -237,16 +252,18 @@ service cloud.firestore {
 
     function isValidSelfUserUpdate(data, prev) {
       let changed = data.diff(prev).affectedKeys();
-      let notBanned = prev.get('banned', false) == false;
+      let notBanned = prev.get('banned', false) == false && prev.get('deviceBlocked', false) == false;
       let delta = data.coins - prev.coins;
       return (
         // Tier 2h: Save device FCM push token (fast path)
         changed.hasOnly(['fcmToken', 'updatedAt']) ||
         // Tier 2e: Flag suspicious activity detected locally
         (changed.hasOnly(['riskFlag', 'updatedAt']) && data.riskFlag == true) ||
-        // Tier 2a: Profile & referral update (strictly blocks self-referral!)
+        // Tier 2a: Profile & referral update (strictly blocks self-referral and respects one-time lock!)
         (notBanned
           && changed.hasOnly(['displayName', 'referredBy', 'referrerUid', 'updatedAt'])
+          && prev.get('referralLocked', false) == false
+          && prev.get('referralSkipped', false) == false
           && (prev.get('referredBy', '') == '' || data.referredBy == prev.referredBy)
           && data.get('referredBy', '').upper() != prev.referralCode.upper()
           && data.get('referrerUid', '') != request.auth.uid) ||
@@ -782,6 +799,32 @@ service cloud.firestore {
 
     match /verificationLogs/{logId} {
       allow get, list: if isOwner();
+      allow create, update, delete: if false;
+    }
+
+    // 18. Device Uniqueness, Silent Risk Events, Social Submissions & Offerwall.gg (ALL writes strictly via Worker Admin SDK)
+    match /deviceLinks/{keyHash} {
+      allow get, list: if isOwner();
+      allow create, update, delete: if false;
+    }
+
+    match /riskEvents/{eventId} {
+      allow get, list: if isOwner();
+      allow create, update, delete: if false;
+    }
+
+    match /socialSubmissions/{subId} {
+      allow get, list: if isSignedIn() && (resource.data.userId == request.auth.uid || isOwner());
+      allow create, update, delete: if false;
+    }
+
+    match /socialBrokenTasks/{taskId} {
+      allow get, list: if isSignedIn();
+      allow create, update, delete: if false;
+    }
+
+    match /offerwallEvents/{txId} {
+      allow get, list: if isSignedIn() && (resource.data.userId == request.auth.uid || isOwner());
       allow create, update, delete: if false;
     }
   }

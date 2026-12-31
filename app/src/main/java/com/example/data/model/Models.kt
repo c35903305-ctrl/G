@@ -222,6 +222,7 @@ data class AppConfig(
     val earnTasksPolicy: String = "",
     val earnWatchAdsLogoUrl: String = "",
     val earnWatchAdsPolicy: String = "",
+    val blockedWhatsAppNumber: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
     fun toMap(): Map<String, Any> = mapOf(
@@ -335,6 +336,7 @@ data class AppConfig(
         "earnTasksPolicy" to earnTasksPolicy.trim().take(2000),
         "earnWatchAdsLogoUrl" to earnWatchAdsLogoUrl.trim().take(600),
         "earnWatchAdsPolicy" to earnWatchAdsPolicy.trim().take(2000),
+        "blockedWhatsAppNumber" to blockedWhatsAppNumber.trim().take(24),
         "updatedAt" to FieldValue.serverTimestamp(),
     )
 
@@ -462,6 +464,7 @@ data class AppConfig(
                 earnTasksPolicy = (raw["earnTasksPolicy"] as? String).orEmpty().trim(),
                 earnWatchAdsLogoUrl = (raw["earnWatchAdsLogoUrl"] as? String).orEmpty().trim(),
                 earnWatchAdsPolicy = (raw["earnWatchAdsPolicy"] as? String).orEmpty().trim(),
+                blockedWhatsAppNumber = (raw["blockedWhatsAppNumber"] as? String).orEmpty().trim(),
                 updatedAt = raw["updatedAt"] as? Timestamp,
             )
         }
@@ -500,6 +503,13 @@ data class UserProfile(
     val savedAccounts: Map<String, String> = emptyMap(),
     val banned: Boolean = false,
     val riskFlag: Boolean = false,
+    val referralSkipped: Boolean = false,
+    val referralLocked: Boolean = false,
+    val deviceBlocked: Boolean = false,
+    val deviceBlockedReason: String = "",
+    val deviceBlockedEmailMasked: String = "",
+    val deviceBlockedName: String = "",
+    val lastCountry: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
     val lastTaskAt: Timestamp? = null,

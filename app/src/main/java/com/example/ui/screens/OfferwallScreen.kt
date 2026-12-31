@@ -69,7 +69,7 @@ private sealed interface OfferwallLoadState {
 private fun isOfferwallHost(uri: Uri): Boolean {
     val scheme = uri.scheme?.lowercase().orEmpty()
     val host = uri.host?.lowercase().orEmpty()
-    return scheme == "https" && (host == "offerwall.me" || host.endsWith(".offerwall.me"))
+    return scheme == "https" && (host == "offerwall.gg" || host.endsWith(".offerwall.gg"))
 }
 
 private fun openInExternalBrowser(context: Context, uri: Uri) {
@@ -128,7 +128,7 @@ fun OfferwallScreen(
         val res = BackendApiClient.post("/api/offerwall/signed-url", JSONObject())
         res.onSuccess { json ->
             val signedUrl = json.optString("url").trim()
-            if (signedUrl.startsWith("https://offerwall.me/")) {
+            if (signedUrl.startsWith("https://offerwall.gg/")) {
                 loadState = OfferwallLoadState.Ready(signedUrl)
             } else {
                 loadState = OfferwallLoadState.Error(
@@ -358,7 +358,7 @@ fun OfferwallScreen(
                                         val uri = request?.url ?: return false
                                         // Allow subframes (e.g. embedded captchas/widgets) inside Offerwall WebView
                                         if (!request.isForMainFrame) return false
-                                        // Keep only offerwall.me itself inside the WebView
+                                        // Keep only offerwall.gg itself inside the WebView
                                         if (isOfferwallHost(uri)) return false
                                         // Any external redirect/link opens in the user's external browser
                                         openInExternalBrowser(context, uri)

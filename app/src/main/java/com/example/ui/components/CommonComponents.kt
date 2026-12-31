@@ -738,8 +738,12 @@ fun SecurityBlockOverlay(report: SecurityReport, onRecheck: () -> Unit) {
 }
 
 @Composable
-fun BannedOverlay(onSignOut: () -> Unit) {
+fun BannedOverlay(
+    whatsAppNumber: String = "",
+    onSignOut: () -> Unit,
+) {
     val strings = LocalStrings.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     AmbientGlassBackground {
         Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
             GlassCard(accentBorder = RoseError.copy(alpha = 0.6f), contentPadding = PaddingValues(28.dp)) {
@@ -749,7 +753,23 @@ fun BannedOverlay(onSignOut: () -> Unit) {
                     Text(strings.bannedTitle, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(8.dp))
                     Text(strings.bannedBody, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(20.dp))
+                    if (whatsAppNumber.filter { it.isDigit() }.length >= 7) {
+                        Spacer(Modifier.height(16.dp))
+                        Button(
+                            onClick = {
+                                val digits = whatsAppNumber.filter { it.isDigit() }
+                                val uri = android.net.Uri.parse("https://wa.me/$digits?text=${android.net.Uri.encode("Hello Leaf Rewards Support, my account is blocked.")}")
+                                runCatching {
+                                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = com.example.ui.theme.ElectricEmerald),
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("banned_whatsapp_support_btn"),
+                        ) {
+                            Text(if (strings.isBengali) "হোয়াটসঅ্যাপ সাপোর্ট" else "WhatsApp Support")
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
                     OutlinedButton(onClick = onSignOut, modifier = Modifier.fillMaxWidth().height(48.dp)) {
                         Text(strings.signOut)
                     }

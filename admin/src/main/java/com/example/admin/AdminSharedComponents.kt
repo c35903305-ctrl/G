@@ -80,7 +80,7 @@ internal fun friendlyTaskName(raw: String): String = when (raw) {
     TaskType.SCRATCH.name -> "Scratch Card"
     TaskType.CHECK_IN.name -> "Daily Check-In"
     TaskType.SPIN.name -> "Spin Bonus"
-    "OFFERWALL" -> "Offerwall.me"
+    "OFFERWALL" -> "Offerwall.gg"
     "SOCIAL" -> "PR.Social (Instagram)"
     else -> raw.replace("_", " ").lowercase(Locale.US).replaceFirstChar { it.uppercase() }
 }

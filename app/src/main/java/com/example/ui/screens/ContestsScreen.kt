@@ -47,11 +47,16 @@ import kotlinx.coroutines.delay
 import com.example.core.ServerTimeProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
+import com.example.data.model.LeaderboardEntry
+import com.example.data.model.ReferralContestEntry
+import com.example.data.remote.BackendApiClient
+import org.json.JSONObject
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -156,7 +161,28 @@ private fun LeafboardContestTab(
     val myProgress = LeafLevels.resolve(myTotalEarned)
     val enrolled = myProgress.current.level >= minLevel
     val progressFrac = (myProgress.current.level.toFloat() / minLevel.toFloat()).coerceIn(0f, 1f)
-    val top10 = state.leaderboard.take(10)
+    val nowMs = rememberContestClockMs()
+    val phase = resolveContestPhase(cfg.contestLbStartMs, cfg.contestLbEndMs, nowMs)
+    var contestEntries by remember { mutableStateOf<List<LeaderboardEntry>>(emptyList()) }
+    LaunchedEffect(minLevel) {
+        if (!BackendApiClient.awaitConfigured(4000L)) return@LaunchedEffect
+        BackendApiClient.post("/api/contests/leaderboards", JSONObject())
+            .onSuccess { json ->
+                val arr = json.optJSONArray("leafboardContest") ?: return@onSuccess
+                val parsed = mutableListOf<LeaderboardEntry>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    parsed += LeaderboardEntry(
+                        userId = o.optString("userId"),
+                        maskedName = o.optString("maskedName"),
+                        monthlyCoins = o.optLong("monthlyCoins", 0L),
+                        totalEarned = o.optLong("totalEarned", 0L),
+                    )
+                }
+                contestEntries = parsed
+            }
+    }
+    val top10 = contestEntries.take(10)
 
     val infoTitle = if (strings.isBengali) "লিফবোর্ড কনটেস্ট নিয়মাবলি" else "Leafboard Contest Policy"
     val infoBullets = if (strings.isBengali) {
@@ -280,63 +306,84 @@ private fun LeafboardContestTab(
             }
         }
 
-        if (top10.isEmpty()) {
-            item {
-                EmptyStateCard(
-                    icon = Icons.Filled.EmojiEvents,
-                    message = strings.noLeaderboardYet,
-                )
-            }
-        } else {
-            itemsIndexed(top10, key = { _, e -> e.userId }) { idx, entry ->
-                val rank = idx + 1
-                val effectiveEarned = if (entry.userId == myUid) {
-                    maxOf(entry.totalEarned, myTotalEarned)
-                } else {
-                    if (entry.totalEarned > 0L) entry.totalEarned else entry.monthlyCoins
-                }
-                val level = LeafLevels.resolve(effectiveEarned).current
-                val rankColor = when (rank) {
-                    1 -> Color(0xFFD4A03E)
-                    2 -> Color(0xFF94A3B8)
-                    3 -> Color(0xFFB87333)
-                    else -> MaterialTheme.colorScheme.primary
-                }
-                GlassCard(
-                    cornerRadius = 16.dp,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                    accentBorder = if (rank <= 3) rankColor else null,
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "#$rank",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = rankColor,
-                            modifier = Modifier.width(34.dp),
+        item {
+            val isGated = !enrolled || phase == ContestPhase.UPCOMING || phase == ContestPhase.STARTS_SOON
+            GatedLeaderboardBox(
+                isLocked = isGated,
+                lockTitle = when {
+                    !enrolled -> if (strings.isBengali) "যোগ্যতা অপূর্ণ (Ineligible)" else "Ineligible — Locked"
+                    phase == ContestPhase.UPCOMING -> if (strings.isBengali) "কনটেস্ট এখনও শুরু হয়নি" else "Contest Not Started Yet"
+                    else -> if (strings.isBengali) "শীঘ্রই শুরু হবে" else "Starts Soon"
+                },
+                lockSubtitle = when {
+                    !enrolled -> if (strings.isBengali) {
+                        "এই কনটেস্ট লিডারবোর্ডে অংশ নিতে Lv $minLevel পৌঁছাতে হবে। আপনার বর্তমান লেভেল: Lv ${myProgress.current.level}"
+                    } else {
+                        "Reach Lv $minLevel to unlock & join this contest. Current: Lv ${myProgress.current.level}"
+                    }
+                    cfg.contestLbStartMs > nowMs -> formatCountdownShort(cfg.contestLbStartMs - nowMs, strings.isBengali)
+                    else -> if (strings.isBengali) "শুরু হলেই র‍্যাংকিং আনলক হবে" else "Rankings unlock when contest starts"
+                },
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (top10.isEmpty()) {
+                        EmptyStateCard(
+                            icon = Icons.Filled.EmojiEvents,
+                            message = if (strings.isBengali) "এখনও কোনো যোগ্য প্রতিযোগী নেই।" else "No eligible contest participants yet.",
                         )
-                        LeafLevelBadge(level = level, size = 32.dp, showLevelPill = false)
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = entry.maskedName.ifBlank { "Pl***r" },
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = "Lv ${level.level} • ${level.displayName(strings.isBengali)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                    } else {
+                        top10.forEachIndexed { idx, entry ->
+                            val rank = idx + 1
+                            val effectiveEarned = if (entry.userId == myUid) {
+                                maxOf(entry.totalEarned, myTotalEarned)
+                            } else {
+                                if (entry.totalEarned > 0L) entry.totalEarned else entry.monthlyCoins
+                            }
+                            val level = LeafLevels.resolve(effectiveEarned).current
+                            val rankColor = when (rank) {
+                                1 -> Color(0xFFD4A03E)
+                                2 -> Color(0xFF94A3B8)
+                                3 -> Color(0xFFB87333)
+                                else -> MaterialTheme.colorScheme.primary
+                            }
+                            GlassCard(
+                                cornerRadius = 16.dp,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                accentBorder = if (rank <= 3) rankColor else null,
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "#$rank",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = rankColor,
+                                        modifier = Modifier.width(34.dp),
+                                    )
+                                    LeafLevelBadge(level = level, size = 32.dp, showLevelPill = false)
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = entry.maskedName.ifBlank { "Pl***r" },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = "Lv ${level.level} • ${level.displayName(strings.isBengali)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    CoinPill(AppConstants.formatCoins(entry.monthlyCoins))
+                                }
+                            }
                         }
-                        CoinPill(AppConstants.formatCoins(entry.monthlyCoins))
                     }
                 }
             }
@@ -499,13 +546,39 @@ private fun ReferralContestTab(
     val activeRefThreshold = cfg.contestActiveRefMinEarned.coerceAtLeast(1L)
     val minParticipants = cfg.contestReferralMinParticipants.coerceAtLeast(1L)
 
-    val myActive = maxOf(state.verifiedActiveReferrals, state.user?.activeReferralCount ?: 0L)
+    val nowMs = rememberContestClockMs()
+    val phase = resolveContestPhase(cfg.contestRefStartMs, cfg.contestRefEndMs, nowMs)
+    var contestRefEntries by remember { mutableStateOf<List<ReferralContestEntry>>(emptyList()) }
+    var serverMyActive by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(minActive, minIncome) {
+        if (!BackendApiClient.awaitConfigured(4000L)) return@LaunchedEffect
+        BackendApiClient.post("/api/contests/leaderboards", JSONObject())
+            .onSuccess { json ->
+                serverMyActive = json.optLong("myActiveReferrals", 0L)
+                val arr = json.optJSONArray("referralContest") ?: return@onSuccess
+                val parsed = mutableListOf<ReferralContestEntry>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    parsed += ReferralContestEntry(
+                        userId = o.optString("userId"),
+                        maskedName = o.optString("maskedName"),
+                        activeReferrals = o.optLong("activeReferrals", 0L),
+                        referralIncome = o.optLong("referralIncome", 0L),
+                        totalEarned = o.optLong("totalEarned", 0L),
+                        qualified = true,
+                    )
+                }
+                contestRefEntries = parsed
+            }
+    }
+
+    val myActive = maxOf(serverMyActive ?: 0L, state.verifiedActiveReferrals, state.user?.activeReferralCount ?: 0L)
     val myRefIncome = state.user?.referralIncome ?: 0L
     val activeMet = myActive >= minActive
     val incomeMet = myRefIncome >= minIncome
     val enrolled = activeMet && incomeMet
 
-    val top10 = state.referralContest.take(10)
+    val top10 = contestRefEntries.take(10)
 
     val infoTitle = if (strings.isBengali) "রেফারেল কনটেস্ট নিয়মাবলি" else "Referral Contest Policy"
     val infoBullets = if (strings.isBengali) {
@@ -599,70 +672,159 @@ private fun ReferralContestTab(
             )
         }
 
-        if (top10.isEmpty()) {
-            item {
-                EmptyStateCard(
-                    icon = Icons.Filled.GroupAdd,
-                    message = if (strings.isBengali) "এখনও কোনো রেফারেল কনটেস্ট এন্ট্রি নেই।" else "No referral contest entries yet.",
-                )
-            }
-        } else {
-            itemsIndexed(top10, key = { _, e -> e.userId }) { idx, entry ->
-                val rank = idx + 1
-                val qualified = entry.activeReferrals >= minActive && entry.referralIncome >= minIncome
-                val effectiveEarned = if (entry.userId == myUid) maxOf(entry.totalEarned, myTotalEarned) else entry.totalEarned
-                val level = LeafLevels.resolve(effectiveEarned).current
-                val rankColor = when (rank) {
-                    1 -> Color(0xFFD4A03E)
-                    2 -> Color(0xFF94A3B8)
-                    3 -> Color(0xFFB87333)
-                    else -> MaterialTheme.colorScheme.primary
-                }
-                GlassCard(
-                    cornerRadius = 16.dp,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                    accentBorder = if (rank <= 3) rankColor else null,
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "#$rank",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = rankColor,
-                            modifier = Modifier.width(34.dp),
+        item {
+            val isGated = !enrolled || phase == ContestPhase.UPCOMING || phase == ContestPhase.STARTS_SOON
+            GatedLeaderboardBox(
+                isLocked = isGated,
+                lockTitle = when {
+                    !enrolled -> if (strings.isBengali) "যোগ্যতা অপূর্ণ (Ineligible)" else "Ineligible — Locked"
+                    phase == ContestPhase.UPCOMING -> if (strings.isBengali) "কনটেস্ট এখনও শুরু হয়নি" else "Contest Not Started Yet"
+                    else -> if (strings.isBengali) "শীঘ্রই শুরু হবে" else "Starts Soon"
+                },
+                lockSubtitle = when {
+                    !enrolled -> if (strings.isBengali) {
+                        "প্রয়োজন: $minActive সক্রিয় রেফারেল ও ${AppConstants.formatCoins(minIncome)} পাতা আয়।"
+                    } else {
+                        "Need $minActive active referrals & ${AppConstants.formatCoins(minIncome)} leaves referral income."
+                    }
+                    cfg.contestRefStartMs > nowMs -> formatCountdownShort(cfg.contestRefStartMs - nowMs, strings.isBengali)
+                    else -> if (strings.isBengali) "শুরু হলেই র‍্যাংকিং আনলক হবে" else "Rankings unlock when contest starts"
+                },
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (top10.isEmpty()) {
+                        EmptyStateCard(
+                            icon = Icons.Filled.GroupAdd,
+                            message = if (strings.isBengali) "এখনও কোনো যোগ্য রেফারেল প্রতিযোগী নেই।" else "No eligible referral contest entries yet.",
                         )
-                        LeafLevelBadge(level = level, size = 32.dp, showLevelPill = false)
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(
-                                    text = entry.maskedName.ifBlank { "Pl***r" },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
-                                if (qualified) {
-                                    StatusChip(text = if (strings.isBengali) "যোগ্য" else "Qualified", color = ElectricEmerald)
+                    } else {
+                        top10.forEachIndexed { idx, entry ->
+                            val rank = idx + 1
+                            val effectiveEarned = if (entry.userId == myUid) maxOf(entry.totalEarned, myTotalEarned) else entry.totalEarned
+                            val level = LeafLevels.resolve(effectiveEarned).current
+                            val rankColor = when (rank) {
+                                1 -> Color(0xFFD4A03E)
+                                2 -> Color(0xFF94A3B8)
+                                3 -> Color(0xFFB87333)
+                                else -> MaterialTheme.colorScheme.primary
+                            }
+                            GlassCard(
+                                cornerRadius = 16.dp,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                accentBorder = if (rank <= 3) rankColor else null,
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "#$rank",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = rankColor,
+                                        modifier = Modifier.width(34.dp),
+                                    )
+                                    LeafLevelBadge(level = level, size = 32.dp, showLevelPill = false)
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(
+                                                text = entry.maskedName.ifBlank { "Pl***r" },
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false),
+                                            )
+                                            StatusChip(text = if (strings.isBengali) "যোগ্য" else "Qualified", color = ElectricEmerald)
+                                        }
+                                        Text(
+                                            text = "${entry.activeReferrals} active • ${AppConstants.formatCoins(entry.referralIncome)} ${strings.coinsLabel}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                             }
-                            Text(
-                                text = "${entry.activeReferrals} active • ${AppConstants.formatCoins(entry.referralIncome)} ${strings.coinsLabel}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
                         }
                     }
                 }
             }
         }
         item { Spacer(Modifier.height(14.dp)) }
+    }
+}
+
+private fun formatCountdownShort(remainingMs: Long, isBn: Boolean): String {
+    val totalSec = (remainingMs / 1000L).coerceAtLeast(0L)
+    val d = totalSec / 86400
+    val h = (totalSec % 86400) / 3600
+    val m = (totalSec % 3600) / 60
+    val s = totalSec % 60
+    return if (isBn) {
+        "শুরু হতে বাকি: ${d}দি ${h}ঘ ${m}মি ${s}সে"
+    } else {
+        "Starts in: ${d}d ${h}h ${m}m ${s}s"
+    }
+}
+
+@Composable
+private fun GatedLeaderboardBox(
+    isLocked: Boolean,
+    lockTitle: String,
+    lockSubtitle: String,
+    content: @Composable () -> Unit,
+) {
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (isLocked) Modifier.blur(12.dp) else Modifier),
+        ) {
+            content()
+        }
+        if (isLocked) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.72f))
+                    .padding(20.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(CircleShape)
+                            .background(AmberGold.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Lock,
+                            contentDescription = null,
+                            tint = AmberGold,
+                            modifier = Modifier.size(26.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = lockTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = lockSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
     }
 }
 
