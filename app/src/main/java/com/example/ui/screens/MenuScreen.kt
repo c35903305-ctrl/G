@@ -22,6 +22,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Article
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.GroupAdd
@@ -78,6 +79,7 @@ fun MenuScreen(
     onOpenLeaderboard: () -> Unit,
     onOpenWallet: () -> Unit,
     onOpenNotifications: () -> Unit,
+    onOpenAirdrop: () -> Unit = {},
     onOpenRoadmap: () -> Unit = {},
     onSetTheme: (ThemeMode) -> Unit,
     onSetLanguage: (AppLanguage) -> Unit,
@@ -311,6 +313,17 @@ fun MenuScreen(
             },
             onClick = onOpenProfile,
             testTag = "menu_item_referral",
+        )
+
+        MenuLinkCard(
+            icon = Icons.Filled.AutoAwesome,
+            tint = AmberGold,
+            title = if (strings.isBengali) "ক্রিপ্টো এয়ারড্রপ" else "Crypto Airdrop",
+            subtitle = if (strings.isBengali) "শীঘ্রই আসছে — বিস্তারিত দেখুন" else "Launching soon — preview & roadmap",
+            badgeText = if (strings.isBengali) "শীঘ্রই" else "Soon",
+            badgeColor = AmberGold,
+            onClick = onOpenAirdrop,
+            testTag = "menu_item_airdrop",
         )
 
         MenuLinkCard(

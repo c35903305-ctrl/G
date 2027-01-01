@@ -205,26 +205,13 @@ fun GamesScreen(
                 scrimColors = listOf(Color(0xD60C3D2B), Color(0x9E126347), Color(0x66126347)),
                 accentColor = Color(0xFF103D2B),
                 accentPillBg = Color(0xFF8CE0B2),
-                onClick = { if (!checkedInToday && !state.isBusy) onClaimCheckIn() },
+                onClick = {
+                    if (!checkedInToday && !state.isBusy) {
+                        pendingReward = PendingReward(TaskType.CHECK_IN, checkInUserCoins, checkInUserCoins)
+                    }
+                },
                 testTag = "earn_card_checkin",
             )
-
-            if (cfg.socialEnabled) {
-                EarnSectionGraphicCard(
-                    title = if (isBn) "সোশ্যাল (Instagram)" else "Social (Instagram)",
-                    description = if (isBn) "লাইক ও ফলো করে দ্রুত আয় করুন" else "Instagram Like & Follow tasks",
-                    badgeText = if (isBn) "শুধু Instagram" else "Instagram Only",
-                    actionText = if (isBn) "খুলুন" else "Open",
-                    icon = Icons.Filled.Favorite,
-                    drawableRes = R.drawable.img_earn_social_bg,
-                    baseColor = Color(0xFF7B2158),
-                    scrimColors = listOf(Color(0xDA5E1642), Color(0xA6912867), Color(0x66B83A84)),
-                    accentColor = Color(0xFF5E1642),
-                    accentPillBg = Color(0xFFFFD6EC),
-                    onClick = onOpenSocialLikes,
-                    testTag = "earn_card_social",
-                )
-            }
 
             if (cfg.offerwallEnabled) {
                 EarnSectionGraphicCard(
@@ -376,12 +363,17 @@ fun GamesScreen(
         RewardedAdGateDialog(
             adNetwork = cfg.adNetwork,
             rewardPreviewCoins = reward.userCoins,
-            onDismissCancelled = { pendingReward = null },
+            adAppId = cfg.adAppId.ifBlank { com.example.core.StartIoAdManager.DEFAULT_APP_ID },
+            onDismissCancelled = { _ -> pendingReward = null },
             onAdCompleted = {
                 pendingReward = null
-                // Trigger cooldown ONLY for this specific game!
-                onAdFinished(reward.type)
-                onClaimReward(reward.type, reward.grossCoins)
+                if (reward.type == TaskType.CHECK_IN) {
+                    onClaimCheckIn()
+                } else {
+                    // Trigger cooldown ONLY for this specific game!
+                    onAdFinished(reward.type)
+                    onClaimReward(reward.type, reward.grossCoins)
+                }
             },
         )
     }

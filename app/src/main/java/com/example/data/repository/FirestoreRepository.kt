@@ -1137,7 +1137,6 @@ class FirestoreRepository(context: Context) {
 
         val uRef = userRef(uid)
         val today = ServerTimeProvider.todayUtcIso()
-        val maxPerDay = config.maxWithdrawPerDay.coerceIn(1L, 20L)
         val reqId = "wd_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}"
         val reqRef = db.collection(AppConstants.WITHDRAW_COLLECTION).document(reqId)
 
@@ -1146,16 +1145,16 @@ class FirestoreRepository(context: Context) {
             val snap = tx.get(uRef)
             val user = snap.toObject(UserProfile::class.java) ?: error("Profile not found")
             if (user.banned) error("Account is suspended")
-            val effectiveMin = (if (user.withdrawCount == 0L) config.firstWithdrawMinCoins else config.subsequentWithdrawMinCoins)
-                .coerceAtLeast(10L)
+            val effectiveMin = option.effectiveMinCoins(
+                isFirstWithdraw = user.withdrawCount == 0L,
+                globalFirst = config.firstWithdrawMinCoins,
+                globalSubsequent = config.subsequentWithdrawMinCoins,
+            )
             if (coins < effectiveMin) {
                 error("Minimum withdraw is ${AppConstants.formatCoins(effectiveMin, config.coinsPerUsd)} Leaves")
             }
             if (user.coins + 1e-9 < coins.toDouble()) error("Insufficient balance")
             val usedToday = user.withdrawsUsedToday(today)
-            if (usedToday >= maxPerDay) {
-                error("Daily withdraw limit reached ($usedToday/$maxPerDay). Try again tomorrow.")
-            }
             val nextWithdrawToday = if (user.withdrawTodayDate == today) usedToday + 1L else 1L
             val nextWithdrawCount = (user.withdrawCount + 1L).coerceAtLeast(1L)
             userNameForAlert = user.displayName

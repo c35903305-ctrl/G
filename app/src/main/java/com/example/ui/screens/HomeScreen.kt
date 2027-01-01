@@ -101,6 +101,8 @@ private data class HomeOfferItem(
     val clickUrl: String,
     val rewardLeaves: Double,
     val category: String,
+    val isMultiStep: Boolean = false,
+    val tags: List<String> = emptyList(),
 )
 
 @Composable
@@ -151,6 +153,14 @@ fun HomeScreen(
                 if (arr != null) {
                     for (i in 0 until arr.length()) {
                         val o = arr.optJSONObject(i) ?: continue
+                        val tagsArr = o.optJSONArray("tags")
+                        val parsedTags = mutableListOf<String>()
+                        if (tagsArr != null) {
+                            for (j in 0 until tagsArr.length()) {
+                                val t = tagsArr.optString(j).trim()
+                                if (t.isNotEmpty()) parsedTags += t
+                            }
+                        }
                         parsed += HomeOfferItem(
                             id = o.optString("id", i.toString()),
                             title = o.optString("title", "Offer"),
@@ -159,6 +169,8 @@ fun HomeScreen(
                             clickUrl = o.optString("clickUrl"),
                             rewardLeaves = o.optDouble("rewardLeaves", 0.0),
                             category = o.optString("category", "Offer"),
+                            isMultiStep = o.optBoolean("isMultiStep", false),
+                            tags = parsedTags,
                         )
                     }
                 }
@@ -358,13 +370,13 @@ fun HomeScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             LeafTokenIcon(size = 36.dp, contentDescription = strings.coinsLabel)
                             Spacer(Modifier.width(10.dp))
-                            Text(
-                                text = AppConstants.formatCoins(coins, cfg.coinsPerUsd),
-                                style = MaterialTheme.typography.displaySmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                            com.example.ui.components.CollapsibleBalanceText(
+                                leaves = coins,
+                                style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
+                                mainColor = Color.White,
+                                decimalColor = Color(0xFFB5CEC1),
+                                suffix = "",
+                                testTag = "home_balance_collapsible",
                                 modifier = Modifier.weight(1f, fill = false),
                             )
                         }
@@ -669,9 +681,16 @@ fun HomeScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 items(topOffers, key = { it.id }) { offer ->
+                                    val offerTags = buildList {
+                                        if (offer.isMultiStep && offer.tags.none { it.contains("multi", ignoreCase = true) }) {
+                                            add("Multi-step")
+                                        }
+                                        addAll(offer.tags)
+                                        if (isEmpty() && offer.category.isNotBlank()) add(offer.category)
+                                    }
                                     FeaturedHorizontalCard(
                                         title = offer.title,
-                                        subtitle = offer.category.ifBlank { "Offer" },
+                                        tags = offerTags,
                                         imageUrl = offer.imageUrl,
                                         rewardLeaves = offer.rewardLeaves,
                                         coinsPerUsd = cfg.coinsPerUsd,
@@ -803,7 +822,7 @@ fun HomeScreen(
                                 val left = (task.totalSlots - task.usedSlots).coerceAtLeast(0)
                                 FeaturedHorizontalCard(
                                     title = task.name,
-                                    subtitle = if (isBn) "$left স্লট বাকি" else "$left spots left",
+                                    tags = task.tags.ifEmpty { listOf(if (isBn) "$left স্লট" else "$left left") },
                                     imageUrl = task.logoUrl,
                                     rewardLeaves = rewardLeaves,
                                     coinsPerUsd = coinsPerUsd,
@@ -818,191 +837,14 @@ fun HomeScreen(
                 }
             }
         }
-
-        // ROW 3: BLURRED CRYPTO AIRDROP PREVIEW CARD
-        item(key = "home_airdrop_preview") {
-            AirdropPreviewCard(
-                isBn = isBn,
-                onViewRoadmap = onOpenRoadmap,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
-        }
     }
-    }
-}
-
-@Composable
-private fun AirdropPreviewCard(
-    isBn: Boolean,
-    onViewRoadmap: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val dark = isAppDarkTheme()
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = if (isBn) "ক্রিপ্টো এয়ারড্রপ" else "Crypto Airdrop",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = Color.White,
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(22.dp)),
-        ) {
-            // Blurred decorative background preview (no fake claimable balances or promised dates)
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = if (dark) Color(0xFF13261C) else Color(0xFF164A36),
-                border = BorderStroke(1.dp, Color(0xFF7FE0B6).copy(alpha = 0.25f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .blur(12.dp),
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF8CE0B2).copy(alpha = 0.28f)),
-                            )
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(120.dp)
-                                        .height(14.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.White.copy(alpha = 0.28f)),
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .width(84.dp)
-                                        .height(10.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFF8CE0B2).copy(alpha = 0.24f)),
-                                )
-                            }
-                        }
-                        Box(
-                            modifier = Modifier
-                                .width(72.dp)
-                                .height(28.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFFFFD166).copy(alpha = 0.30f)),
-                        )
-                    }
-                    LinearProgressIndicator(
-                        progress = { 0.62f },
-                        color = Color(0xFF7FE0B6),
-                        trackColor = Color.White.copy(alpha = 0.16f),
-                        strokeCap = StrokeCap.Round,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(10.dp)
-                            .clip(CircleShape),
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        repeat(3) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(42.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color.White.copy(alpha = 0.14f)),
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Frosted overlay with lock badge, message & View Roadmap button
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color(0xCC0D281D),
-                                Color(0xDD0A1F16),
-                            ),
-                        )
-                    )
-                    .padding(horizontal = 20.dp, vertical = 18.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(46.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF8CE0B2).copy(alpha = 0.20f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Lock,
-                            contentDescription = null,
-                            tint = Color(0xFF8CE0B2),
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                    Text(
-                        text = if (isBn) "আমাদের ক্রিপ্টো এয়ারড্রপ শীঘ্রই আসছে" else "Our crypto airdrop launches soon",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Button(
-                        onClick = onViewRoadmap,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF8CE0B2),
-                            contentColor = Color(0xFF103D2B),
-                        ),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("home_airdrop_view_roadmap_btn"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.RocketLaunch,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (isBn) "রোডম্যাপ দেখুন" else "View Roadmap",
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 
 @Composable
 private fun FeaturedHorizontalCard(
     title: String,
-    subtitle: String,
+    tags: List<String>,
     imageUrl: String,
     rewardLeaves: Double,
     coinsPerUsd: Long,
@@ -1012,6 +854,7 @@ private fun FeaturedHorizontalCard(
     onClick: () -> Unit,
 ) {
     val dark = isAppDarkTheme()
+    val visibleTags = tags.filter { it.isNotBlank() }.take(2)
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(18.dp),
@@ -1019,77 +862,88 @@ private fun FeaturedHorizontalCard(
         shadowElevation = 3.dp,
         border = BorderStroke(1.dp, if (dark) Color(0xFF2D4033) else Color(0xFFE1ECE4)),
         modifier = Modifier
-            .width(166.dp)
+            .width(172.dp)
             .testTag(testTag),
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            // [Logo]
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(accent.copy(alpha = if (dark) 0.24f else 0.14f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (imageUrl.startsWith("http")) {
+                    AsyncImage(
+                        model = imageUrl,
+                        contentDescription = title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Icon(
+                        imageVector = fallbackIcon,
+                        contentDescription = title,
+                        tint = accent,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+            // Name
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            // ________
+            androidx.compose.material3.HorizontalDivider(
+                thickness = 1.dp,
+                color = if (dark) Color(0xFF2D4033) else Color(0xFFE4ECE7),
+            )
+            // Price + [multistep or tag]
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(accent.copy(alpha = if (dark) 0.24f else 0.14f)),
-                    contentAlignment = Alignment.Center,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier.weight(1f, fill = false),
                 ) {
-                    if (imageUrl.startsWith("http")) {
-                        AsyncImage(
-                            model = imageUrl,
-                            contentDescription = title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        Icon(
-                            imageVector = fallbackIcon,
-                            contentDescription = title,
-                            tint = accent,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
+                    LeafTokenIcon(size = 13.dp)
+                    Text(
+                        text = AppConstants.formatCoins(rewardLeaves, coinsPerUsd),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (dark) Color(0xFF8CE0B2) else accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
-                Surface(
-                    shape = CircleShape,
-                    color = accent.copy(alpha = if (dark) 0.24f else 0.14f),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                visibleTags.firstOrNull()?.let { tag ->
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = accent.copy(alpha = if (dark) 0.22f else 0.12f),
                     ) {
-                        LeafTokenIcon(size = 13.dp)
                         Text(
-                            text = "+${AppConstants.formatCoins(rewardLeaves, coinsPerUsd)}",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = if (dark) Color.White else accent,
+                            text = tag,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (dark) Color(0xFFD5F2E5) else accent,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                         )
                     }
                 }
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
         }
     }

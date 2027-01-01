@@ -100,9 +100,6 @@ fun WithdrawScreen(
     val cfg = state.config
     val balance = state.user?.coins ?: 0.0
     val isFirstWithdraw = (state.user?.withdrawCount ?: 0L) == 0L
-    val ruleMinLeaves = (if (isFirstWithdraw) cfg.firstWithdrawMinCoins else cfg.subsequentWithdrawMinCoins)
-        .coerceAtLeast(10L)
-    val ruleMinUsdFmt = AppConstants.formatCoins(ruleMinLeaves, cfg.coinsPerUsd)
     val enabledOptions = remember(cfg.withdrawOptions) {
         cfg.withdrawOptions.filter { it.enabled }.ifEmpty { WithdrawOption.defaults() }
     }
@@ -111,21 +108,19 @@ fun WithdrawScreen(
         selectedOptionId?.let { id -> enabledOptions.firstOrNull { it.id == id } }
     }
 
-    val maxPerDay = cfg.maxWithdrawPerDay.coerceIn(1L, 20L)
-    val usedToday = state.user?.withdrawsUsedToday(ServerTimeProvider.todayUtcIso()) ?: 0L
-    val dailyLimitReached = usedToday >= maxPerDay
-
     if (selectedOption != null) {
+        val methodMinLeaves = selectedOption.effectiveMinCoins(
+            isFirstWithdraw = isFirstWithdraw,
+            globalFirst = cfg.firstWithdrawMinCoins,
+            globalSubsequent = cfg.subsequentWithdrawMinCoins,
+        )
         // Step 2: Dedicated Withdraw Form Page for the selected method
         WithdrawFormPage(
             option = selectedOption,
             state = state,
             balance = balance,
-            ruleMinLeaves = ruleMinLeaves,
+            ruleMinLeaves = methodMinLeaves,
             isFirstWithdraw = isFirstWithdraw,
-            usedToday = usedToday,
-            maxPerDay = maxPerDay,
-            dailyLimitReached = dailyLimitReached,
             savedAccount = getSavedAccount(selectedOption.id),
             onSubmit = { account, amount ->
                 onSubmitWithdraw(selectedOption, account, amount)
@@ -199,36 +194,37 @@ fun WithdrawScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 LeafTokenIcon(size = 22.dp, contentDescription = strings.coinsLabel)
                                 Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = AppConstants.formatCoins(balance, cfg.coinsPerUsd),
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                com.example.ui.components.CollapsibleBalanceText(
+                                    leaves = balance,
+                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                    mainColor = MaterialTheme.colorScheme.onSurface,
+                                    decimalColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    suffix = "",
+                                    testTag = "withdraw_balance_collapsible",
                                 )
                             }
                         }
-                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            StatusChip(
-                                text = "${strings.withdrawLimitToday} $usedToday / $maxPerDay",
-                                color = if (dailyLimitReached) MaterialTheme.colorScheme.error else ElectricEmerald,
-                            )
-                            StatusChip(
-                                text = if (isFirstWithdraw) {
-                                    if (isBn) "১ম মিনিমাম: $ruleMinUsdFmt" else "1st Min: $ruleMinUsdFmt"
-                                } else {
-                                    if (isBn) "মিনিমাম: $ruleMinUsdFmt" else "Min: $ruleMinUsdFmt"
-                                },
-                                color = CyberCyan,
-                            )
-                        }
+                        StatusChip(
+                            text = if (isFirstWithdraw) {
+                                if (isBn) "১ম উইথড্র" else "1st Withdraw"
+                            } else {
+                                if (isBn) "পরবর্তী উইথড্র" else "Next Withdraw"
+                            },
+                            color = CyberCyan,
+                        )
                     }
                 }
             }
 
             items(enabledOptions, key = { it.id }) { opt ->
+                val optMin = opt.effectiveMinCoins(
+                    isFirstWithdraw = isFirstWithdraw,
+                    globalFirst = cfg.firstWithdrawMinCoins,
+                    globalSubsequent = cfg.subsequentWithdrawMinCoins,
+                )
                 WithdrawMethodListCard(
                     option = opt,
-                    effectiveMin = ruleMinLeaves,
+                    effectiveMin = optMin,
                     coinsPerUsd = cfg.coinsPerUsd,
                     hasSavedAccount = getSavedAccount(opt.id).isNotBlank(),
                     isBn = isBn,
@@ -407,9 +403,6 @@ private fun WithdrawFormPage(
     balance: Double,
     ruleMinLeaves: Long,
     isFirstWithdraw: Boolean,
-    usedToday: Long,
-    maxPerDay: Long,
-    dailyLimitReached: Boolean,
     savedAccount: String,
     onSubmit: (String, Long) -> Unit,
     onOpenSupport: () -> Unit,
@@ -443,7 +436,7 @@ private fun WithdrawFormPage(
         "${ProfitCalculator.floor4(enteredUsd)} ${option.currency}"
     }
     val isValidAcc = AppConstants.isValidWithdrawAddress(option.currency, option.network, accountInput)
-    val canSubmit = !state.isBusy && !dailyLimitReached && isValidAcc && coinsLong >= ruleMinLeaves && enteredLeaves <= (balance + 1e-6)
+    val canSubmit = !state.isBusy && isValidAcc && coinsLong >= ruleMinLeaves && enteredLeaves <= (balance + 1e-6)
 
     Column(modifier = Modifier.fillMaxSize()) {
         Surface(
@@ -515,10 +508,6 @@ private fun WithdrawFormPage(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                StatusChip(
-                                    text = "${strings.withdrawLimitToday} $usedToday / $maxPerDay",
-                                    color = if (dailyLimitReached) MaterialTheme.colorScheme.error else ElectricEmerald,
-                                )
                                 StatusChip(
                                     text = if (isFirstWithdraw) {
                                         if (isBn) "১ম মিনিমাম: $minLeavesFormatted" else "1st Min: $minLeavesFormatted"
@@ -649,15 +638,6 @@ private fun WithdrawFormPage(
                         Text(estReceive, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                     }
                     Spacer(Modifier.height(14.dp))
-                    if (dailyLimitReached) {
-                        Text(
-                            text = strings.withdrawLimitReached,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                        Spacer(Modifier.height(10.dp))
-                    }
                     Button(
                         onClick = { onSubmit(accountInput.trim(), coinsLong) },
                         enabled = canSubmit,

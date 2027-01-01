@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.coinmint.qxrkmz"
     minSdk = 24
     targetSdk = 37
-    versionCode = 27
-    versionName = "2.16"
+    versionCode = 28
+    versionName = "2.17"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -125,6 +125,7 @@ dependencies {
   // implementation(libs.play.services.location)
   implementation(libs.retrofit)
   implementation(libs.androidx.work.runtime.ktx)
+  implementation("com.startapp:inapp-sdk:6.+")
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)

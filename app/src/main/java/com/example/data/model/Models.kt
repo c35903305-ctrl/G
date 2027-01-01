@@ -8,11 +8,8 @@ import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
 
 enum class AdNetworkType(val label: String) {
-    TEST("Test Mode"),
-    ADMOB("AdMob"),
-    UNITY("Unity Ads"),
-    APPLOVIN("AppLovin MAX"),
     STARTIO("Start.io"),
+    TEST("Test Mode"),
 }
 
 enum class TaskType {
@@ -60,17 +57,38 @@ data class WithdrawOption(
     val network: String = "",
     val currency: String = "BDT",
     val minCoins: Long = 1000L,
+    val firstWithdrawMinCoins: Long = 0L,
+    val subsequentWithdrawMinCoins: Long = 0L,
     val enabled: Boolean = true,
     val logoUrl: String = "",
     val description: String = "",
     val policy: String = "",
 ) {
+    fun effectiveMinCoins(isFirstWithdraw: Boolean, globalFirst: Long, globalSubsequent: Long): Long {
+        val candidate = if (isFirstWithdraw) {
+            when {
+                firstWithdrawMinCoins > 0L -> firstWithdrawMinCoins
+                minCoins > 0L -> minCoins
+                else -> globalFirst
+            }
+        } else {
+            when {
+                subsequentWithdrawMinCoins > 0L -> subsequentWithdrawMinCoins
+                minCoins > 0L -> minCoins
+                else -> globalSubsequent
+            }
+        }
+        return candidate.coerceAtLeast(10L)
+    }
+
     fun toMap(): Map<String, Any> = mapOf(
         "id" to id,
         "label" to label,
         "network" to network,
         "currency" to currency,
         "minCoins" to minCoins,
+        "firstWithdrawMinCoins" to firstWithdrawMinCoins.coerceAtLeast(0L),
+        "subsequentWithdrawMinCoins" to subsequentWithdrawMinCoins.coerceAtLeast(0L),
         "enabled" to enabled,
         "logoUrl" to logoUrl.trim().take(600),
         "description" to description.trim().take(300),
@@ -79,11 +97,11 @@ data class WithdrawOption(
 
     companion object {
         fun defaults(): List<WithdrawOption> = listOf(
-            WithdrawOption(id = "bkash_bdt", label = "bKash", network = "Mobile Banking", currency = "BDT", minCoins = 1000L, enabled = true),
-            WithdrawOption(id = "nagad_bdt", label = "Nagad", network = "Mobile Banking", currency = "BDT", minCoins = 1000L, enabled = true),
-            WithdrawOption(id = "usdt_trc20", label = "USDT", network = "TRC20", currency = "USDT", minCoins = 2000L, enabled = true),
-            WithdrawOption(id = "usdt_bep20", label = "USDT", network = "BEP20", currency = "USDT", minCoins = 2000L, enabled = true),
-            WithdrawOption(id = "trx_trc20", label = "TRX", network = "TRC20", currency = "USDT", minCoins = 1500L, enabled = true),
+            WithdrawOption(id = "bkash_bdt", label = "bKash", network = "Mobile Banking", currency = "BDT", minCoins = 1000L, firstWithdrawMinCoins = 500L, subsequentWithdrawMinCoins = 1000L, enabled = true),
+            WithdrawOption(id = "nagad_bdt", label = "Nagad", network = "Mobile Banking", currency = "BDT", minCoins = 1000L, firstWithdrawMinCoins = 500L, subsequentWithdrawMinCoins = 1000L, enabled = true),
+            WithdrawOption(id = "usdt_trc20", label = "USDT", network = "TRC20", currency = "USDT", minCoins = 2000L, firstWithdrawMinCoins = 1000L, subsequentWithdrawMinCoins = 2000L, enabled = true),
+            WithdrawOption(id = "usdt_bep20", label = "USDT", network = "BEP20", currency = "USDT", minCoins = 2000L, firstWithdrawMinCoins = 1000L, subsequentWithdrawMinCoins = 2000L, enabled = true),
+            WithdrawOption(id = "trx_trc20", label = "TRX", network = "TRC20", currency = "USDT", minCoins = 1500L, firstWithdrawMinCoins = 1000L, subsequentWithdrawMinCoins = 1500L, enabled = true),
         )
 
         @Suppress("UNCHECKED_CAST")
@@ -94,6 +112,8 @@ data class WithdrawOption(
                 network = map["network"] as? String ?: "",
                 currency = map["currency"] as? String ?: "BDT",
                 minCoins = (map["minCoins"] as? Number)?.toLong() ?: 1000L,
+                firstWithdrawMinCoins = (map["firstWithdrawMinCoins"] as? Number)?.toLong() ?: 0L,
+                subsequentWithdrawMinCoins = (map["subsequentWithdrawMinCoins"] as? Number)?.toLong() ?: 0L,
                 enabled = map["enabled"] as? Boolean ?: true,
                 logoUrl = (map["logoUrl"] as? String).orEmpty().trim(),
                 description = (map["description"] as? String).orEmpty().trim(),
@@ -137,8 +157,8 @@ data class AppConfig(
     val subsequentWithdrawMinCoins: Long = 1000L,
     val maxWithdrawPerDay: Long = 3L,
     val withdrawOptions: List<WithdrawOption> = WithdrawOption.defaults(),
-    val adNetwork: String = AdNetworkType.TEST.name,
-    val adAppId: String = "",
+    val adNetwork: String = AdNetworkType.STARTIO.name,
+    val adAppId: String = "211422730",
     val adRewardedUnitId: String = "",
     val securityEnforceVpn: Boolean = true,
     val securityEnforceAdBlock: Boolean = true,
@@ -254,10 +274,10 @@ data class AppConfig(
         "minWithdrawCoins" to minWithdrawCoins.coerceIn(10L, 1000000L),
         "firstWithdrawMinCoins" to firstWithdrawMinCoins.coerceIn(10L, 1000000L),
         "subsequentWithdrawMinCoins" to subsequentWithdrawMinCoins.coerceIn(10L, 1000000L),
-        "maxWithdrawPerDay" to maxWithdrawPerDay.coerceIn(1L, 20L),
+        "maxWithdrawPerDay" to maxWithdrawPerDay.coerceIn(0L, 100L),
         "withdrawOptions" to withdrawOptions.ifEmpty { WithdrawOption.defaults() }.take(20).map { it.toMap() },
-        "adNetwork" to (AdNetworkType.entries.firstOrNull { it.name == adNetwork }?.name ?: AdNetworkType.TEST.name),
-        "adAppId" to adAppId.trim().take(200),
+        "adNetwork" to (AdNetworkType.entries.firstOrNull { it.name == adNetwork }?.name ?: AdNetworkType.STARTIO.name),
+        "adAppId" to adAppId.trim().take(200).ifBlank { "211422730" },
         "adRewardedUnitId" to adRewardedUnitId.trim().take(200),
         "securityEnforceVpn" to securityEnforceVpn,
         "securityEnforceAdBlock" to securityEnforceAdBlock,
@@ -382,10 +402,10 @@ data class AppConfig(
                 minWithdrawCoins = (raw["minWithdrawCoins"] as? Number)?.toLong() ?: 1000L,
                 firstWithdrawMinCoins = ((raw["firstWithdrawMinCoins"] as? Number)?.toLong() ?: 500L).coerceIn(10L, 1000000L),
                 subsequentWithdrawMinCoins = ((raw["subsequentWithdrawMinCoins"] as? Number)?.toLong() ?: 1000L).coerceIn(10L, 1000000L),
-                maxWithdrawPerDay = ((raw["maxWithdrawPerDay"] as? Number)?.toLong() ?: 3L).coerceIn(1L, 20L),
+                maxWithdrawPerDay = ((raw["maxWithdrawPerDay"] as? Number)?.toLong() ?: 0L).coerceIn(0L, 100L),
                 withdrawOptions = parsedOpts,
-                adNetwork = raw["adNetwork"] as? String ?: AdNetworkType.TEST.name,
-                adAppId = raw["adAppId"] as? String ?: "",
+                adNetwork = AdNetworkType.entries.firstOrNull { it.name == (raw["adNetwork"] as? String) }?.name ?: AdNetworkType.STARTIO.name,
+                adAppId = (raw["adAppId"] as? String).orEmpty().trim().ifBlank { "211422730" },
                 adRewardedUnitId = raw["adRewardedUnitId"] as? String ?: "",
                 securityEnforceVpn = raw["securityEnforceVpn"] as? Boolean ?: true,
                 securityEnforceAdBlock = raw["securityEnforceAdBlock"] as? Boolean ?: true,

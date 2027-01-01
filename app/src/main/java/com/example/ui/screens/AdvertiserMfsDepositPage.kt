@@ -206,7 +206,7 @@ fun AdvertiserMfsDepositPage(
     var activeRequest by remember { mutableStateOf(initialRequest) }
     var creating by remember { mutableStateOf(false) }
     var checkingStatus by remember { mutableStateOf(false) }
-    var showTrxBox by remember { mutableStateOf(initialRequest?.trxId?.isNotBlank() == true) }
+    var showTrxBox by remember { mutableStateOf(true) }
     var trxInput by remember { mutableStateOf(initialRequest?.trxId.orEmpty()) }
     var verifyingTrx by remember { mutableStateOf(false) }
 
@@ -384,9 +384,9 @@ fun AdvertiserMfsDepositPage(
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
                         text = if (isBn) {
-                            "নিচের তথ্যে ঠিক পরিমাণ টাকা ও রেফারেন্স কোডসহ $brandName সেন্ড মানি করুন:"
+                            "নিচের নাম্বারে ঠিক পরিমাণ টাকা $brandName সেন্ড মানি করুন এবং Transaction ID (TrxID) নিচে বসান:"
                         } else {
-                            "Send the exact amount with the Reference Code below via $brandName:"
+                            "Send the exact amount via $brandName Send Money and paste the Transaction ID (TrxID) below:"
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
@@ -420,25 +420,10 @@ fun AdvertiserMfsDepositPage(
                             copiedField = "AMOUNT"
                         },
                     )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-
-                    MfsCopyRow(
-                        label = if (isBn) "রেফারেন্স কোড (অবশ্যই দিন!)" else "Reference Code (REQUIRED!)",
-                        value = currentReq.referenceCode,
-                        copied = copiedField == "REF",
-                        accent = brandColor,
-                        dark = dark,
-                        monospace = true,
-                        testTag = "adv_mfs_copy_ref_btn",
-                        onCopy = {
-                            clipboard.setText(AnnotatedString(currentReq.referenceCode))
-                            copiedField = "REF"
-                        },
-                    )
                 }
             }
 
-            // Friendly instructions box (explicitly no expiry)
+            // Numbered step-by-step instructions (bKash vs Nagad)
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = brandColor.copy(alpha = if (dark) 0.14f else 0.07f),
@@ -446,6 +431,8 @@ fun AdvertiserMfsDepositPage(
                 contentColor = cardContentColor,
                 modifier = Modifier.fillMaxWidth(),
             ) {
+                val appNameBn = if (isBkash) "বিকাশ" else "নগদ"
+                val appNameEn = if (isBkash) "bKash" else "Nagad"
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Icon(Icons.Filled.Info, contentDescription = null, tint = brandColor, modifier = Modifier.size(18.dp))
@@ -457,15 +444,15 @@ fun AdvertiserMfsDepositPage(
                     }
                     Text(
                         text = if (isBn) {
-                            "১. উপরের $brandName নাম্বারে ঠিক ৳${String.format(Locale.US, "%.2f", currentReq.amountBdt)} পাঠান।\n" +
-                                "২. Reference বক্সে অবশ্যই ${currentReq.referenceCode} লিখুন।\n" +
-                                "৩. পেমেন্ট সম্পন্ন হলে অটোমেটিক ভেরিফাই হয়ে ব্যালেন্স যোগ হবে।\n" +
-                                "৪. এই অনুরোধটির কোনো সময়সীমা নেই — নিশ্চিন্তে পেমেন্ট করুন।"
+                            "1. $appNameBn অ্যাপে গিয়ে সেন্ড মানি (Send Money) অপশনে ক্লিক করুন।\n" +
+                                "2. নাম্বার এর জায়গায় এই নাম্বারটি বসান: ${currentReq.receiveNumber}\n" +
+                                "3. Amount এর জায়গায় ঠিক এই অ্যামাউন্ট বসান: ৳${String.format(Locale.US, "%.2f", currentReq.amountBdt)}\n" +
+                                "4. Send Money সম্পন্ন করে প্রাপ্ত Transaction ID (TrxID) কপি করে নিচের বক্সে বসিয়ে ভেরিফাই করুন।"
                         } else {
-                            "1. Send exactly ৳${String.format(Locale.US, "%.2f", currentReq.amountBdt)} to the $brandName number above.\n" +
-                                "2. Enter ${currentReq.referenceCode} in the Reference field.\n" +
-                                "3. Once received, your balance is credited automatically.\n" +
-                                "4. No expiry window applies to this deposit request."
+                            "1. Open your $appNameEn app and tap Send Money.\n" +
+                                "2. Enter this receive number: ${currentReq.receiveNumber}\n" +
+                                "3. Enter the exact amount: ৳${String.format(Locale.US, "%.2f", currentReq.amountBdt)}\n" +
+                                "4. Complete Send Money, copy the Transaction ID (TrxID), and submit it below to verify."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -543,31 +530,13 @@ fun AdvertiserMfsDepositPage(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Surface(
-                            onClick = { showTrxBox = !showTrxBox },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("adv_mfs_toggle_trxid_btn"),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(
-                                    text = if (isBn) "অটো ভেরিফাই হয়নি?" else "Not auto-verified?",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                Icon(
-                                    if (showTrxBox) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                                    contentDescription = if (showTrxBox) "Collapse" else "Expand",
-                                )
-                            }
-                        }
+                        Text(
+                            text = if (isBn) "Transaction ID (TrxID) দিয়ে ভেরিফাই করুন" else "Verify with Transaction ID (TrxID)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
 
-                        AnimatedVisibility(visible = showTrxBox) {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text(
                                     text = if (isBn) {
                                         "আপনার $brandName SMS বা অ্যাপ থেকে Transaction ID (TrxID) কপি করে নিচে বসান:"
@@ -609,10 +578,12 @@ fun AdvertiserMfsDepositPage(
                                                 if (!ok) {
                                                     if (st == "SUSPICIOUS" || st == "REJECTED") {
                                                         activeRequest = currentReq.copy(status = st, trxId = clean)
+                                                    } else if (st == "NOT_FOUND") {
+                                                        activeRequest = currentReq.copy(status = "WAITING_PAYMENT", trxId = clean)
                                                     }
                                                     errorMsg = msg.ifBlank {
-                                                        if (isBn) "TrxID যাচাই করা যায়নি। আবার চেষ্টা করুন বা সাপোর্টে যোগাযোগ করুন।"
-                                                        else "Could not verify TrxID. Please try again or contact support."
+                                                        if (isBn) "সঠিক Transaction ID পাওয়া যায়নি। আবার চেষ্টা করুন বা সাপোর্টে যোগাযোগ করুন।"
+                                                        else "Transaction ID not found. Please check and try again or contact support."
                                                     }
                                                 } else if (st == "VERIFIED") {
                                                     val creditedUsd = resp.optDouble("amountUsd", currentReq.amountUsd)
@@ -624,19 +595,22 @@ fun AdvertiserMfsDepositPage(
                                                     }
                                                     onVerified()
                                                 } else {
-                                                    // PENDING (either phone online awaiting SMS or offline exact Bengali message)
-                                                    val phoneOnline = resp.optBoolean("phoneOnline", true)
+                                                    val offlineMsg = if (isBkash) {
+                                                        "বিকাশ সার্ভার বিজি, একটু পর অটো ভেরিফাই না হলে আবার চেষ্টা করুন বা সাপোর্টে যোগাযোগ করুন।"
+                                                    } else {
+                                                        "নগদ সার্ভার বিজি, একটু পর অটো ভেরিফাই না হলে আবার চেষ্টা করুন বা সাপোর্টে যোগাযোগ করুন।"
+                                                    }
                                                     activeRequest = currentReq.copy(status = "PENDING", trxId = clean)
                                                     feedbackIsWarning = true
-                                                    feedbackMsg = if (!phoneOnline) {
-                                                        MFS_OFFLINE_MSG_BN
-                                                    } else {
-                                                        msg.ifBlank { MFS_OFFLINE_MSG_BN }
-                                                    }
+                                                    feedbackMsg = msg.ifBlank { offlineMsg }
                                                 }
                                             }.onFailure { err ->
-                                                // Network/server issue — keep calm and show friendly retry message
-                                                errorMsg = err.message ?: MFS_OFFLINE_MSG_BN
+                                                val offlineMsg = if (isBkash) {
+                                                    "বিকাশ সার্ভার বিজি, একটু পর অটো ভেরিফাই না হলে আবার চেষ্টা করুন বা সাপোর্টে যোগাযোগ করুন।"
+                                                } else {
+                                                    "নগদ সার্ভার বিজি, একটু পর অটো ভেরিফাই না হলে আবার চেষ্টা করুন বা সাপোর্টে যোগাযোগ করুন।"
+                                                }
+                                                errorMsg = err.message ?: offlineMsg
                                             }
                                             verifyingTrx = false
                                         }
@@ -654,7 +628,6 @@ fun AdvertiserMfsDepositPage(
                                         Text(if (isBn) "TrxID ভেরিফাই করুন" else "Verify TrxID", fontWeight = FontWeight.Bold)
                                     }
                                 }
-                            }
                         }
                     }
                 }

@@ -78,11 +78,19 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.text.KeyboardOptions
+import android.app.Activity
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.material3.CircularProgressIndicator
 import com.example.core.AppConstants
+import com.example.core.StartIoAdManager
 import com.example.core.LocalStrings
 import com.example.core.SecurityReport
 import com.example.data.model.AdNetworkType
@@ -496,17 +504,136 @@ fun EmptyStateCard(icon: ImageVector, message: String, modifier: Modifier = Modi
 }
 
 /**
- * Rewarded Ad Gate Dialog. Calls `onAdFinished` ONLY when ad countdown completes or user closes after ad ends,
- * guaranteeing that post-ad cooldown starts immediately after every ad playback.
+ * Displays Leaves balance with collapsed decimal suffix (e.g., "100.1...") in a muted/darker shade.
+ * Tapping toggles showing the full exact decimal balance.
+ */
+@Composable
+fun CollapsibleBalanceText(
+    leaves: Double,
+    style: TextStyle,
+    mainColor: Color,
+    decimalColor: Color,
+    modifier: Modifier = Modifier,
+    suffix: String = " Leaves",
+    testTag: String = "balance_collapsible_text",
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val fullNum = AppConstants.formatLeaves(leaves)
+    val dotIdx = fullNum.indexOf('.')
+    val hasLongDecimal = dotIdx >= 0 && (fullNum.length - dotIdx - 1) > 1
+    val annotated = remember(fullNum, expanded, mainColor, decimalColor, suffix, hasLongDecimal) {
+        buildAnnotatedString {
+            if (!expanded && hasLongDecimal) {
+                val intPart = fullNum.substring(0, dotIdx)
+                val firstDec = fullNum.substring(dotIdx, (dotIdx + 2).coerceAtMost(fullNum.length))
+                withStyle(SpanStyle(color = mainColor, fontWeight = FontWeight.ExtraBold)) {
+                    append(intPart)
+                }
+                withStyle(SpanStyle(color = decimalColor, fontWeight = FontWeight.Bold)) {
+                    append("$firstDec…")
+                }
+            } else if (dotIdx >= 0) {
+                val intPart = fullNum.substring(0, dotIdx)
+                val decPart = fullNum.substring(dotIdx)
+                withStyle(SpanStyle(color = mainColor, fontWeight = FontWeight.ExtraBold)) {
+                    append(intPart)
+                }
+                withStyle(SpanStyle(color = decimalColor, fontWeight = FontWeight.Bold)) {
+                    append(decPart)
+                }
+            } else {
+                withStyle(SpanStyle(color = mainColor, fontWeight = FontWeight.ExtraBold)) {
+                    append(fullNum)
+                }
+            }
+            if (suffix.isNotEmpty()) {
+                withStyle(SpanStyle(color = mainColor.copy(alpha = 0.88f), fontWeight = FontWeight.SemiBold)) {
+                    append(suffix)
+                }
+            }
+        }
+    }
+    Text(
+        text = annotated,
+        style = style,
+        maxLines = if (expanded) 2 else 1,
+        modifier = modifier
+            .clickable { expanded = !expanded }
+            .testTag(testTag),
+    )
+}
+
+/**
+ * Rewarded Ad Gate Dialog.
+ * - When `adNetwork == "STARTIO"`, plays a real Start.io Rewarded Video (App ID 211422730).
+ * - When `adNetwork == "TEST"`, runs the simulated 5-second countdown for Owner testing.
+ * Calls `onAdCompleted` ONLY when the video finishes completely.
  */
 @Composable
 fun RewardedAdGateDialog(
     adNetwork: String,
     rewardPreviewCoins: Long,
-    onDismissCancelled: () -> Unit,
+    adAppId: String = StartIoAdManager.DEFAULT_APP_ID,
+    onDismissCancelled: (reason: String?) -> Unit,
     onAdCompleted: () -> Unit,
 ) {
     val strings = LocalStrings.current
+    val context = LocalContext.current
+    val useStartIo = adNetwork.equals(AdNetworkType.STARTIO.name, ignoreCase = true)
+
+    if (useStartIo) {
+        var loading by remember { mutableStateOf(true) }
+        LaunchedEffect(Unit) {
+            val activity = context as? Activity
+            if (activity == null) {
+                loading = false
+                onDismissCancelled(if (strings.isBengali) "ভিডিও প্লে করা সম্ভব হয়নি।" else "Unable to open video ad.")
+                return@LaunchedEffect
+            }
+            StartIoAdManager.showRewardedVideo(
+                activity = activity,
+                appIdOverride = adAppId,
+                onCompleted = {
+                    loading = false
+                    onAdCompleted()
+                },
+                onCancelled = { reason ->
+                    loading = false
+                    onDismissCancelled(reason)
+                },
+            )
+        }
+        if (loading) {
+            Dialog(
+                onDismissRequest = { onDismissCancelled(null) },
+                properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = false),
+            ) {
+                GlassCard(cornerRadius = 24.dp, accentBorder = ElectricEmerald.copy(alpha = 0.5f)) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        CircularProgressIndicator(color = ElectricEmerald)
+                        Text(
+                            text = if (strings.isBengali) "ভিডিও অ্যাড লোড হচ্ছে..." else "Loading rewarded video...",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                        )
+                        TextButton(
+                            onClick = { onDismissCancelled(null) },
+                            modifier = Modifier.height(48.dp),
+                        ) {
+                            Text(strings.cancel)
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
     val totalSeconds = 5
     var remaining by remember { mutableIntStateOf(totalSeconds) }
     val networkLabel = AdNetworkType.entries.firstOrNull { it.name == adNetwork }?.label ?: "Test Mode"
@@ -519,7 +646,7 @@ fun RewardedAdGateDialog(
     }
 
     Dialog(
-        onDismissRequest = { if (remaining == 0) onAdCompleted() else onDismissCancelled() },
+        onDismissRequest = { if (remaining == 0) onAdCompleted() else onDismissCancelled(null) },
         properties = DialogProperties(dismissOnBackPress = remaining == 0, dismissOnClickOutside = false),
     ) {
         GlassCard(cornerRadius = 26.dp, accentBorder = ElectricEmerald.copy(alpha = 0.55f)) {
@@ -597,7 +724,7 @@ fun RewardedAdGateDialog(
             }
             if (remaining > 0) {
                 TextButton(
-                    onClick = onDismissCancelled,
+                    onClick = { onDismissCancelled(null) },
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                 ) {
                     Text(strings.cancel)

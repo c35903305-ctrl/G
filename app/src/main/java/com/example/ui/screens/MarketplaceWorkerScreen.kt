@@ -737,7 +737,7 @@ fun MarketplaceWorkerScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Text(
-                                text = "+${AppConstants.formatCoins(computedEarnedLeaves)}",
+                                text = "+${AppConstants.formatCoins(computedEarnedLeaves, gw.coinsPerUsd)} (${AppConstants.formatUsdFromLeaves(computedEarnedLeaves, gw.coinsPerUsd)})",
                                 style = MaterialTheme.typography.headlineSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,
@@ -748,7 +748,7 @@ fun MarketplaceWorkerScreen(
                             color = AmberGold.copy(alpha = 0.16f),
                         ) {
                             Text(
-                                text = "${if (isBn) "পেন্ডিং" else "Pending"}: ${AppConstants.formatCoins(stats.pendingLeaves)}",
+                                text = "${if (isBn) "পেন্ডিং" else "Pending"}: ${AppConstants.formatCoins(stats.pendingLeaves, gw.coinsPerUsd)} (${AppConstants.formatUsdFromLeaves(stats.pendingLeaves, gw.coinsPerUsd)})",
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
@@ -785,7 +785,7 @@ fun MarketplaceWorkerScreen(
                     MpTintedKpiCard(
                         icon = Icons.Filled.Eco,
                         label = if (isBn) "পেন্ডিং (Leaves)" else "Pending (Leaves)",
-                        value = AppConstants.formatCoins(stats.pendingLeaves),
+                        value = "${AppConstants.formatCoins(stats.pendingLeaves, gw.coinsPerUsd)} (${AppConstants.formatUsdFromLeaves(stats.pendingLeaves, gw.coinsPerUsd)})",
                         tint = MpTealEmerald,
                         selected = subFilter == WorkerSubFilter.PENDING_LEAVES,
                         onClick = { subFilter = if (subFilter == WorkerSubFilter.PENDING_LEAVES) WorkerSubFilter.ALL else WorkerSubFilter.PENDING_LEAVES },
@@ -848,7 +848,7 @@ fun MarketplaceWorkerScreen(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = "${filteredMySubs.size} ${if (isBn) "টি" else "items"} • ${AppConstants.formatCoins(filteredLeavesTotal)}",
+                            text = "${filteredMySubs.size} ${if (isBn) "টি" else "items"} • ${AppConstants.formatCoins(filteredLeavesTotal, gw.coinsPerUsd)} (${AppConstants.formatUsdFromLeaves(filteredLeavesTotal, gw.coinsPerUsd)})",
                             style = MaterialTheme.typography.labelSmall,
                             color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,
                             fontWeight = FontWeight.SemiBold,
@@ -992,7 +992,7 @@ private fun WorkerCampaignCard(
                 Spacer(Modifier.width(8.dp))
                 Surface(shape = CircleShape, color = if (dark) MpDeepEmerald.copy(alpha = 0.36f) else MpMintPillBg) {
                     Text(
-                        text = "+${AppConstants.formatCoins(leaves, coinsPerUsd)}",
+                        text = "+${AppConstants.formatCoins(leaves, coinsPerUsd)} (${AppConstants.formatUsdFromLeaves(leaves, coinsPerUsd)})",
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
@@ -1119,7 +1119,7 @@ private fun WorkerSubmissionCard(
                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     MpSoftTagChip(marketplaceStatusLabel(displayStatus, isBn), stColor)
                     Text(
-                        text = "+${AppConstants.formatCoins(sub.estimatedLeaves(coinsPerUsd), coinsPerUsd)}",
+                        text = "+${AppConstants.formatCoins(sub.estimatedLeaves(coinsPerUsd), coinsPerUsd)} (${AppConstants.formatUsdFromLeaves(sub.estimatedLeaves(coinsPerUsd), coinsPerUsd)})",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,

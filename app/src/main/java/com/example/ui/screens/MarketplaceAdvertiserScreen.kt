@@ -372,7 +372,7 @@ fun MarketplaceAdvertiserScreen(
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                             Text(
-                                                text = "${AppConstants.formatCoins(sub.estimatedLeaves(gw.coinsPerUsd), gw.coinsPerUsd)} • ${formatRelativeIsoTime(sub.createdAt, sub.submittedAtMs)}",
+                                                text = "${AppConstants.formatCoins(sub.estimatedLeaves(gw.coinsPerUsd), gw.coinsPerUsd)} (${AppConstants.formatUsdFromLeaves(sub.estimatedLeaves(gw.coinsPerUsd), gw.coinsPerUsd)}) • ${formatRelativeIsoTime(sub.createdAt, sub.submittedAtMs)}",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
@@ -952,7 +952,7 @@ private fun AdvertiserReviewCard(
                 }
                 Surface(shape = CircleShape, color = if (dark) MpDeepEmerald.copy(alpha = 0.36f) else MpMintPillBg) {
                     Text(
-                        text = AppConstants.formatCoins(sub.estimatedLeaves(coinsPerUsd), coinsPerUsd),
+                        text = "${AppConstants.formatCoins(sub.estimatedLeaves(coinsPerUsd), coinsPerUsd)} (${AppConstants.formatUsdFromLeaves(sub.estimatedLeaves(coinsPerUsd), coinsPerUsd)})",
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,

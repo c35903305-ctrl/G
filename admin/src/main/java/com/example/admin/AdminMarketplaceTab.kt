@@ -385,7 +385,7 @@ private fun PendingReviewsSection(
                     Spacer(Modifier.height(6.dp))
                     Text(sub.campaignName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Text(
-                        text = "Worker: ${sub.workerName} (${AppConstants.formatCoins(sub.workerLeaves)})",
+                        text = "Worker: ${sub.workerName} (${AppConstants.formatCoins(sub.workerLeaves)} • ${AppConstants.formatUsdFromLeaves(sub.workerLeaves)})",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -646,7 +646,7 @@ private fun DisputesSection(
                     Spacer(Modifier.height(6.dp))
                     Text(dsp.campaignName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Text(
-                        text = "Worker: ${dsp.workerName} • ${AppConstants.formatCoins(dsp.workerLeaves)}",
+                        text = "Worker: ${dsp.workerName} • ${AppConstants.formatCoins(dsp.workerLeaves)} (${AppConstants.formatUsdFromLeaves(dsp.workerLeaves)})",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

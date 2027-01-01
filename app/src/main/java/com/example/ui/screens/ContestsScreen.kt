@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -58,6 +59,7 @@ import com.example.data.model.ReferralContestEntry
 import com.example.data.remote.BackendApiClient
 import org.json.JSONObject
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -782,7 +784,11 @@ private fun GatedLeaderboardBox(
     lockSubtitle: String,
     content: @Composable () -> Unit,
 ) {
-    Box(modifier = Modifier.fillMaxWidth()) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (isLocked) Modifier.heightIn(min = 220.dp) else Modifier),
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -795,14 +801,17 @@ private fun GatedLeaderboardBox(
                 modifier = Modifier
                     .matchParentSize()
                     .clip(RoundedCornerShape(20.dp))
-                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.72f))
-                    .padding(20.dp),
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.78f))
+                    .padding(horizontal = 16.dp, vertical = 18.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     Box(
                         modifier = Modifier
-                            .size(52.dp)
+                            .size(50.dp)
                             .clip(CircleShape)
                             .background(AmberGold.copy(alpha = 0.16f)),
                         contentAlignment = Alignment.Center,
@@ -811,21 +820,23 @@ private fun GatedLeaderboardBox(
                             imageVector = Icons.Filled.Lock,
                             contentDescription = null,
                             tint = AmberGold,
-                            modifier = Modifier.size(26.dp),
+                            modifier = Modifier.size(25.dp),
                         )
                     }
-                    Spacer(Modifier.height(10.dp))
                     Text(
                         text = lockTitle,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
                     )
-                    Spacer(Modifier.height(4.dp))
                     Text(
                         text = lockSubtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        maxLines = 5,
                     )
                 }
             }

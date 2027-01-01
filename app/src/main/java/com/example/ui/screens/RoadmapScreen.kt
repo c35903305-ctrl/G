@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -58,11 +59,13 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.core.LocalStrings
 import com.example.data.remote.BackendApiClient
 import com.example.ui.components.EmptyStateCard
@@ -244,26 +247,47 @@ fun RoadmapScreen(
                     }
                 }
                 else -> {
-                    Column(
+                    Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .verticalScroll(rememberScrollState()),
                     ) {
-                        items.forEachIndexed { index, milestone ->
-                            val isLeft = index % 2 == 0
-                            val hasPrev = index > 0
-                            val hasNext = index < items.lastIndex
-                            RoadmapCurveRow(
-                                milestone = milestone,
-                                isLeft = isLeft,
-                                hasPrev = hasPrev,
-                                hasNext = hasNext,
-                                isBn = isBn,
-                                onClick = { selectedItem = milestone },
-                            )
+                        Image(
+                            painter = painterResource(id = R.drawable.roadmap_bg),
+                            contentDescription = null,
+                            contentScale = ContentScale.FillWidth,
+                            alignment = Alignment.TopCenter,
+                            modifier = Modifier.matchParentSize(),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color(0x330A2016), Color(0x220A2016), Color(0x440A2016))
+                                    )
+                                ),
+                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 14.dp),
+                        ) {
+                            items.forEachIndexed { index, milestone ->
+                                val isLeft = index % 2 == 0
+                                val hasPrev = index > 0
+                                val hasNext = index < items.lastIndex
+                                RoadmapCurveRow(
+                                    milestone = milestone,
+                                    isLeft = isLeft,
+                                    hasPrev = hasPrev,
+                                    hasNext = hasNext,
+                                    isBn = isBn,
+                                    onClick = { selectedItem = milestone },
+                                )
+                            }
+                            Spacer(Modifier.height(36.dp))
                         }
-                        Spacer(Modifier.height(28.dp))
                     }
                 }
             }

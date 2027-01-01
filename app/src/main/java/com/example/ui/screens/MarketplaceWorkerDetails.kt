@@ -121,7 +121,7 @@ internal fun WorkerCampaignDetailView(
                     }
                     Surface(shape = CircleShape, color = if (dark) MpDeepEmerald.copy(alpha = 0.35f) else MpMintPillBg) {
                         Text(
-                            text = "+${AppConstants.formatCoins(leaves, coinsPerUsd)}",
+                            text = "+${AppConstants.formatCoins(leaves, coinsPerUsd)} (${AppConstants.formatUsdFromLeaves(leaves, coinsPerUsd)})",
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
@@ -147,9 +147,9 @@ internal fun WorkerCampaignDetailView(
                 MpMiniProgressBar(progress = campaign.usedRatio)
                 Text(
                     text = if (isBn) {
-                        "আপনি পুরো রিওয়ার্ড পাবেন: +${AppConstants.formatCoins(leaves, coinsPerUsd)}"
+                        "আপনি পুরো রিওয়ার্ড পাবেন: +${AppConstants.formatCoins(leaves, coinsPerUsd)} (${AppConstants.formatUsdFromLeaves(leaves, coinsPerUsd)})"
                     } else {
-                        "Full reward you earn: +${AppConstants.formatCoins(leaves, coinsPerUsd)}"
+                        "Full reward you earn: +${AppConstants.formatCoins(leaves, coinsPerUsd)} (${AppConstants.formatUsdFromLeaves(leaves, coinsPerUsd)})"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,
@@ -159,46 +159,69 @@ internal fun WorkerCampaignDetailView(
         }
 
         if (campaign.taskUrl.isNotBlank()) {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MpDeepEmerald.copy(alpha = if (dark) 0.25f else 0.10f),
-                border = BorderStroke(1.dp, MpDeepEmerald.copy(alpha = 0.45f)),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+            if (isAlreadyStartedHere) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MpDeepEmerald.copy(alpha = if (dark) 0.25f else 0.10f),
+                    border = BorderStroke(1.dp, MpDeepEmerald.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(Icons.Filled.OpenInBrowser, contentDescription = null, tint = if (dark) Color(0xFF86EFAC) else MpDeepEmerald)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isBn) "টাস্ক / রেফারেল লিংক" else "Task / Referral Link",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,
+                                )
+                                Text(
+                                    text = campaign.taskUrl,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = { openExternalUrl(context, campaign.taskUrl) },
+                            colors = ButtonDefaults.buttonColors(containerColor = MpDeepEmerald),
+                            shape = CircleShape,
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("mp_detail_task_link_btn"),
+                        ) {
+                            Icon(Icons.Filled.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (isBn) "টাস্ক লিংক খুলুন" else "Open Task Link", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = AmberGold.copy(alpha = if (dark) 0.16f else 0.10f),
+                    border = BorderStroke(1.dp, AmberGold.copy(alpha = 0.40f)),
+                    modifier = Modifier.fillMaxWidth().testTag("mp_detail_link_locked_notice"),
                 ) {
                     Row(
+                        modifier = Modifier.padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Icon(Icons.Filled.OpenInBrowser, contentDescription = null, tint = if (dark) Color(0xFF86EFAC) else MpDeepEmerald)
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (isBn) "টাস্ক / রেফারেল লিংক" else "Task / Referral Link",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,
-                            )
-                            Text(
-                                text = campaign.taskUrl,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    Button(
-                        onClick = { openExternalUrl(context, campaign.taskUrl) },
-                        colors = ButtonDefaults.buttonColors(containerColor = MpDeepEmerald),
-                        shape = CircleShape,
-                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("mp_detail_task_link_btn"),
-                    ) {
-                        Icon(Icons.Filled.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (isBn) "টাস্ক লিংক খুলুন" else "Open Task Link", fontWeight = FontWeight.Bold)
+                        Icon(Icons.Filled.Link, contentDescription = null, tint = AmberGold)
+                        Text(
+                            text = if (isBn) "টাস্ক শুরু করার পর লিংকটি দেখা যাবে।" else "Start the task to unlock the task link.",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
                     }
                 }
             }
@@ -420,7 +443,7 @@ internal fun WorkerTaskPage(
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                             MpSoftTagChip(marketplaceStatusLabel(displayStatus, isBn), marketplaceStatusColor(displayStatus))
                             Text(
-                                text = "+${AppConstants.formatCoins(submission.estimatedLeaves(coinsPerUsd), coinsPerUsd)}",
+                                text = "+${AppConstants.formatCoins(submission.estimatedLeaves(coinsPerUsd), coinsPerUsd)} (${AppConstants.formatUsdFromLeaves(submission.estimatedLeaves(coinsPerUsd), coinsPerUsd)})",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = if (dark) Color(0xFF86EFAC) else MpDeepEmerald,

@@ -418,6 +418,17 @@ function fsSetWrite(cfg, docPath, fieldsObj) {
   return { update: { name: docName(cfg, docPath), fields } };
 }
 
+function fsCreateWrite(cfg, docPath, fieldsObj) {
+  const fields = {};
+  for (const [k, v] of Object.entries(fieldsObj)) {
+    fields[k] = toFsValue(v);
+  }
+  return {
+    update: { name: docName(cfg, docPath), fields },
+    currentDocument: { exists: false },
+  };
+}
+
 // --- FCM HTTP v1 Push Helper (100% Free on Firebase Spark!) ---
 
 async function sendFcm(cfg, accessToken, { token, topic, title, body, category, notifId, targetScreen, targetId }) {
@@ -3260,17 +3271,20 @@ export default {
         if (!userDoc) return jsonResponse({ error: "Profile not found" }, 404);
         const appCfg = appCfgDoc?.data || {};
         const user = userDoc.data;
-        if (user.banned) return jsonResponse({ error: "Account is suspended" }, 403);
+        if (user.banned || user.deviceBlocked) return jsonResponse({ error: "Account is suspended" }, 403);
 
         const options = Array.isArray(appCfg.withdrawOptions) ? appCfg.withdrawOptions : [];
         const option = options.find((o) => o && o.id === optionId && o.enabled !== false);
         if (!option) return jsonResponse({ error: "Invalid withdraw option" }, 400);
         if (accountDetails.length < 6) return jsonResponse({ error: "Invalid account details" }, 400);
         const isFirstWithdraw = (Number(user.withdrawCount || 0)) === 0;
-        const effectiveMin = Math.max(
-          10,
-          Number(isFirstWithdraw ? (appCfg.firstWithdrawMinCoins ?? 500) : (appCfg.subsequentWithdrawMinCoins ?? 1000))
-        );
+        const perMethodFirst = Number(option.firstWithdrawMinCoins || 0);
+        const perMethodNext = Number(option.subsequentWithdrawMinCoins || 0);
+        const methodFallback = Number(option.minCoins || 0);
+        const rawMin = isFirstWithdraw
+          ? (perMethodFirst > 0 ? perMethodFirst : (methodFallback > 0 ? methodFallback : Number(appCfg.firstWithdrawMinCoins ?? 500)))
+          : (perMethodNext > 0 ? perMethodNext : (methodFallback > 0 ? methodFallback : Number(appCfg.subsequentWithdrawMinCoins ?? 1000)));
+        const effectiveMin = Math.max(10, rawMin);
         if (coins < effectiveMin) {
           return jsonResponse({ error: `Minimum withdraw is ${effectiveMin} leaves` }, 400);
         }
@@ -3280,11 +3294,7 @@ export default {
 
         const now = new Date();
         const today = todayUtcIso(now);
-        const maxPerDay = Math.min(20, Math.max(1, Number(appCfg.maxWithdrawPerDay ?? 3)));
         const usedToday = user.withdrawTodayDate === today ? (user.withdrawToday || 0) : 0;
-        if (usedToday >= maxPerDay) {
-          return jsonResponse({ error: `Daily withdraw limit reached (${usedToday}/${maxPerDay}).` }, 429);
-        }
 
         const coinsPerUsd = Math.max(10, Number(appCfg.coinsPerUsd ?? 1000));
         const liveRateInfo = await fetchLiveUsdToBdtRate(appCfg);
@@ -3421,7 +3431,40 @@ export default {
             const rewardLeaves = Math.max(0, round6(rawReward * multiplier));
             const payoutUsd = Number(appCfg.coinsPerUsd || 1000) > 0 ? round6(rewardLeaves / Number(appCfg.coinsPerUsd || 1000)) : 0;
             const category = String(item.category ?? item.type ?? "Offer").trim().slice(0, 30);
-            return { id, title, description, imageUrl, clickUrl, payoutUsd, rewardLeaves, category };
+            const rawTags = [];
+            if (Array.isArray(item.tags)) rawTags.push(...item.tags);
+            if (Array.isArray(item.badges)) rawTags.push(...item.badges);
+            if (Array.isArray(item.labels)) rawTags.push(...item.labels);
+            if (typeof item.tag === "string" && item.tag.trim()) rawTags.push(item.tag);
+            const isMultiStep = Boolean(
+              item.multiStep === true ||
+              item.isMultiStep === true ||
+              item.is_multi_step === true ||
+              item.multistep === true ||
+              String(item.type || "").toLowerCase().includes("multi") ||
+              (Array.isArray(item.events) && item.events.length > 1) ||
+              (Array.isArray(item.steps) && item.steps.length > 1) ||
+              rawTags.some((t) => String(t).toLowerCase().includes("multi"))
+            );
+            const tags = [];
+            const seenTags = new Set();
+            if (isMultiStep) {
+              tags.push("Multi-step");
+              seenTags.add("multi-step");
+            }
+            for (const t of rawTags) {
+              const s = String(t || "").trim().slice(0, 22);
+              const k = s.toLowerCase();
+              if (s && !seenTags.has(k)) {
+                seenTags.add(k);
+                tags.push(s);
+              }
+              if (tags.length >= 3) break;
+            }
+            if (tags.length === 0 && category) {
+              tags.push(category.slice(0, 22));
+            }
+            return { id, title, description, imageUrl, clickUrl, payoutUsd, rewardLeaves, category, isMultiStep, tags };
           })
           .filter((o) => o && o.title && o.rewardLeaves > 0)
           .sort((a, b) => b.rewardLeaves - a.rewardLeaves)
@@ -6607,13 +6650,39 @@ export default {
           }
           if (workerDoc && deductLeaves > 0) {
             const u = workerDoc.data || {};
+            const currentMonth = monthUtcIso(now);
             const prevCoins = Number(u.coins || 0);
-            const nextCoins = Math.max(0, prevCoins - deductLeaves);
-            const actualDeducted = prevCoins - nextCoins;
-            writes.push(fsUpdateWrite(cfg, `users/${s.workerId}`, {
+            const nextCoins = Math.max(0, round6(prevCoins - deductLeaves));
+            const actualDeducted = round6(prevCoins - nextCoins);
+            const prevTotalEarned = Number(u.totalEarned || 0);
+            const nextTotalEarned = Math.max(0, round6(prevTotalEarned - actualDeducted));
+            const prevNonCheckIn = Number(u.nonCheckInEarned || 0);
+            const nextNonCheckIn = Math.max(0, round6(prevNonCheckIn - actualDeducted));
+            const sameMonth = String(u.earnedMonth || "") === currentMonth;
+            const prevMonthly = sameMonth ? Number(u.monthlyEarned || 0) : 0;
+            const nextMonthly = sameMonth ? Math.max(0, round6(prevMonthly - actualDeducted)) : Number(u.monthlyEarned || 0);
+
+            const workerPatch = {
               coins: nextCoins,
+              totalEarned: nextTotalEarned,
+              nonCheckInEarned: nextNonCheckIn,
               updatedAt: now,
-            }, workerDoc.updateTime));
+            };
+            if (sameMonth) {
+              workerPatch.monthlyEarned = nextMonthly;
+              workerPatch.earnedMonth = currentMonth;
+            }
+            writes.push(fsUpdateWrite(cfg, `users/${s.workerId}`, workerPatch, workerDoc.updateTime));
+            if (sameMonth) {
+              writes.push(fsSetWrite(cfg, `leaderboard/${currentMonth}/entries/${s.workerId}`, {
+                userId: s.workerId,
+                maskedName: maskName(u.displayName),
+                monthlyCoins: nextMonthly,
+                totalEarned: nextTotalEarned,
+                month: currentMonth,
+                updatedAt: now,
+              }));
+            }
             writes.push(fsSetWrite(cfg, `users/${s.workerId}/balanceLogs/cb_${nowMs}`, {
               userId: s.workerId,
               type: "CHARGEBACK",
@@ -7150,7 +7219,7 @@ export default {
       // BKASH & NAGAD AUTOMATED DEPOSIT + ADMIN SMS MONITORING SYSTEM
       // ================================================================
       const MFS_OFFLINE_MESSAGE_BN =
-        "bKash বা নগদের সার্ভার সাময়িক সময়ের জন্য ব্যস্ত আছে। কিছু সময়ের মধ্যে ব্যালেন্স অ্যাড না হলে আবার ভেরিফাই করুন অথবা সাপোর্টে যোগাযোগ করুন।";
+        "বিকাশ/নগদ সার্ভার বিজি, একটু পর অটো ভেরিফাই না হলে আবার চেষ্টা করুন বা সাপোর্টে যোগাযোগ করুন।";
 
       const normalizeMfsProvider = (p) => {
         const up = String(p || "").trim().toUpperCase();
@@ -7581,32 +7650,13 @@ export default {
           }
         }
 
-        // Not in synced DB yet -> mark request PENDING with TrxID & ping Admin phone!
-        await fsCommit(cfg, accessToken, [
-          fsSetWrite(cfg, `depositRequests/${depDoc.id}`, {
-            ...depDoc.data,
-            status: "PENDING",
-            trxId: rawTrxId,
-            verificationMethod: "MANUAL_TRXID",
-            updatedAt: now,
-          }),
-          makeVerifLogWrite(cfg, {
-            action: "MANUAL_VERIFY_REQUESTED",
-            provider,
-            trxId: rawTrxId,
-            depositRequestId: depDoc.id,
-            userId: auth.uid,
-            amountBdt: Number(depDoc.data.amountBdt || 0),
-            verificationMethod: "MANUAL_TRXID",
-            actor: auth.uid,
-            details: "TrxID not in DB yet; pinging admin device for SMS sync.",
-          }, now),
-        ]);
-
+        // Not in synced DB yet -> check device state & ping Admin phone BEFORE deciding PENDING vs NOT_FOUND!
         const pingId = `ping_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
         const pingAtMs = Date.now();
         const deviceDoc = await fsGet(cfg, accessToken, "smsSyncLogs/device_state");
         const adminFcmToken = String(deviceDoc?.data?.fcmToken || "").trim();
+        const lastHeartbeatMs = Number(deviceDoc?.data?.lastHeartbeatMs || 0);
+        const recentlyOnline = lastHeartbeatMs > 0 && (Date.now() - lastHeartbeatMs) < 120_000;
 
         await fsCommit(cfg, accessToken, [
           fsSetWrite(cfg, "smsSyncLogs/ping_state", {
@@ -7687,14 +7737,70 @@ export default {
           }
         }
 
-        // Notify Admin gently that a manual check is pending
+        const isPhoneOnline = phoneResponded || recentlyOnline;
+        if (isPhoneOnline) {
+          // Admin device IS online & synced, yet no matching SMS exists -> do NOT leave PENDING!
+          await fsCommit(cfg, accessToken, [
+            fsSetWrite(cfg, `depositRequests/${depDoc.id}`, {
+              ...depDoc.data,
+              status: "WAITING_PAYMENT",
+              trxId: rawTrxId,
+              verificationMethod: "MANUAL_TRXID",
+              updatedAt: new Date(),
+            }),
+            makeVerifLogWrite(cfg, {
+              action: "TRXID_NOT_FOUND_ONLINE",
+              provider,
+              trxId: rawTrxId,
+              depositRequestId: depDoc.id,
+              userId: auth.uid,
+              amountBdt: Number(depDoc.data.amountBdt || 0),
+              verificationMethod: "MANUAL_TRXID",
+              actor: auth.uid,
+              details: "Admin device online; TrxID not found in synced trusted SMS.",
+            }, new Date()),
+          ]);
+          return jsonResponse({
+            ok: false,
+            status: "NOT_FOUND",
+            phoneOnline: true,
+            error: "সঠিক Transaction ID পাওয়া যায়নি। অনুগ্রহ করে TrxID ও পরিমাণ মিলিয়ে আবার চেষ্টা করুন অথবা সাপোর্টে যোগাযোগ করুন।",
+          }, 404);
+        }
+
+        // Admin device is genuinely OFFLINE -> save PENDING so SMS arrival auto-verifies later
+        await fsCommit(cfg, accessToken, [
+          fsSetWrite(cfg, `depositRequests/${depDoc.id}`, {
+            ...depDoc.data,
+            status: "PENDING",
+            trxId: rawTrxId,
+            verificationMethod: "MANUAL_TRXID",
+            updatedAt: new Date(),
+          }),
+          makeVerifLogWrite(cfg, {
+            action: "MANUAL_VERIFY_OFFLINE_PENDING",
+            provider,
+            trxId: rawTrxId,
+            depositRequestId: depDoc.id,
+            userId: auth.uid,
+            amountBdt: Number(depDoc.data.amountBdt || 0),
+            verificationMethod: "MANUAL_TRXID",
+            actor: auth.uid,
+            details: "Admin device offline; saved PENDING with TrxID.",
+          }, new Date()),
+        ]);
+
+        const busyMsg = provider === "NAGAD"
+          ? "নগদ সার্ভার বিজি, একটু পর অটো ভেরিফাই না হলে আবার চেষ্টা করুন বা সাপোর্টে যোগাযোগ করুন।"
+          : (provider === "BKASH"
+            ? "বিকাশ সার্ভার বিজি, একটু পর অটো ভেরিফাই না হলে আবার চেষ্টা করুন বা সাপোর্টে যোগাযোগ করুন।"
+            : MFS_OFFLINE_MESSAGE_BN);
+
         return jsonResponse({
           ok: true,
           status: "PENDING",
-          phoneOnline: phoneResponded,
-          message: phoneResponded
-            ? "আপনার Transaction ID গ্রহণ করা হয়েছে এবং পেন্ডিং অবস্থায় আছে। SMS পৌঁছানো মাত্রই ব্যালেন্স অটোমেটিক অ্যাড হবে।"
-            : MFS_OFFLINE_MESSAGE_BN,
+          phoneOnline: false,
+          message: busyMsg,
         });
       }
 
@@ -7782,15 +7888,7 @@ export default {
           ) || null;
 
           if (matchedDep) {
-            matchMethod = matchedDep.data.verificationMethod === "MANUAL_TRXID" ? "MANUAL_TRXID" : "AUTO_SMS";
-          } else if (referenceCode) {
-            // 2) Exact referenceCode + provider + amount match (NO expiry window!)
-            const byRef = await fsQuery(cfg, accessToken, "depositRequests", [fieldFilterEq("referenceCode", referenceCode)], 5);
-            matchedDep = byRef.find((d) =>
-              normalizeMfsProvider(d.data.provider) === provider &&
-              (d.data.status === "WAITING_PAYMENT" || d.data.status === "PENDING") &&
-              Math.abs(Number(d.data.amountBdt || 0) - amountBdt) <= 0.5
-            ) || null;
+            matchMethod = "MANUAL_TRXID";
           }
 
           if (matchedDep) {
@@ -8225,23 +8323,85 @@ export default {
           });
         }
 
-        // Bind valid unique device IDs to this account + update dynamic country (non-VPN only)
-        const writes = [];
+        // Atomically claim each valid unique device ID with exists:false precondition
+        // Prevents rapid concurrent signups on the same phone from letting duplicates slip through!
+        const raceConflicts = [];
         for (const item of validIds) {
           const linkDoc = await fsGet(cfg, accessToken, `deviceLinks/${item.hash}`).catch(() => null);
-          if (!linkDoc) {
-            writes.push(fsSetWrite(cfg, `deviceLinks/${item.hash}`, {
-              uid: auth.uid,
-              email: String(u.email || auth.email || ""),
-              maskedEmail: maskEmail(u.email || auth.email || ""),
-              displayName: String(u.displayName || "Player"),
-              keyType: item.keyType,
-              createdAtMs: nowMs,
-              createdAt: now,
-            }));
+          if (linkDoc?.data?.uid) {
+            if (linkDoc.data.uid !== auth.uid) {
+              raceConflicts.push({ item, existing: linkDoc.data });
+            }
+            continue;
+          }
+          try {
+            await fsCommit(cfg, accessToken, [
+              fsCreateWrite(cfg, `deviceLinks/${item.hash}`, {
+                uid: auth.uid,
+                email: String(u.email || auth.email || ""),
+                maskedEmail: maskEmail(u.email || auth.email || ""),
+                displayName: String(u.displayName || "Player"),
+                keyType: item.keyType,
+                createdAtMs: nowMs,
+                createdAt: now,
+              }),
+            ]);
+          } catch {
+            // Atomic create failed -> another account raced and claimed this exact hardware ID first!
+            const winnerDoc = await fsGet(cfg, accessToken, `deviceLinks/${item.hash}`).catch(() => null);
+            if (winnerDoc?.data?.uid && winnerDoc.data.uid !== auth.uid) {
+              raceConflicts.push({ item, existing: winnerDoc.data });
+            }
           }
         }
 
+        if (raceConflicts.length > 0 && !isOwner && !clearedByAdmin) {
+          const first = raceConflicts[0].existing;
+          const maskedEmail = String(first.maskedEmail || maskEmail(first.email || ""));
+          const linkedName = String(first.displayName || "Existing account");
+          const otherUid = String(first.uid);
+          const myLinked = Array.isArray(u.linkedUids) ? [...new Set([...u.linkedUids, otherUid])] : [otherUid];
+          const blockWrites = [
+            fsUpdateWrite(cfg, `users/${auth.uid}`, {
+              deviceBlocked: true,
+              deviceBlockedReason: "DEVICE_ALREADY_REGISTERED",
+              deviceBlockedEmailMasked: maskedEmail,
+              deviceBlockedName: linkedName,
+              linkedUids: myLinked,
+              riskFlag: true,
+              updatedAt: now,
+            }),
+            recordRiskEventWrite(cfg, {
+              userId: auth.uid,
+              eventType: "DEVICE_DUPLICATE_BLOCK",
+              details: `Blocked duplicate device (atomic race ${raceConflicts.map((m) => m.item.keyType).join("+")}) linked to ${otherUid}`,
+              country: liveCountry,
+              now,
+            }),
+          ];
+          const otherDoc = await fsGet(cfg, accessToken, `users/${otherUid}`).catch(() => null);
+          if (otherDoc) {
+            const otherLinked = Array.isArray(otherDoc.data?.linkedUids)
+              ? [...new Set([...otherDoc.data.linkedUids, auth.uid])]
+              : [auth.uid];
+            blockWrites.push(
+              fsUpdateWrite(cfg, `users/${otherUid}`, {
+                linkedUids: otherLinked,
+                updatedAt: now,
+              })
+            );
+          }
+          await fsCommit(cfg, accessToken, blockWrites);
+          return jsonResponse({
+            ok: true,
+            blocked: true,
+            reason: "DEVICE_ALREADY_REGISTERED",
+            maskedEmail,
+            linkedName,
+          });
+        }
+
+        const writes = [];
         const userPatch = {};
         if (liveCountry && liveCountry !== "XX" && liveCountry !== "T1") {
           if (isVpn) {

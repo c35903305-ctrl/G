@@ -86,6 +86,8 @@ internal fun AdminWithdrawMethodsScreen(
     var newNetwork by remember { mutableStateOf("") }
     var newCurrency by remember { mutableStateOf("BDT") }
     var newMinCoins by remember { mutableStateOf("1000") }
+    var newFirstMinCoins by remember { mutableStateOf("500") }
+    var newNextMinCoins by remember { mutableStateOf("1000") }
     var newDescription by remember { mutableStateOf("") }
 
     var activeUploadId by remember { mutableStateOf<String?>(null) }
@@ -226,11 +228,32 @@ internal fun AdminWithdrawMethodsScreen(
                     SoftTextField(
                         value = newMinCoins,
                         onValueChange = { newMinCoins = it.filter(Char::isDigit).take(7) },
-                        label = "Min Leaves",
+                        label = "Fallback Min (Leaves)",
                         placeholder = "1000",
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(1f),
                         testTag = "admin_wd_new_min",
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SoftTextField(
+                        value = newFirstMinCoins,
+                        onValueChange = { newFirstMinCoins = it.filter(Char::isDigit).take(7) },
+                        label = "1st Time Min",
+                        placeholder = "500",
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                        testTag = "admin_wd_new_first_min",
+                    )
+                    SoftTextField(
+                        value = newNextMinCoins,
+                        onValueChange = { newNextMinCoins = it.filter(Char::isDigit).take(7) },
+                        label = "Next Time Min",
+                        placeholder = "1000",
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                        testTag = "admin_wd_new_next_min",
                     )
                 }
                 Spacer(Modifier.height(8.dp))
@@ -250,13 +273,18 @@ internal fun AdminWithdrawMethodsScreen(
                         if (cleanLabel.isNotBlank() && cleanNet.isNotBlank() && methods.size < 20) {
                             val rawId = AppConstants.sanitizeId("${cleanLabel.lowercase()}_${cleanNet.lowercase()}")
                             val uniqueId = if (methods.any { it.id == rawId }) "${rawId}_${System.currentTimeMillis() % 10000}" else rawId
+                            val fallbackMin = (newMinCoins.toLongOrNull() ?: 1000L).coerceAtLeast(10L)
+                            val firstMin = (newFirstMinCoins.toLongOrNull() ?: fallbackMin).coerceAtLeast(0L)
+                            val nextMin = (newNextMinCoins.toLongOrNull() ?: fallbackMin).coerceAtLeast(0L)
                             methods.add(
                                 WithdrawOption(
                                     id = uniqueId,
                                     label = cleanLabel,
                                     network = cleanNet,
                                     currency = newCurrency.trim().ifBlank { "BDT" },
-                                    minCoins = (newMinCoins.toLongOrNull() ?: 1000L).coerceAtLeast(10L),
+                                    minCoins = fallbackMin,
+                                    firstWithdrawMinCoins = firstMin,
+                                    subsequentWithdrawMinCoins = nextMin,
                                     enabled = true,
                                     description = newDescription.trim(),
                                 )
@@ -415,9 +443,36 @@ private fun WithdrawMethodEditorCard(
                     val parsed = raw.filter(Char::isDigit).take(7).toLongOrNull() ?: 0L
                     onUpdate(option.copy(minCoins = parsed))
                 },
-                label = "Min Leaves",
+                label = "Fallback Min",
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 testTag = "admin_wd_min_${option.id}",
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SoftTextField(
+                value = if (option.firstWithdrawMinCoins > 0L) option.firstWithdrawMinCoins.toString() else "",
+                onValueChange = { raw ->
+                    val parsed = raw.filter(Char::isDigit).take(7).toLongOrNull() ?: 0L
+                    onUpdate(option.copy(firstWithdrawMinCoins = parsed))
+                },
+                label = "1st Time Min (Leaves)",
+                placeholder = option.minCoins.toString(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                testTag = "admin_wd_first_min_${option.id}",
+                modifier = Modifier.weight(1f),
+            )
+            SoftTextField(
+                value = if (option.subsequentWithdrawMinCoins > 0L) option.subsequentWithdrawMinCoins.toString() else "",
+                onValueChange = { raw ->
+                    val parsed = raw.filter(Char::isDigit).take(7).toLongOrNull() ?: 0L
+                    onUpdate(option.copy(subsequentWithdrawMinCoins = parsed))
+                },
+                label = "Next Time Min (Leaves)",
+                placeholder = option.minCoins.toString(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                testTag = "admin_wd_next_min_${option.id}",
                 modifier = Modifier.weight(1f),
             )
         }

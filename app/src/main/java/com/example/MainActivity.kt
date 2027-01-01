@@ -98,6 +98,7 @@ import com.example.ui.components.MaintenanceOverlay
 import com.example.ui.components.NotificationsSheet
 import com.example.ui.components.SecurityBlockOverlay
 import com.example.ui.screens.ActivitiesScreen
+import com.example.ui.screens.AirdropScreen
 import com.example.ui.screens.AdvertiserWalletScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ContentContestScreen
@@ -194,6 +195,16 @@ private fun CoinMintRoot(
                 }
             }
         }
+    }
+
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner, activeUid) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME && activeUid != null) {
+                vm.bindDeviceIdentity()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(incomingIntent) {
@@ -345,7 +356,7 @@ private fun CoinMintRoot(
 }
 
 private enum class MenuSubScreen { NONE, PROFILE, SUPPORT, ACTIVITIES }
-private enum class OverlayPage { NONE, NEWS, LEAFBOARD, CONTENT_CONTEST, OFFERWALL, SOCIAL_LIKE, SOCIAL_FOLLOW, MARKETPLACE_WORKER, WATCH_ADS, ROADMAP, WITHDRAW }
+private enum class OverlayPage { NONE, NEWS, LEAFBOARD, CONTENT_CONTEST, OFFERWALL, MARKETPLACE_WORKER, WATCH_ADS, AIRDROP, ROADMAP, WITHDRAW }
 
 private fun resolveNotificationRoute(
     targetScreen: String,
@@ -356,48 +367,57 @@ private fun resolveNotificationRoute(
     if (cleanScreen in setOf("ADVERTISER_DASHBOARD", "ADV_DASHBOARD", "ADVERTISER_WALLET", "ADV_WALLET")) {
         return if (cleanScreen.endsWith("WALLET")) "ADVERTISER_WALLET" else "ADVERTISER_DASHBOARD"
     }
-    if (cleanScreen in setOf("HOME", "CONTESTS", "CONTENT_CONTEST", "NEWS", "EARN", "LEADERBOARD", "WALLET", "ACTIVITIES", "PROFILE", "SUPPORT", "UPDATE")) {
-        return cleanScreen
-    }
-    val advTitleHints = listOf(
-        "new task submission",
-        "worker requested recheck",
-        "admin appeal filed",
-        "chargeback",
-        "escrow refunded",
-        "slot reopened",
-        "task paused by admin",
-        "task resumed by admin",
-        "task cancelled by admin",
-        "submission reviewed by admin",
-    )
-    if (title.contains("deposit verified", ignoreCase = true) ||
-        title.contains("ডিপোজিট সফল", ignoreCase = true) ||
-        title.contains("ডিপোজিট যাচাই", ignoreCase = true)
-    ) {
-        return "ADVERTISER_WALLET"
-    }
-    if (advTitleHints.any { title.contains(it, ignoreCase = true) }) {
-        return "ADVERTISER_DASHBOARD"
-    }
-    return when (category.trim().uppercase()) {
-        NotificationCategory.WITHDRAW.name -> "WALLET"
-        NotificationCategory.SUPPORT.name -> "SUPPORT"
-        NotificationCategory.UPDATE.name -> "UPDATE"
-        else -> when {
-            title.contains("adjust", ignoreCase = true) ||
-                title.contains("added", ignoreCase = true) ||
-                title.contains("deducted", ignoreCase = true) ||
-                title.contains("referral", ignoreCase = true) ||
-                title.contains("রেফার", ignoreCase = true) ||
-                title.contains("যোগ", ignoreCase = true) ||
-                title.contains("কেটে", ignoreCase = true) -> "ACTIVITIES"
-            title.contains("withdraw", ignoreCase = true) ||
-                title.contains("উইথড্র", ignoreCase = true) -> "WALLET"
-            title.contains("ticket", ignoreCase = true) ||
-                title.contains("support", ignoreCase = true) ||
-                title.contains("টিকিট", ignoreCase = true) -> "SUPPORT"
-            else -> "HOME"
+    return when (cleanScreen) {
+        "HOME", "CONTESTS", "CONTENT_CONTEST", "NEWS", "EARN", "LEADERBOARD", "LEAFBOARD",
+        "OFFERWALL", "MARKETPLACE_WORKER", "MARKETPLACE", "TASKS", "WATCH_ADS",
+        "WALLET", "WITHDRAW", "ACTIVITIES", "PROFILE", "REFERRAL", "SUPPORT",
+        "AIRDROP", "ROADMAP", "UPDATE" -> when (cleanScreen) {
+            "LEAFBOARD" -> "LEADERBOARD"
+            "MARKETPLACE", "TASKS" -> "MARKETPLACE_WORKER"
+            "REFERRAL" -> "PROFILE"
+            else -> cleanScreen
+        }
+        else -> {
+            val advTitleHints = listOf(
+                "new task submission",
+                "worker requested recheck",
+                "admin appeal filed",
+                "chargeback",
+                "escrow refunded",
+                "slot reopened",
+                "task paused by admin",
+                "task resumed by admin",
+                "task cancelled by admin",
+                "submission reviewed by admin",
+            )
+            when {
+                title.contains("deposit verified", ignoreCase = true) ||
+                    title.contains("ডিপোজিট সফল", ignoreCase = true) ||
+                    title.contains("ডিপোজিট যাচাই", ignoreCase = true) -> "ADVERTISER_WALLET"
+                advTitleHints.any { title.contains(it, ignoreCase = true) } -> "ADVERTISER_DASHBOARD"
+                category.trim().uppercase() == NotificationCategory.WITHDRAW.name -> "WALLET"
+                category.trim().uppercase() == NotificationCategory.SUPPORT.name -> "SUPPORT"
+                category.trim().uppercase() == NotificationCategory.UPDATE.name -> "UPDATE"
+                title.contains("airdrop", ignoreCase = true) || title.contains("এয়ারড্রপ", ignoreCase = true) -> "AIRDROP"
+                title.contains("roadmap", ignoreCase = true) || title.contains("রোডম্যাপ", ignoreCase = true) -> "ROADMAP"
+                title.contains("offerwall", ignoreCase = true) || title.contains("অফারওয়াল", ignoreCase = true) -> "OFFERWALL"
+                title.contains("contest", ignoreCase = true) || title.contains("কনটেস্ট", ignoreCase = true) -> "CONTESTS"
+                title.contains("leaderboard", ignoreCase = true) || title.contains("লিডারবোর্ড", ignoreCase = true) -> "LEADERBOARD"
+                title.contains("news", ignoreCase = true) || title.contains("নিউজ", ignoreCase = true) -> "NEWS"
+                title.contains("adjust", ignoreCase = true) ||
+                    title.contains("added", ignoreCase = true) ||
+                    title.contains("deducted", ignoreCase = true) ||
+                    title.contains("referral", ignoreCase = true) ||
+                    title.contains("রেফার", ignoreCase = true) ||
+                    title.contains("যোগ", ignoreCase = true) ||
+                    title.contains("কেটে", ignoreCase = true) -> "ACTIVITIES"
+                title.contains("withdraw", ignoreCase = true) ||
+                    title.contains("উইথড্র", ignoreCase = true) -> "WALLET"
+                title.contains("ticket", ignoreCase = true) ||
+                    title.contains("support", ignoreCase = true) ||
+                    title.contains("টিকিট", ignoreCase = true) -> "SUPPORT"
+                else -> "HOME"
+            }
         }
     }
 }
@@ -463,9 +483,27 @@ private fun UserAppShell(
                 if (isAdvMode) vm.setDashboardMode(DashboardMode.WORKER)
                 currentTab = 2
             }
+            "OFFERWALL" -> {
+                if (isAdvMode) vm.setDashboardMode(DashboardMode.WORKER)
+                overlayPage = OverlayPage.OFFERWALL
+            }
+            "MARKETPLACE_WORKER" -> {
+                if (isAdvMode) vm.setDashboardMode(DashboardMode.WORKER)
+                overlayPage = OverlayPage.MARKETPLACE_WORKER
+            }
+            "WATCH_ADS" -> {
+                if (isAdvMode) vm.setDashboardMode(DashboardMode.WORKER)
+                overlayPage = OverlayPage.WATCH_ADS
+            }
+            "AIRDROP" -> overlayPage = OverlayPage.AIRDROP
+            "ROADMAP" -> overlayPage = OverlayPage.ROADMAP
             "WALLET" -> {
                 menuSubScreen = MenuSubScreen.NONE
                 currentTab = walletTabIdx
+            }
+            "WITHDRAW" -> {
+                if (isAdvMode) vm.setDashboardMode(DashboardMode.WORKER)
+                overlayPage = OverlayPage.WITHDRAW
             }
             "ACTIVITIES" -> {
                 currentTab = menuTabIdx
@@ -495,8 +533,9 @@ private fun UserAppShell(
         }
     }
 
-    LaunchedEffect(state.pendingDeepLink) {
+    LaunchedEffect(state.pendingDeepLink, state.user?.userId) {
         val dl = state.pendingDeepLink ?: return@LaunchedEffect
+        if (state.user == null) return@LaunchedEffect
         navigateForNotification(dl.targetScreen, dl.targetId, dl.category, dl.title)
         vm.consumeDeepLink()
     }
@@ -620,6 +659,7 @@ private fun UserAppShell(
                     currentTab = walletTabIdx
                 },
                 onOpenNotifications = { showNotifs = true },
+                onOpenAirdrop = { overlayPage = OverlayPage.AIRDROP },
                 onOpenRoadmap = { overlayPage = OverlayPage.ROADMAP },
                 onSetTheme = vm::setThemeMode,
                 onSetLanguage = vm::setLanguage,
@@ -770,37 +810,15 @@ private fun UserAppShell(
                         OverlayPage.OFFERWALL -> OfferwallScreen(
                             onBack = { overlayPage = OverlayPage.NONE },
                         )
-                        OverlayPage.SOCIAL_LIKE -> SocialScreen(
-                            pageMode = SocialTaskPage.LIKE,
-                            initialServiceId = socialInitialServiceId,
-                            isOwner = Firebase.auth.currentUser?.email.equals(com.example.core.AppConstants.OWNER_EMAIL, ignoreCase = true),
-                            onSwitchPage = { target ->
-                                socialInitialServiceId = null
-                                overlayPage = if (target == SocialTaskPage.FOLLOW) OverlayPage.SOCIAL_FOLLOW else OverlayPage.SOCIAL_LIKE
-                            },
-                            onBack = {
-                                socialInitialServiceId = null
-                                overlayPage = OverlayPage.NONE
-                            },
-                        )
-                        OverlayPage.SOCIAL_FOLLOW -> SocialScreen(
-                            pageMode = SocialTaskPage.FOLLOW,
-                            initialServiceId = socialInitialServiceId,
-                            isOwner = Firebase.auth.currentUser?.email.equals(com.example.core.AppConstants.OWNER_EMAIL, ignoreCase = true),
-                            onSwitchPage = { target ->
-                                socialInitialServiceId = null
-                                overlayPage = if (target == SocialTaskPage.LIKE) OverlayPage.SOCIAL_LIKE else OverlayPage.SOCIAL_FOLLOW
-                            },
-                            onBack = {
-                                socialInitialServiceId = null
-                                overlayPage = OverlayPage.NONE
-                            },
-                        )
                         OverlayPage.MARKETPLACE_WORKER -> MarketplaceWorkerScreen(
                             onBack = { overlayPage = OverlayPage.NONE },
                             workerUrl = state.config.workerUrl,
                         )
                         OverlayPage.WATCH_ADS -> WatchAdsScreen(
+                            onBack = { overlayPage = OverlayPage.NONE },
+                        )
+                        OverlayPage.AIRDROP -> AirdropScreen(
+                            onViewRoadmap = { overlayPage = OverlayPage.ROADMAP },
                             onBack = { overlayPage = OverlayPage.NONE },
                         )
                         OverlayPage.ROADMAP -> RoadmapScreen(
@@ -869,14 +887,6 @@ private fun UserAppShell(
                                     onAdFinished = vm::markAdFinished,
                                     onClaimReward = vm::claimGameReward,
                                     onOpenOfferwall = { overlayPage = OverlayPage.OFFERWALL },
-                                    onOpenSocialLikes = {
-                                        socialInitialServiceId = null
-                                        overlayPage = OverlayPage.SOCIAL_LIKE
-                                    },
-                                    onOpenSocialFollows = {
-                                        socialInitialServiceId = null
-                                        overlayPage = OverlayPage.SOCIAL_FOLLOW
-                                    },
                                     onOpenReferMarketplace = { overlayPage = OverlayPage.MARKETPLACE_WORKER },
                                     onOpenWatchAds = { overlayPage = OverlayPage.WATCH_ADS },
                                 )

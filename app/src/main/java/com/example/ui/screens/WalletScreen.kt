@@ -95,11 +95,13 @@ fun WalletScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             LeafTokenIcon(size = 28.dp, contentDescription = strings.coinsLabel)
                             Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = AppConstants.formatCoins(balance, cfg.coinsPerUsd),
-                                style = MaterialTheme.typography.headlineMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
+                            com.example.ui.components.CollapsibleBalanceText(
+                                leaves = balance,
+                                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                                mainColor = MaterialTheme.colorScheme.onSurface,
+                                decimalColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                suffix = "",
+                                testTag = "wallet_balance_collapsible",
                             )
                         }
                         Text(
@@ -128,10 +130,6 @@ fun WalletScreen(
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StatusChip(
-                        text = "${strings.withdrawLimitToday} $usedToday / $maxPerDay",
-                        color = if (dailyLimitReached) MaterialTheme.colorScheme.error else ElectricEmerald,
-                    )
                     StatusChip(
                         text = if (isFirstWithdraw) {
                             if (isBn) "১ম মিনিমাম: $ruleMinFormatted" else "1st Min: $ruleMinFormatted"

@@ -87,7 +87,8 @@ fun WatchAdsScreen(
     var cooldownSec by remember { mutableLongStateOf(0L) }
     var resetRemainingSec by remember { mutableLongStateOf(0L) }
     var rewardLeaves by remember { mutableLongStateOf(15L) }
-    var adNetwork by remember { mutableStateOf("TEST") }
+    var adNetwork by remember { mutableStateOf("STARTIO") }
+    var adAppId by remember { mutableStateOf(com.example.core.StartIoAdManager.DEFAULT_APP_ID) }
 
     var showAdGate by remember { mutableStateOf(false) }
     var adStartMs by remember { mutableLongStateOf(0L) }
@@ -110,7 +111,10 @@ fun WatchAdsScreen(
                     cooldownSec = json.optLong("cooldownRemainingSec", 0L).coerceAtLeast(0L)
                     resetRemainingSec = json.optLong("resetRemainingSec", 0L).coerceAtLeast(0L)
                     rewardLeaves = json.optLong("rewardLeaves", 15L).coerceAtLeast(1L)
-                    adNetwork = json.optString("adNetwork", "TEST")
+                    adNetwork = json.optString("adNetwork", "STARTIO")
+                    adAppId = json.optString("adAppId", com.example.core.StartIoAdManager.DEFAULT_APP_ID).ifBlank {
+                        com.example.core.StartIoAdManager.DEFAULT_APP_ID
+                    }
                 } else {
                     errorMsg = json.optString("error").ifBlank {
                         if (isBn) "তথ্য লোড করা যায়নি।" else "Failed to load watch status."
@@ -466,9 +470,10 @@ fun WatchAdsScreen(
         RewardedAdGateDialog(
             adNetwork = adNetwork,
             rewardPreviewCoins = rewardLeaves,
-            onDismissCancelled = {
+            adAppId = adAppId,
+            onDismissCancelled = { reason ->
                 showAdGate = false
-                errorMsg = if (isBn) {
+                errorMsg = reason?.takeIf { it.isNotBlank() } ?: if (isBn) {
                     "ভিডিও সম্পূর্ণ দেখেননি — কোনো রিওয়ার্ড যোগ হয়নি।"
                 } else {
                     "Video ad was not completed — no reward credited."

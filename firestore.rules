@@ -50,7 +50,7 @@ service cloud.firestore {
         && data.minWithdrawCoins >= 10
         && data.get('firstWithdrawMinCoins', 500) >= 10
         && data.get('subsequentWithdrawMinCoins', 1000) >= 10
-        && data.get('maxWithdrawPerDay', 3) >= 1 && data.get('maxWithdrawPerDay', 3) <= 20
+        && data.get('maxWithdrawPerDay', 0) >= 0 && data.get('maxWithdrawPerDay', 0) <= 100
         && data.withdrawOptions is list && data.withdrawOptions.size() >= 1 && data.withdrawOptions.size() <= 20
         && data.get('contestLeaderboardMinParticipants', 10) >= 1
         && data.get('contestReferralMinParticipants', 10) >= 1
@@ -80,7 +80,8 @@ service cloud.firestore {
           'coins', 'totalEarned', 'nonCheckInEarned', 'captchaToday', 'quizToday', 'scratchToday', 'spinToday',
           'todayDate', 'streakDays', 'lastCheckInAt', 'referralCount', 'referralIncome', 'activeReferralCount',
           'monthlyEarned', 'earnedMonth', 'withdrawToday', 'withdrawTodayDate', 'withdrawCount', 'fcmToken',
-          'savedAccounts', 'banned', 'riskFlag', 'createdAt', 'updatedAt', 'lastTaskAt'
+          'savedAccounts', 'banned', 'riskFlag', 'createdAt', 'updatedAt', 'lastTaskAt',
+          'socialUsername', 'todayTasks', 'lastCheckInDate'
         ])
         && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
@@ -193,7 +194,7 @@ service cloud.firestore {
         && data.keys().hasOnly(['userId', 'type', 'amount', 'balanceBefore', 'balanceAfter', 'reason', 'createdAt'])
         && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
         && data.type in ['ADD', 'DEDUCT', 'CHARGEBACK']
-        && data.amount is number && data.amount >= 1 && data.amount <= 100000000
+        && data.amount is number && data.amount > 0 && data.amount <= 100000000
         && data.balanceBefore is number && data.balanceBefore >= 0 && data.balanceBefore <= 100000000
         && data.balanceAfter is number && data.balanceAfter >= 0 && data.balanceAfter <= 100000000
         && data.reason is string && data.reason.size() <= 300
@@ -280,7 +281,6 @@ service cloud.firestore {
             && (data.withdrawTodayDate != prev.get('withdrawTodayDate', '')
               ? data.withdrawToday == 1
               : data.withdrawToday == prev.get('withdrawToday', 0) + 1)
-            && data.withdrawToday <= get(/databases/$(database)/documents/appConfig/public).data.get('maxWithdrawPerDay', 3)
           ))
           && (!('withdrawCount' in data) || data.withdrawCount == prev.get('withdrawCount', 0) + 1)) ||
         // Tier 2b: SERVER-TIME PROTECTED Daily Check-In (null-safe, phone clock bypass impossible!)
@@ -360,12 +360,11 @@ service cloud.firestore {
 
       allow update: if isSignedIn()
         && isValidId(userId)
-        && isValidUser(incoming())
         && incoming().userId == existing().userId
         && incoming().createdAt == existing().createdAt
         && (
           isValidOwnerUserUpdate(incoming(), existing()) ||
-          (request.auth.uid == userId && isValidSelfUserUpdate(incoming(), existing()))
+          (isValidUser(incoming()) && request.auth.uid == userId && isValidSelfUserUpdate(incoming(), existing()))
         );
 
       allow delete: if false;

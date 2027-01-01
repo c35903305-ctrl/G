@@ -106,10 +106,10 @@ private enum class SettingsSection(
     VERSION("Version Control", "App version codes & force update", Icons.Filled.SystemUpdate, "version"),
     EXCHANGE("Exchange Rate", "Leaves per $1 & fallback BDT rate", Icons.Filled.CurrencyExchange, "exchange"),
     REFERRAL("Referral Rewards", "Signup bonus & commission %", Icons.Filled.GroupAdd, "referral"),
-    WITHDRAW_LIMITS("Withdraw Limits", "Mins, daily cap & payout networks", Icons.Filled.AccountBalanceWallet, "withdraw_limits"),
+    WITHDRAW_LIMITS("Withdraw Limits", "Per-method 1st/next mins & payout networks", Icons.Filled.AccountBalanceWallet, "withdraw_limits"),
     DEPOSIT_METHODS("Deposit Methods", "Crypto & bKash/Nagad logos, numbers & mins", Icons.Filled.AccountBalance, "deposit_methods"),
     WATCH_ADS("Watch & Earn Video", "Daily limit, cooldown, reset & reward %", Icons.Filled.PlayCircle, "watch_ads"),
-    AD_NETWORK("Ad Network", "Active rewarded ad SDK & unit IDs", Icons.Filled.Tv, "ad_network"),
+    AD_NETWORK("Ad Network", "Start.io Rewarded Video config (211422730)", Icons.Filled.Tv, "ad_network"),
     OFFERWALL("Offerwall.gg", "Enable offerwall (1:1 exact points)", Icons.Filled.MonetizationOn, "offerwall"),
     SOCIAL("PR.Social (Instagram)", "Likes, follows & reward multiplier", Icons.Filled.Share, "social"),
     SECURITY("Security Enforcement", "VPN, adblock, root & mod rules", Icons.Filled.Security, "security"),
@@ -250,7 +250,6 @@ fun AdminSettingsTab(
     var refCommissionPct by remember(config.referralCommissionPercent) { mutableStateOf(config.referralCommissionPercent.toFloat()) }
     var firstWithdrawMin by remember(config.firstWithdrawMinCoins) { mutableStateOf(config.firstWithdrawMinCoins.toString()) }
     var subsequentWithdrawMin by remember(config.subsequentWithdrawMinCoins) { mutableStateOf(config.subsequentWithdrawMinCoins.toString()) }
-    var maxWithdrawPerDay by remember(config.maxWithdrawPerDay) { mutableStateOf(config.maxWithdrawPerDay.toString()) }
 
     var enforceVpn by remember(config.securityEnforceVpn) { mutableStateOf(config.securityEnforceVpn) }
     var enforceAdBlock by remember(config.securityEnforceAdBlock) { mutableStateOf(config.securityEnforceAdBlock) }
@@ -271,7 +270,7 @@ fun AdminSettingsTab(
     var newCurrency by remember { mutableStateOf("USDT") }
     var newMinCoins by remember { mutableStateOf("2000") }
 
-    val selectedAdEnum = AdNetworkType.entries.firstOrNull { it.name == adNetwork } ?: AdNetworkType.TEST
+    val selectedAdEnum = AdNetworkType.entries.firstOrNull { it.name == adNetwork } ?: AdNetworkType.STARTIO
 
     fun saveConfig() {
         onSave(
@@ -291,7 +290,7 @@ fun AdminSettingsTab(
                 referralCommissionPercent = refCommissionPct.roundToLong().coerceIn(0L, 50L),
                 firstWithdrawMinCoins = (firstWithdrawMin.toLongOrNull() ?: 500L).coerceIn(10L, 1_000_000L),
                 subsequentWithdrawMinCoins = (subsequentWithdrawMin.toLongOrNull() ?: 1000L).coerceIn(10L, 1_000_000L),
-                maxWithdrawPerDay = (maxWithdrawPerDay.toLongOrNull() ?: 3L).coerceIn(1L, 20L),
+                maxWithdrawPerDay = 0L,
                 withdrawOptions = withdrawList.toList().ifEmpty { WithdrawOption.defaults() },
                 depositEpsEnabled = false,
                 depositBinanceEnabled = depositBinanceEnabled,
@@ -504,13 +503,16 @@ fun AdminSettingsTab(
 
                     SettingsSection.WITHDRAW_LIMITS -> {
                         GlassCard(elevation = 6.dp) {
-                            SectionHeader(title = "Withdraw Limits & Networks", subtitle = "Manage logos, details & policies in More → Withdraw Methods")
+                            SectionHeader(
+                                title = "Withdraw Limits & Networks",
+                                subtitle = "No daily limit. Set exact 1st/next mins per method in More → Withdraw Methods",
+                            )
                             Spacer(Modifier.height(10.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 SoftTextField(
                                     value = firstWithdrawMin,
                                     onValueChange = { firstWithdrawMin = it.filter(Char::isDigit).take(7) },
-                                    label = "1st Withdraw Min",
+                                    label = "Global Fallback 1st Min",
                                     placeholder = "500",
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                     singleLine = true,
@@ -520,7 +522,7 @@ fun AdminSettingsTab(
                                 SoftTextField(
                                     value = subsequentWithdrawMin,
                                     onValueChange = { subsequentWithdrawMin = it.filter(Char::isDigit).take(7) },
-                                    label = "Repeat Withdraw Min",
+                                    label = "Global Fallback Next Min",
                                     placeholder = "1000",
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                     singleLine = true,
@@ -528,23 +530,14 @@ fun AdminSettingsTab(
                                     modifier = Modifier.weight(1f),
                                 )
                             }
-                            Spacer(Modifier.height(10.dp))
-                            SoftTextField(
-                                value = maxWithdrawPerDay,
-                                onValueChange = { maxWithdrawPerDay = it.filter(Char::isDigit).take(2) },
-                                label = "Max Withdraws / Day (1–20)",
-                                placeholder = "3",
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                singleLine = true,
-                                testTag = "admin_max_withdraw_per_day_input",
-                                modifier = Modifier.fillMaxWidth(),
-                            )
                             Spacer(Modifier.height(12.dp))
                             withdrawList.forEachIndexed { idx, opt ->
+                                val fMin = opt.effectiveMinCoins(true, firstWithdrawMin.toLongOrNull() ?: 500L, subsequentWithdrawMin.toLongOrNull() ?: 1000L)
+                                val nMin = opt.effectiveMinCoins(false, firstWithdrawMin.toLongOrNull() ?: 500L, subsequentWithdrawMin.toLongOrNull() ?: 1000L)
                                 Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text("${opt.label} • ${opt.network} (${opt.currency})", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-                                        Text("Min (legacy): ${AppConstants.formatCoins(opt.minCoins)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("1st: ${AppConstants.formatCoins(fMin)} • Next: ${AppConstants.formatCoins(nMin)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     Switch(checked = opt.enabled, onCheckedChange = { checked -> withdrawList[idx] = opt.copy(enabled = checked) })
                                     IconButton(onClick = { if (withdrawList.size > 1) withdrawList.removeAt(idx) }, enabled = withdrawList.size > 1) {
@@ -568,7 +561,19 @@ fun AdminSettingsTab(
                                     val cleanLabel = newLabel.trim()
                                     val cleanNet = newNetwork.trim()
                                     if (cleanLabel.isNotBlank() && cleanNet.isNotBlank() && !cleanLabel.equals("paypal", true) && withdrawList.size < 20) {
-                                        withdrawList.add(WithdrawOption(id = AppConstants.sanitizeId("${cleanLabel.lowercase()}_${cleanNet.lowercase()}"), label = cleanLabel, network = cleanNet, currency = newCurrency.ifBlank { "USDT" }, minCoins = (newMinCoins.toLongOrNull() ?: 1000L).coerceAtLeast(10L), enabled = true))
+                                        val minVal = (newMinCoins.toLongOrNull() ?: 1000L).coerceAtLeast(10L)
+                                        withdrawList.add(
+                                            WithdrawOption(
+                                                id = AppConstants.sanitizeId("${cleanLabel.lowercase()}_${cleanNet.lowercase()}"),
+                                                label = cleanLabel,
+                                                network = cleanNet,
+                                                currency = newCurrency.ifBlank { "USDT" },
+                                                minCoins = minVal,
+                                                firstWithdrawMinCoins = minVal,
+                                                subsequentWithdrawMinCoins = minVal,
+                                                enabled = true,
+                                            )
+                                        )
                                         newLabel = ""; newNetwork = ""
                                     }
                                 },
@@ -841,20 +846,40 @@ fun AdminSettingsTab(
 
                     SettingsSection.AD_NETWORK -> {
                         GlassCard(elevation = 6.dp) {
-                            SectionHeader(title = "Ad Network")
+                            SectionHeader(
+                                title = "Ad Network (Start.io)",
+                                subtitle = "Rewarded Video only for Check-In & Watch Ads",
+                            )
                             Spacer(Modifier.height(10.dp))
                             ShadowDropdownSelector(
                                 label = "Active Network",
                                 items = AdNetworkType.entries,
                                 selectedItem = selectedAdEnum,
                                 itemLabel = { it.label },
-                                onSelect = { adNetwork = it.name },
+                                onSelect = {
+                                    adNetwork = it.name
+                                    if (it == AdNetworkType.STARTIO && adAppId.isBlank()) {
+                                        adAppId = "211422730"
+                                    }
+                                },
                                 testTag = "admin_ad_network_dropdown",
                             )
                             Spacer(Modifier.height(10.dp))
-                            OutlinedTextField(value = adAppId, onValueChange = { adAppId = it.take(200) }, label = { Text("Ad App ID") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
-                            Spacer(Modifier.height(10.dp))
-                            OutlinedTextField(value = adUnitId, onValueChange = { adUnitId = it.take(200) }, label = { Text("Rewarded Unit ID") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(
+                                value = adAppId,
+                                onValueChange = { adAppId = it.take(200) },
+                                label = { Text("Start.io App ID") },
+                                placeholder = { Text("211422730") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = "Splash and return ads are disabled in the app. Only Rewarded Video is triggered for Daily Check-In and Video Tasks.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
 

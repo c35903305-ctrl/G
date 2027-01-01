@@ -154,6 +154,10 @@ fun AdminMfsVerificationScreen(
                                 CachedTrustedSender(it.id, it.provider, it.senderId, it.label, it.enabled)
                             },
                         )
+                        // Automatically sync missed trusted SMS whenever status overview is checked
+                        if (AdminSmsInboxReader.hasReadSmsPermission(ctx) && parsed.trustedSenders.any { it.enabled } && !syncingNow) {
+                            MfsSmsSyncWorker.enqueueNow(ctx, pingId = "status_check_${System.currentTimeMillis()}")
+                        }
                     } else {
                         onShowMessage(res.optString("error").ifBlank { "Could not load payment verification." })
                     }

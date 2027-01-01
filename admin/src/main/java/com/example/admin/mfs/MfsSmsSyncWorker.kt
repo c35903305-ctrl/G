@@ -83,9 +83,9 @@ data class MfsSmsSyncResult(
  */
 object MfsSmsSyncEngine {
     private const val MANUAL_LOOKBACK_MS = 30L * 24L * 60L * 60L * 1000L // 30 days
-    private const val AUTO_LOOKBACK_MS = 24L * 60L * 60L * 1000L // 24 hours
+    private const val AUTO_LOOKBACK_MS = 48L * 60L * 60L * 1000L // 48 hours
     private const val MANUAL_MAX_SCAN = 500
-    private const val AUTO_MAX_SCAN = 200
+    private const val AUTO_MAX_SCAN = 250
 
     private data class InboxScanStats(
         val scannedCount: Int = 0,
@@ -116,9 +116,11 @@ object MfsSmsSyncEngine {
             )
         }
 
-        // On manual sync, refresh the latest Trusted Sender List directly from server first
-        // so newly added or toggled senders are always honored immediately.
-        if (manual) {
+        // On manual sync OR device online status check ping with empty local cache,
+        // refresh the latest Trusted Sender List directly from server first.
+        val isStatusPing = pingId.isNotBlank()
+        val shouldRefreshSenders = manual || (isStatusPing && MfsSmsPreferences.getTrustedSenders(ctx).none { it.enabled })
+        if (shouldRefreshSenders) {
             BackendApiClient.post("/api/admin/mfs/overview", JSONObject())
                 .onSuccess { res ->
                     if (res.optBoolean("ok", false)) {
@@ -145,7 +147,9 @@ object MfsSmsSyncEngine {
             dao.resetFailedToPending()
         }
 
-        val shouldScanInbox = hasReadPerm && (manual || MfsSmsPreferences.isMonitoringEnabled(ctx))
+        // Automatically scan missed trusted SMS whenever the server checks device online status (pingId present)
+        // as well as during manual sync or active monitoring.
+        val shouldScanInbox = hasReadPerm && (manual || isStatusPing || MfsSmsPreferences.isMonitoringEnabled(ctx))
         val scanStats = if (shouldScanInbox && trustedSenders.isNotEmpty()) {
             scanInboxTrustedOnly(
                 ctx = ctx,
