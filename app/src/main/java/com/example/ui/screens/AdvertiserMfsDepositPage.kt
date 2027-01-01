@@ -504,22 +504,6 @@ fun AdvertiserMfsDepositPage(
                 }
             }
 
-            // Refresh Status button
-            OutlinedButton(
-                onClick = { refreshRequestStatus(currentReq.id) },
-                enabled = !checkingStatus,
-                shape = CircleShape,
-                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("adv_mfs_refresh_status_btn"),
-            ) {
-                if (checkingStatus) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                } else {
-                    Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                }
-                Spacer(Modifier.width(8.dp))
-                Text(if (isBn) "পেমেন্ট স্ট্যাটাস রিফ্রেশ করুন" else "Check Payment Status", fontWeight = FontWeight.SemiBold)
-            }
-
             // Manual TrxID fallback section ("অটো ভেরিফাই হয়নি?")
             if (currentReq.status != "VERIFIED") {
                 Surface(
@@ -550,7 +534,7 @@ fun AdvertiserMfsDepositPage(
                                     value = trxInput,
                                     onValueChange = { trxInput = it.uppercase(Locale.US).filter { c -> c.isLetterOrDigit() }.take(24) },
                                     label = "Transaction ID (TrxID)",
-                                    placeholder = if (isBkash) "e.g. BL72K8M9PQ" else "e.g. 72K8M9PQ",
+                                    placeholder = if (isBn) "Transaction ID লিখুন" else "Enter Transaction ID",
                                     singleLine = true,
                                     testTag = "adv_mfs_trxid_input",
                                     modifier = Modifier.fillMaxWidth(),
@@ -884,8 +868,8 @@ fun AdvertiserMfsDepositPage(
                         if (!method.enabled || !method.configured) {
                             Text(
                                 text = when (method.disabledReason) {
-                                    "NUMBER_NOT_SET" -> if (isBn) "রিসিভিং নাম্বার এখনো সেট করা হয়নি (Admin Settings)" else "Receiving number not configured in Admin Settings"
-                                    "ADMIN_DISABLED" -> if (isBn) "অ্যাডমিন কর্তৃক সাময়িকভাবে বন্ধ আছে" else "Temporarily disabled by admin"
+                                    "NUMBER_NOT_SET" -> if (isBn) "সাময়িকভাবে অনুপলব্ধ" else "Temporarily unavailable"
+                                    "ADMIN_DISABLED" -> if (isBn) "সাময়িকভাবে বন্ধ আছে" else "Temporarily unavailable"
                                     else -> if (isBn) "সাময়িকভাবে বন্ধ আছে" else "Temporarily unavailable"
                                 },
                                 style = MaterialTheme.typography.labelSmall,

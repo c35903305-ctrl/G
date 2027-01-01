@@ -7067,7 +7067,8 @@ export default {
           resetHours,
           resetRemainingSec,
           rewardLeaves,
-          adNetwork: String(appCfg.adNetwork || "TEST"),
+          adNetwork: "STARTIO",
+          adAppId: String(appCfg.adAppId || "211422730").trim() || "211422730",
           adRewardedUnitId: String(appCfg.adRewardedUnitId || ""),
         });
       }
@@ -8822,6 +8823,139 @@ export default {
         }));
         await fsCommit(cfg, accessToken, writes);
         return jsonResponse({ ok: true, unlinkedKeys: linkDocs.length, clearedByAdmin: true });
+      }
+
+      // Admin: Ban or unban a user via service account (bypasses stale client Firestore rules)
+      if (path === "/api/admin/user/ban") {
+        if (!isOwner) return jsonResponse({ error: "Owner only" }, 403);
+        const targetUid = String(body.userId || "").trim();
+        const banned = Boolean(body.banned);
+        if (!targetUid) return jsonResponse({ error: "userId required" }, 400);
+        const userDoc = await fsGet(cfg, accessToken, `users/${targetUid}`);
+        if (!userDoc) return jsonResponse({ error: "User not found" }, 404);
+        const now = new Date();
+        await fsCommit(cfg, accessToken, [
+          fsUpdateWrite(cfg, `users/${targetUid}`, {
+            banned,
+            updatedAt: now,
+          }),
+          recordRiskEventWrite(cfg, {
+            userId: targetUid,
+            eventType: banned ? "ADMIN_USER_BANNED" : "ADMIN_USER_UNBANNED",
+            details: banned ? "Admin banned user" : "Admin unbanned user",
+            country: "",
+            now,
+          }),
+        ]);
+        return jsonResponse({ ok: true, userId: targetUid, banned });
+      }
+
+      // Admin: Set or clear user risk flag via service account
+      if (path === "/api/admin/user/risk-flag") {
+        if (!isOwner) return jsonResponse({ error: "Owner only" }, 403);
+        const targetUid = String(body.userId || "").trim();
+        const flagged = Boolean(body.flagged ?? body.riskFlag);
+        if (!targetUid) return jsonResponse({ error: "userId required" }, 400);
+        const userDoc = await fsGet(cfg, accessToken, `users/${targetUid}`);
+        if (!userDoc) return jsonResponse({ error: "User not found" }, 404);
+        const now = new Date();
+        await fsCommit(cfg, accessToken, [
+          fsUpdateWrite(cfg, `users/${targetUid}`, {
+            riskFlag: flagged,
+            updatedAt: now,
+          }),
+          recordRiskEventWrite(cfg, {
+            userId: targetUid,
+            eventType: flagged ? "ADMIN_RISK_FLAG_SET" : "ADMIN_RISK_FLAG_CLEARED",
+            details: flagged ? "Admin set risk flag" : "Admin cleared risk flag",
+            country: "",
+            now,
+          }),
+        ]);
+        return jsonResponse({ ok: true, userId: targetUid, riskFlag: flagged });
+      }
+
+      // Admin: Atomic balance adjustment (+Add / -Deduct) with audit log + notification + FCM push
+      if (path === "/api/admin/user/adjust-balance") {
+        if (!isOwner) return jsonResponse({ error: "Owner only" }, 403);
+        const targetUid = String(body.userId || "").trim();
+        const amountRaw = Number(body.amount);
+        const isAdd = Boolean(body.isAdd);
+        const cleanReason = String(body.reason || "").trim().slice(0, 240);
+        if (!targetUid) return jsonResponse({ error: "userId required" }, 400);
+        if (!Number.isFinite(amountRaw) || amountRaw <= 0) {
+          return jsonResponse({ error: "Amount must be greater than 0 Leaves" }, 400);
+        }
+        const safeAmount = round6(amountRaw);
+        const userDoc = await fsGet(cfg, accessToken, `users/${targetUid}`);
+        if (!userDoc) return jsonResponse({ error: "User profile not found" }, 404);
+        const u = userDoc.data || {};
+        const currentCoins = round6(Number(u.coins || 0));
+        const currentEarned = round6(Number(u.totalEarned || 0));
+        let nextCoins;
+        if (isAdd) {
+          nextCoins = round6(Math.min(100_000_000, currentCoins + safeAmount));
+        } else {
+          if (currentCoins + 1e-9 < safeAmount) {
+            return jsonResponse({ error: `User only has ${currentCoins} Leaves` }, 400);
+          }
+          nextCoins = round6(Math.max(0, currentCoins - safeAmount));
+        }
+        const nowMs = Date.now();
+        const now = new Date(nowMs);
+        const logId = `adj_${nowMs}_${Math.random().toString(36).slice(2, 6)}`;
+        const notifId = `adjn_${nowMs}_${Math.random().toString(36).slice(2, 6)}`;
+        const fmtAmt = safeAmount.toFixed(6).replace(/\.?0+$/, "");
+        const fmtBal = nextCoins.toFixed(6).replace(/\.?0+$/, "");
+        const title = isAdd ? `+${fmtAmt} Leaves Added` : `-${fmtAmt} Leaves Deducted`;
+        const reasonPart = cleanReason ? ` Reason: ${cleanReason}` : "";
+        const bodyText = (isAdd
+          ? `Admin added ${fmtAmt} Leaves to your balance. New balance: ${fmtBal} Leaves.${reasonPart}`
+          : `Admin deducted ${fmtAmt} Leaves from your balance. New balance: ${fmtBal} Leaves.${reasonPart}`).slice(0, 600);
+
+        const userPatch = {
+          coins: nextCoins,
+          updatedAt: now,
+        };
+        if (isAdd) {
+          userPatch.totalEarned = round6(Math.min(100_000_000, currentEarned + safeAmount));
+        }
+
+        await fsCommit(cfg, accessToken, [
+          fsUpdateWrite(cfg, `users/${targetUid}`, userPatch, userDoc.updateTime),
+          fsSetWrite(cfg, `users/${targetUid}/balanceLogs/${logId}`, {
+            userId: targetUid,
+            type: isAdd ? "ADD" : "DEDUCT",
+            amount: safeAmount,
+            balanceBefore: currentCoins,
+            balanceAfter: nextCoins,
+            reason: cleanReason,
+            createdAt: now,
+          }),
+          fsSetWrite(cfg, `users/${targetUid}/notifications/${notifId}`, {
+            title,
+            body: bodyText,
+            category: "GENERAL",
+            read: false,
+            targetScreen: "ACTIVITIES",
+            targetId: logId,
+            createdAt: now,
+          }),
+        ]);
+
+        const fcmToken = String(u.fcmToken || "").trim();
+        if (fcmToken) {
+          await sendFcm(cfg, accessToken, {
+            token: fcmToken,
+            title,
+            body: bodyText,
+            category: "GENERAL",
+            notifId,
+            targetScreen: "ACTIVITIES",
+            targetId: logId,
+          }).catch(() => {});
+        }
+        return jsonResponse({ ok: true, newBalance: nextCoins, logId, notifId });
       }
 
       return jsonResponse({ error: "Not found" }, 404);

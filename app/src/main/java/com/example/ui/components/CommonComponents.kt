@@ -91,6 +91,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.CircularProgressIndicator
 import com.example.core.AppConstants
 import com.example.core.StartIoAdManager
+import com.example.core.findActivity
 import com.example.core.LocalStrings
 import com.example.core.SecurityReport
 import com.example.data.model.AdNetworkType
@@ -565,8 +566,7 @@ fun CollapsibleBalanceText(
 
 /**
  * Rewarded Ad Gate Dialog.
- * - When `adNetwork == "STARTIO"`, plays a real Start.io Rewarded Video (App ID 211422730).
- * - When `adNetwork == "TEST"`, runs the simulated 5-second countdown for Owner testing.
+ * Always plays a real Start.io Rewarded Video (App ID 211422730).
  * Calls `onAdCompleted` ONLY when the video finishes completely.
  */
 @Composable
@@ -579,155 +579,54 @@ fun RewardedAdGateDialog(
 ) {
     val strings = LocalStrings.current
     val context = LocalContext.current
-    val useStartIo = adNetwork.equals(AdNetworkType.STARTIO.name, ignoreCase = true)
-
-    if (useStartIo) {
-        var loading by remember { mutableStateOf(true) }
-        LaunchedEffect(Unit) {
-            val activity = context as? Activity
-            if (activity == null) {
-                loading = false
-                onDismissCancelled(if (strings.isBengali) "ভিডিও প্লে করা সম্ভব হয়নি।" else "Unable to open video ad.")
-                return@LaunchedEffect
-            }
-            StartIoAdManager.showRewardedVideo(
-                activity = activity,
-                appIdOverride = adAppId,
-                onCompleted = {
-                    loading = false
-                    onAdCompleted()
-                },
-                onCancelled = { reason ->
-                    loading = false
-                    onDismissCancelled(reason)
-                },
-            )
-        }
-        if (loading) {
-            Dialog(
-                onDismissRequest = { onDismissCancelled(null) },
-                properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = false),
-            ) {
-                GlassCard(cornerRadius = 24.dp, accentBorder = ElectricEmerald.copy(alpha = 0.5f)) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        CircularProgressIndicator(color = ElectricEmerald)
-                        Text(
-                            text = if (strings.isBengali) "ভিডিও অ্যাড লোড হচ্ছে..." else "Loading rewarded video...",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Center,
-                        )
-                        TextButton(
-                            onClick = { onDismissCancelled(null) },
-                            modifier = Modifier.height(48.dp),
-                        ) {
-                            Text(strings.cancel)
-                        }
-                    }
-                }
-            }
-        }
-        return
-    }
-
-    val totalSeconds = 5
-    var remaining by remember { mutableIntStateOf(totalSeconds) }
-    val networkLabel = AdNetworkType.entries.firstOrNull { it.name == adNetwork }?.label ?: "Test Mode"
+    var loading by remember { mutableStateOf(true) }
 
     LaunchedEffect(Unit) {
-        while (remaining > 0) {
-            delay(1000L)
-            remaining -= 1
+        val activity = context.findActivity()
+        if (activity == null) {
+            loading = false
+            onDismissCancelled(if (strings.isBengali) "ভিডিও প্লে করা সম্ভব হয়নি।" else "Unable to open video ad.")
+            return@LaunchedEffect
         }
+        StartIoAdManager.showRewardedVideo(
+            activity = activity,
+            appIdOverride = adAppId.ifBlank { StartIoAdManager.DEFAULT_APP_ID },
+            isBengali = strings.isBengali,
+            onCompleted = {
+                loading = false
+                onAdCompleted()
+            },
+            onCancelled = { reason ->
+                loading = false
+                onDismissCancelled(reason)
+            },
+        )
     }
 
-    Dialog(
-        onDismissRequest = { if (remaining == 0) onAdCompleted() else onDismissCancelled(null) },
-        properties = DialogProperties(dismissOnBackPress = remaining == 0, dismissOnClickOutside = false),
-    ) {
-        GlassCard(cornerRadius = 26.dp, accentBorder = ElectricEmerald.copy(alpha = 0.55f)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                StatusChip(text = networkLabel, color = CyberCyan)
-                if (remaining == 0) {
-                    IconButton(
-                        onClick = onAdCompleted,
-                        modifier = Modifier.testTag("ad_gate_close_btn"),
-                    ) {
-                        Icon(Icons.Filled.Close, contentDescription = strings.close)
-                    }
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(150.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(Color(0xFF064E3B), Color(0xFF0C4A6E), Color(0xFF312E81)),
-                        )
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        imageVector = if (remaining > 0) Icons.Filled.PlayCircle else Icons.Filled.VerifiedUser,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(48.dp),
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = if (remaining > 0) "${strings.adGateTitle} ($remaining${strings.secUnit})" else "+${AppConstants.formatCoins(rewardPreviewCoins)}!",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                    )
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            LinearProgressIndicator(
-                progress = { (totalSeconds - remaining).toFloat() / totalSeconds.toFloat() },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(CircleShape),
-                color = ElectricEmerald,
-            )
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = strings.adGateSubtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(14.dp))
-            Button(
-                onClick = onAdCompleted,
-                enabled = remaining == 0,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("ad_gate_claim_btn"),
-            ) {
-                Text(if (remaining > 0) "${remaining}s..." else strings.claimRewardBtn)
-            }
-            if (remaining > 0) {
-                TextButton(
-                    onClick = { onDismissCancelled(null) },
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
+    if (loading) {
+        Dialog(
+            onDismissRequest = { onDismissCancelled(null) },
+            properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = false),
+        ) {
+            GlassCard(cornerRadius = 24.dp, accentBorder = ElectricEmerald.copy(alpha = 0.5f)) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text(strings.cancel)
+                    CircularProgressIndicator(color = ElectricEmerald)
+                    Text(
+                        text = if (strings.isBengali) "ভিডিও অ্যাড লোড হচ্ছে..." else "Loading rewarded video...",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                    )
+                    TextButton(
+                        onClick = { onDismissCancelled(null) },
+                        modifier = Modifier.height(48.dp),
+                    ) {
+                        Text(strings.cancel)
+                    }
                 }
             }
         }

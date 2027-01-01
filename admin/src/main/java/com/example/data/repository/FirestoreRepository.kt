@@ -25,6 +25,7 @@ import com.example.data.model.UserProfile
 import com.example.data.model.WithdrawOption
 import com.example.data.model.WithdrawRequest
 import com.example.data.model.WithdrawStatus
+import com.example.data.remote.BackendApiClient
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -36,6 +37,7 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
+import org.json.JSONObject
 import java.util.UUID
 
 class FirestoreRepository(context: Context) {
@@ -914,91 +916,147 @@ class FirestoreRepository(context: Context) {
         )
     }
 
-    suspend fun toggleUserBan(user: UserProfile, ban: Boolean): Result<Unit> = runCatchingFirestore {
-        val ref = userRef(user.id)
-        val snap = ref.get().await()
-        val updates = buildLegacyUserMigrationFields(snap.data.orEmpty())
-        updates["banned"] = ban
-        updates["updatedAt"] = FieldValue.serverTimestamp()
-        ref.update(updates).await()
+    suspend fun toggleUserBan(user: UserProfile, ban: Boolean): Result<Unit> {
+        if (BackendApiClient.isConfigured()) {
+            val workerRes = BackendApiClient.post(
+                "/api/admin/user/ban",
+                JSONObject()
+                    .put("userId", user.id)
+                    .put("banned", ban),
+            )
+            if (workerRes.isSuccess) return Result.success(Unit)
+            val errMsg = workerRes.exceptionOrNull()?.message.orEmpty()
+            // Fall back to direct Firestore only when endpoint is not deployed yet
+            if (!errMsg.contains("404") && !errMsg.contains("Not found", ignoreCase = true)) {
+                return Result.failure(workerRes.exceptionOrNull() ?: IllegalStateException("Failed to update user ban status"))
+            }
+        }
+        return runCatchingFirestore {
+            userRef(user.id).update(
+                mapOf(
+                    "banned" to ban,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                ),
+            ).await()
+        }
     }
 
-    suspend fun setUserRiskFlag(user: UserProfile, flagged: Boolean): Result<Unit> = runCatchingFirestore {
-        val ref = userRef(user.id)
-        val snap = ref.get().await()
-        val updates = buildLegacyUserMigrationFields(snap.data.orEmpty())
-        updates["riskFlag"] = flagged
-        updates["updatedAt"] = FieldValue.serverTimestamp()
-        ref.update(updates).await()
+    suspend fun setUserRiskFlag(user: UserProfile, flagged: Boolean): Result<Unit> {
+        if (BackendApiClient.isConfigured()) {
+            val workerRes = BackendApiClient.post(
+                "/api/admin/user/risk-flag",
+                JSONObject()
+                    .put("userId", user.id)
+                    .put("flagged", flagged),
+            )
+            if (workerRes.isSuccess) return Result.success(Unit)
+            val errMsg = workerRes.exceptionOrNull()?.message.orEmpty()
+            if (!errMsg.contains("404") && !errMsg.contains("Not found", ignoreCase = true)) {
+                return Result.failure(workerRes.exceptionOrNull() ?: IllegalStateException("Failed to update risk flag"))
+            }
+        }
+        return runCatchingFirestore {
+            userRef(user.id).update(
+                mapOf(
+                    "riskFlag" to flagged,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                ),
+            ).await()
+        }
     }
 
     /**
      * Atomic Admin balance adjustment (+Add or -Deduct decimal Leaves) instead of raw data editing.
-     * Automatically sends a notification (in-app + FCM push) to the affected user.
+     * Uses the Owner-only Cloudflare Worker Admin SDK endpoint (bypasses stale Firestore rules) and
+     * automatically creates an audit log + in-app notification + FCM push.
      */
     suspend fun adjustUserBalance(
         user: UserProfile,
         amount: Double,
         isAdd: Boolean,
         reason: String,
-    ): Result<Double> = runCatchingFirestore {
-        require(amount > 0.0) { "Amount must be greater than 0 Leaves" }
+    ): Result<Double> {
+        if (amount <= 0.0) {
+            return Result.failure(IllegalArgumentException("Amount must be greater than 0 Leaves"))
+        }
         val safeAmount = ProfitCalculator.round6(amount)
         val cleanReason = reason.trim().take(240)
-        val ref = userRef(user.id)
 
-        val logId = "adj_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}"
-        val logRef = ref.collection(AppConstants.BALANCE_LOGS_SUBCOLLECTION).document(logId)
-
-        val newBalance = db.runTransaction { tx ->
-            val snap = tx.get(ref)
-            val current = snap.toObject(UserProfile::class.java) ?: error("User profile not found")
-            val nextCoins = if (isAdd) {
-                ProfitCalculator.round6((current.coins + safeAmount).coerceAtMost(100_000_000.0))
-            } else {
-                if (current.coins + 1e-9 < safeAmount) error("User only has ${AppConstants.formatCoins(current.coins)}")
-                ProfitCalculator.round6((current.coins - safeAmount).coerceAtLeast(0.0))
-            }
-            val updates = buildLegacyUserMigrationFields(snap.data.orEmpty())
-            updates["coins"] = nextCoins
-            if (isAdd) {
-                updates["totalEarned"] = ProfitCalculator.round6((current.totalEarned + safeAmount).coerceAtMost(100_000_000.0))
-            }
-            updates["updatedAt"] = FieldValue.serverTimestamp()
-            tx.update(ref, updates)
-            tx.set(
-                logRef,
-                hashMapOf<String, Any>(
-                    "userId" to user.id,
-                    "type" to if (isAdd) "ADD" else "DEDUCT",
-                    "amount" to safeAmount,
-                    "balanceBefore" to current.coins,
-                    "balanceAfter" to nextCoins,
-                    "reason" to cleanReason,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                ),
+        if (BackendApiClient.isConfigured()) {
+            val workerRes = BackendApiClient.post(
+                "/api/admin/user/adjust-balance",
+                JSONObject()
+                    .put("userId", user.id)
+                    .put("amount", safeAmount)
+                    .put("isAdd", isAdd)
+                    .put("reason", cleanReason),
             )
-            nextCoins
-        }.await()
-
-        val formattedAmount = AppConstants.formatCoins(safeAmount)
-        val formattedBalance = AppConstants.formatCoins(newBalance)
-        val title = if (isAdd) "+$formattedAmount Leaves Added" else "-$formattedAmount Leaves Deducted"
-        val reasonPart = if (cleanReason.isNotBlank()) " Reason: $cleanReason" else ""
-        val body = if (isAdd) {
-            "Admin added $formattedAmount Leaves to your balance. New balance: $formattedBalance Leaves.$reasonPart"
-        } else {
-            "Admin deducted $formattedAmount Leaves from your balance. New balance: $formattedBalance Leaves.$reasonPart"
+            if (workerRes.isSuccess) {
+                val json = workerRes.getOrThrow()
+                return Result.success(json.optDouble("newBalance", user.coins))
+            }
+            val errMsg = workerRes.exceptionOrNull()?.message.orEmpty()
+            if (!errMsg.contains("404") && !errMsg.contains("Not found", ignoreCase = true)) {
+                return Result.failure(workerRes.exceptionOrNull() ?: IllegalStateException("Balance adjustment failed"))
+            }
         }
-        sendUserNotification(
-            targetUid = user.id,
-            title = title,
-            body = body.take(600),
-            category = NotificationCategory.GENERAL,
-            targetScreen = "ACTIVITIES",
-            targetId = logId,
-        )
-        newBalance
+
+        return runCatchingFirestore {
+            val ref = userRef(user.id)
+            val logId = "adj_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}"
+            val logRef = ref.collection(AppConstants.BALANCE_LOGS_SUBCOLLECTION).document(logId)
+
+            val newBalance = db.runTransaction { tx ->
+                val snap = tx.get(ref)
+                val current = snap.toObject(UserProfile::class.java) ?: error("User profile not found")
+                val nextCoins = if (isAdd) {
+                    ProfitCalculator.round6((current.coins + safeAmount).coerceAtMost(100_000_000.0))
+                } else {
+                    if (current.coins + 1e-9 < safeAmount) error("User only has ${AppConstants.formatCoins(current.coins)}")
+                    ProfitCalculator.round6((current.coins - safeAmount).coerceAtLeast(0.0))
+                }
+                val updates = hashMapOf<String, Any>(
+                    "coins" to nextCoins,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+                if (isAdd) {
+                    updates["totalEarned"] = ProfitCalculator.round6((current.totalEarned + safeAmount).coerceAtMost(100_000_000.0))
+                }
+                tx.update(ref, updates)
+                tx.set(
+                    logRef,
+                    hashMapOf<String, Any>(
+                        "userId" to user.id,
+                        "type" to if (isAdd) "ADD" else "DEDUCT",
+                        "amount" to safeAmount,
+                        "balanceBefore" to current.coins,
+                        "balanceAfter" to nextCoins,
+                        "reason" to cleanReason,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
+                nextCoins
+            }.await()
+
+            val formattedAmount = AppConstants.formatCoins(safeAmount)
+            val formattedBalance = AppConstants.formatCoins(newBalance)
+            val title = if (isAdd) "+$formattedAmount Leaves Added" else "-$formattedAmount Leaves Deducted"
+            val reasonPart = if (cleanReason.isNotBlank()) " Reason: $cleanReason" else ""
+            val body = if (isAdd) {
+                "Admin added $formattedAmount Leaves to your balance. New balance: $formattedBalance Leaves.$reasonPart"
+            } else {
+                "Admin deducted $formattedAmount Leaves from your balance. New balance: $formattedBalance Leaves.$reasonPart"
+            }
+            sendUserNotification(
+                targetUid = user.id,
+                title = title,
+                body = body.take(600),
+                category = NotificationCategory.GENERAL,
+                targetScreen = "ACTIVITIES",
+                targetId = logId,
+            )
+            newBalance
+        }
     }
 
     private fun buildLegacyUserMigrationFields(raw: Map<String, Any?>): HashMap<String, Any> {

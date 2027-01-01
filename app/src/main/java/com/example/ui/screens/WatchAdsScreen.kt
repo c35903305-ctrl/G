@@ -111,7 +111,7 @@ fun WatchAdsScreen(
                     cooldownSec = json.optLong("cooldownRemainingSec", 0L).coerceAtLeast(0L)
                     resetRemainingSec = json.optLong("resetRemainingSec", 0L).coerceAtLeast(0L)
                     rewardLeaves = json.optLong("rewardLeaves", 15L).coerceAtLeast(1L)
-                    adNetwork = json.optString("adNetwork", "STARTIO")
+                    adNetwork = "STARTIO"
                     adAppId = json.optString("adAppId", com.example.core.StartIoAdManager.DEFAULT_APP_ID).ifBlank {
                         com.example.core.StartIoAdManager.DEFAULT_APP_ID
                     }

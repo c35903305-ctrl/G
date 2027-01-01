@@ -57,16 +57,30 @@ object BackendApiClient {
                 lower.contains("failed to connect") ||
                 lower.contains("econnrefused") ||
                 lower.contains("workers.dev") ||
-                lower.contains("hostname") -> "Could not connect to server. Please check your internet connection and try again."
-            lower.contains("timeout") || lower.contains("timed out") -> "Server is taking longer than usual. Please try again."
+                lower.contains("hostname") -> "Could not connect. Please check your internet connection and try again."
+            lower.contains("timeout") || lower.contains("timed out") -> "Request timed out. Please try again."
             lower.contains("worker") ||
                 lower.contains("cloudflare") ||
+                lower.contains("firestore") ||
+                lower.contains("firebase") ||
                 lower.contains("secret") ||
                 lower.contains("api key") ||
                 lower.contains("api_key") ||
-                lower.contains("token not configured") ||
+                lower.contains("token") ||
+                lower.contains("jwt") ||
+                lower.contains("owner only") ||
+                lower.contains("admin only") ||
+                lower.contains("internal server error") ||
+                lower.contains("status code") ||
+                lower.contains("exception") ||
                 lower.contains("not configured") ||
-                lower.contains("imgbb") -> "Service temporarily unavailable. Please try again later."
+                lower.contains("imgbb") ||
+                lower.contains("undefined") ||
+                lower.contains("null pointer") ||
+                lower.contains("http 5") ||
+                lower.contains("http 4") ||
+                lower.contains("permission_denied") ||
+                lower.contains("permission denied") -> "Something went wrong. Please try again later."
             else -> rawMsg
         }
     }

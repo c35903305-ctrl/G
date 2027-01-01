@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.coinmint.qxrkmz"
     minSdk = 24
     targetSdk = 37
-    versionCode = 28
-    versionName = "2.17"
+    versionCode = 29
+    versionName = "2.18"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

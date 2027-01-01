@@ -67,18 +67,29 @@ fun Throwable.toUserFriendlyMessage(fallback: String = "একটি সমস�
         .filterIsInstance<FirebaseFirestoreException>()
         .firstOrNull()
     return when (firestoreErr?.code) {
-        FirebaseFirestoreException.Code.PERMISSION_DENIED -> {
-            val detail = firestoreErr.message?.takeIf { it.isNotBlank() }?.take(100)
-            if (detail != null) {
-                "অনুমতি নেই (Permission denied: $detail)। অনুগ্রহ করে পুনরায় সাইন-ইন করুন।"
-            } else {
-                "অনুমতি নেই (Permission denied)। অনুগ্রহ করে পুনরায় সাইন-ইন করুন।"
-            }
-        }
+        FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+            "এই কাজটি এখন করা সম্ভব হচ্ছে না। অনুগ্রহ করে আবার সাইন-ইন করে চেষ্টা করুন।"
         FirebaseFirestoreException.Code.UNAVAILABLE ->
             "ইন্টারনেট বা সার্ভার সাময়িকভাবে বন্ধ আছে।"
         FirebaseFirestoreException.Code.ALREADY_EXISTS ->
             "এই টাস্কটির রিওয়ার্ড আগেই সংগ্রহ করা হয়েছে।"
-        else -> message?.takeIf { it.isNotBlank() } ?: fallback
+        else -> {
+            val raw = message?.trim().orEmpty()
+            val lower = raw.lowercase()
+            val looksTechnical = raw.isBlank() ||
+                lower.contains("firestore") ||
+                lower.contains("firebase") ||
+                lower.contains("permission") ||
+                lower.contains("exception") ||
+                lower.contains("null") ||
+                lower.contains("status") ||
+                lower.contains("http") ||
+                lower.contains("worker") ||
+                lower.contains("cloudflare") ||
+                lower.contains("token") ||
+                lower.contains("error:") ||
+                raw.length > 140
+            if (looksTechnical) fallback else raw
+        }
     }
 }

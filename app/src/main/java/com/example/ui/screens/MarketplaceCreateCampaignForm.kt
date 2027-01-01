@@ -274,7 +274,7 @@ fun MarketplaceCreateCampaignForm(
                             value = taskUrl,
                             onValueChange = { taskUrl = it.trim().take(500) },
                             label = if (isBn) "টাস্ক / রেফারেল লিংক *" else "Task / Referral Link *",
-                            placeholder = "https://example.com/ref/yourcode",
+                            placeholder = "https://...",
                             singleLine = true,
                             testTag = "adv_cmp_task_url_input",
                             modifier = Modifier.fillMaxWidth(),

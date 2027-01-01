@@ -608,8 +608,8 @@ fun AdvertiserDepositWizard(
                     minLabel = (if (isBn) "মিনিমাম: " else "Min: ") + "৳${String.format(Locale.US, "%.0f", mfsMinBdt)} / ${formatUsd(mfsMinUsd, 2)}",
                     exactSendLabel = if (mfsMeets) "${if (isBn) "পাঠাতে হবে: " else "Send: "}৳$exactBdtCeil" else null,
                     unavailableText = when {
-                        mfsDisabledReason == "NUMBER_NOT_SET" -> if (isBn) "অ্যাডমিন সেটিংসে রিসিভিং নাম্বার সেট করা নেই" else "Receiving number not set in Admin Settings"
-                        mfsDisabledReason == "ADMIN_DISABLED" -> if (isBn) "অ্যাডমিন কর্তৃক সাময়িকভাবে বন্ধ আছে" else "Temporarily disabled by admin"
+                        mfsDisabledReason == "NUMBER_NOT_SET" -> if (isBn) "সাময়িকভাবে অনুপলব্ধ" else "Temporarily unavailable"
+                        mfsDisabledReason == "ADMIN_DISABLED" -> if (isBn) "সাময়িকভাবে বন্ধ আছে" else "Temporarily unavailable"
                         !mfsMeets -> if (isBn) "কমপক্ষে ৳${String.format(Locale.US, "%.0f", mfsMinBdt)} (${formatUsd(mfsMinUsd, 2)}) প্রয়োজন" else "Need at least ৳${String.format(Locale.US, "%.0f", mfsMinBdt)} (${formatUsd(mfsMinUsd, 2)})"
                         else -> null
                     },
@@ -827,8 +827,8 @@ fun AdvertiserDepositWizard(
                     val meetsMin = exactBdtCeil >= method.minAmountBdt
                     val clickable = method.enabled && method.configured && meetsMin && busyProvider == null
                     val unavailableMsg = when {
-                        method.disabledReason == "NUMBER_NOT_SET" -> if (isBn) "অ্যাডমিন সেটিংসে ${method.label} নাম্বার সেট করা নেই" else "${method.label} receiving number not set in Admin Settings"
-                        method.disabledReason == "ADMIN_DISABLED" -> if (isBn) "অ্যাডমিন কর্তৃক বন্ধ আছে" else "Disabled by admin"
+                        method.disabledReason == "NUMBER_NOT_SET" -> if (isBn) "${method.label} সাময়িকভাবে অনুপলব্ধ" else "${method.label} is temporarily unavailable"
+                        method.disabledReason == "ADMIN_DISABLED" -> if (isBn) "সাময়িকভাবে বন্ধ আছে" else "Temporarily unavailable"
                         !method.enabled || !method.configured -> if (isBn) "সাময়িকভাবে বন্ধ আছে" else "Temporarily unavailable"
                         !meetsMin -> if (isBn) "কমপক্ষে ৳${String.format(Locale.US, "%.0f", method.minAmountBdt)} প্রয়োজন" else "Need at least ৳${String.format(Locale.US, "%.0f", method.minAmountBdt)}"
                         else -> null

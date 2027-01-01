@@ -854,7 +854,7 @@ private fun FeaturedHorizontalCard(
     onClick: () -> Unit,
 ) {
     val dark = isAppDarkTheme()
-    val visibleTags = tags.filter { it.isNotBlank() }.take(2)
+    val primaryTag = tags.firstOrNull { it.isNotBlank() }
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(18.dp),
@@ -862,38 +862,82 @@ private fun FeaturedHorizontalCard(
         shadowElevation = 3.dp,
         border = BorderStroke(1.dp, if (dark) Color(0xFF2D4033) else Color(0xFFE1ECE4)),
         modifier = Modifier
-            .width(172.dp)
+            .width(184.dp)
             .testTag(testTag),
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // [Logo]
-            Box(
-                modifier = Modifier
-                    .size(46.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(accent.copy(alpha = if (dark) 0.24f else 0.14f)),
-                contentAlignment = Alignment.Center,
+            // Top row: Logo (left) | Price (top-right) + Tag (bottom-right)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (imageUrl.startsWith("http")) {
-                    AsyncImage(
-                        model = imageUrl,
-                        contentDescription = title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    Icon(
-                        imageVector = fallbackIcon,
-                        contentDescription = title,
-                        tint = accent,
-                        modifier = Modifier.size(22.dp),
-                    )
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(13.dp))
+                        .background(accent.copy(alpha = if (dark) 0.24f else 0.14f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (imageUrl.startsWith("http")) {
+                        AsyncImage(
+                            model = imageUrl,
+                            contentDescription = title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = fallbackIcon,
+                            contentDescription = title,
+                            tint = accent,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        LeafTokenIcon(size = 14.dp)
+                        Text(
+                            text = AppConstants.formatCoins(rewardLeaves, coinsPerUsd),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (dark) Color(0xFF8CE0B2) else accent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (primaryTag != null) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = accent.copy(alpha = if (dark) 0.22f else 0.12f),
+                        ) {
+                            Text(
+                                text = primaryTag,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (dark) Color(0xFFD5F2E5) else accent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    } else {
+                        Spacer(Modifier.height(18.dp))
+                    }
                 }
             }
-            // Name
+            // Bottom full-width Name
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
@@ -901,50 +945,8 @@ private fun FeaturedHorizontalCard(
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-            )
-            // ________
-            androidx.compose.material3.HorizontalDivider(
-                thickness = 1.dp,
-                color = if (dark) Color(0xFF2D4033) else Color(0xFFE4ECE7),
-            )
-            // Price + [multistep or tag]
-            Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    modifier = Modifier.weight(1f, fill = false),
-                ) {
-                    LeafTokenIcon(size = 13.dp)
-                    Text(
-                        text = AppConstants.formatCoins(rewardLeaves, coinsPerUsd),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = if (dark) Color(0xFF8CE0B2) else accent,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                visibleTags.firstOrNull()?.let { tag ->
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = accent.copy(alpha = if (dark) 0.22f else 0.12f),
-                    ) {
-                        Text(
-                            text = tag,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (dark) Color(0xFFD5F2E5) else accent,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
-                    }
-                }
-            }
+            )
         }
     }
 }
